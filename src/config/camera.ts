@@ -1,13 +1,22 @@
-// Camera parameters (SPEC 5). Phase 1 uses the chase camera only.
+// Camera parameters (SPEC 5.2 / 5.3).
 
 export const CAMERA = {
   chase: {
-    offset: { x: 0, y: 3.2, z: -6.5 }, // car-local (behind and above)
-    lookAhead: 4.0, // m ahead of the car
-    lookHeight: 0.8,
-    posRate: 6, // 1/s exponential follow
-    yawRate: 8, // 1/s heading follow
-    fov: 62,
+    offset: { x: 0, y: 3.6, z: -7.4 }, // car-local (behind and above)
+    lookAhead: 9.0, // m ahead of the car → car sits in the lower part of the frame
+    lookHeight: 0.4,
+    posRate: 7, // 1/s exponential follow
+    yawRate: 8, // 1/s heading follow (grip)
+    yawRateDrift: 3.5, // 1/s heading follow while drifting (camera lags → slide angle visible)
+    velocityBlend: 0.35, // camera yaw = lerp(heading, velocity direction, this)
+    fov: 60, // base FOV
+    fovSpeed: 12, // + at max speed
+    fovDrift: 4, // + while drifting
+    fovRate: 3, // 1/s
+    lateralDrift: 0.8, // m sideways shift toward the outside of the slide
+    rollPerSlip: 0.05, // rad per rad of slip
+    rollMax: 3, // deg
+    rollRate: 5, // 1/s
   },
   near: 0.1,
   far: 400,

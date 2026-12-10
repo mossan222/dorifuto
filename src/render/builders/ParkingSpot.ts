@@ -37,9 +37,13 @@ function frame(spot: SpotDef, mat: THREE.Material, sides: 'all' | 'u'): THREE.Gr
 
 export function buildSpot(target: SpotDef, dummies: SpotDef[]): SpotView {
   const group = new THREE.Group();
-  const white = new THREE.MeshBasicMaterial({ color: '#f5f5f0' });
-  const glow = new THREE.MeshBasicMaterial({ color: '#ffe14d' });
-  for (const d of dummies) group.add(frame(d, white, 'u'));
+  const white = new THREE.MeshLambertMaterial({ color: '#f5f5f0', polygonOffset: true, polygonOffsetFactor: -2 });
+  const glow = new THREE.MeshBasicMaterial({ color: '#ffe14d', polygonOffset: true, polygonOffsetFactor: -3 });
+  for (const d of dummies) {
+    const f = frame(d, white, 'u');
+    f.traverse((o) => (o.receiveShadow = true));
+    group.add(f);
+  }
   group.add(frame(target, glow, 'all'));
 
   const marker = new THREE.Mesh(
@@ -48,6 +52,7 @@ export function buildSpot(target: SpotDef, dummies: SpotDef[]): SpotView {
   );
   marker.scale.y = 1.4;
   marker.position.set(target.x, 4, target.z);
+  marker.castShadow = true; // its shadow on the ground helps locate the spot
   group.add(marker);
 
   return {

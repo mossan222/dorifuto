@@ -1,0 +1,52 @@
+// Car visual model interface + factory.
+// The rest of the game only talks to `CarModel`, so the procedural model can be swapped for an
+// external .glb later: load it with GLTFLoader, then wrap `gltf.scene` in an object implementing
+// this interface (e.g. wheels from nodes named "wheel_FL"/"wheel_FR"/"wheel_RL"/"wheel_RR",
+// body = the node that should roll/pitch, lights = materials named "brake"/"reverse").
+import type * as THREE from 'three';
+import { createProceduralCar } from './proceduralCar';
+
+export interface CarWheel {
+  /** Positioned at the hub; rotated around Y for steering (front wheels only). */
+  pivot: THREE.Object3D;
+  /** Child of pivot; rotated around X for rolling. */
+  spin: THREE.Object3D;
+  front: boolean;
+  radius: number;
+}
+
+export interface CarLights {
+  brake: boolean;
+  reverse: boolean;
+}
+
+export interface CarModel {
+  /** Origin at the footprint centre on the ground, facing +Z (Three.js rotation.y = heading). */
+  readonly root: THREE.Group;
+  /** Sprung part (everything except wheels) — receives roll / pitch. */
+  readonly body: THREE.Object3D;
+  /** FL, FR, RL, RR. */
+  readonly wheels: CarWheel[];
+  setLights(lights: CarLights): void;
+}
+
+export interface CarModelOptions {
+  length: number;
+  width: number;
+  wheelbase: number;
+  paint?: string;
+  castShadow?: boolean;
+}
+
+export type CarModelFactory = (opts: CarModelOptions) => CarModel;
+
+let factory: CarModelFactory = createProceduralCar;
+
+/** Replace the model factory (e.g. with a GLTF-based one). */
+export function setCarModelFactory(f: CarModelFactory): void {
+  factory = f;
+}
+
+export function createCarModel(opts: CarModelOptions): CarModel {
+  return factory(opts);
+}

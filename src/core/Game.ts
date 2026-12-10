@@ -5,6 +5,7 @@ import { judge, type CarPose, type JudgeResult } from '../gameplay/ParkingJudge'
 import { RunSession } from '../gameplay/RunSession';
 import { carSpeed, createCarState, forwardSpeed, resetCarState, type CarState } from '../physics/CarPhysics';
 import { lerp, lerpAngle } from '../physics/math2d';
+import type { CarLights } from '../render/car/CarMesh';
 import { CarView } from '../render/CarView';
 import { Renderer } from '../render/Renderer';
 import { getStageView, type StageView } from '../render/StageBuilder';
@@ -51,6 +52,7 @@ export class Game {
 
   private prev: CarPose = { x: 0, z: 0, heading: 0 };
   private pose: CarPose = { x: 0, z: 0, heading: 0 };
+  private lightState: CarLights = { brake: false, reverse: false };
   private acc = 0;
   private lastNow = 0;
   private visualTime = 0;
@@ -87,6 +89,7 @@ export class Game {
     if (this.stageView) this.renderer.scene.remove(this.stageView.group);
     this.stageView = getStageView(this.stage);
     this.renderer.scene.add(this.stageView.group);
+    this.renderer.fitStage(this.stage.bounds);
     this.hud.setStage(this.stageIndex, this.stage.name);
     this.retry();
   }
@@ -108,7 +111,9 @@ export class Game {
     this.timeFx.reset();
     this.acc = 0;
     this.cameraRig.snap(this.pose);
-    this.carView.sync(this.pose, 0, 0, 0);
+    this.carView.reset(st.speed);
+    this.carView.sync(this.pose, this.car, this.lights(), 0);
+    this.renderer.follow(this.pose.x, this.pose.z, this.pose.heading);
     this.result.hide();
     this.hud.showHint(false);
     this.hud.showCenter(null);
@@ -122,6 +127,14 @@ export class Game {
   updateLiveJudge(): JudgeResult {
     this.live = judge(this.car, this.stage.spot, { length: TUNING.CAR_LENGTH, width: TUNING.CAR_WIDTH });
     return this.live;
+  }
+
+  /** Brake / reverse lamp state from the current input. */
+  private lights(): CarLights {
+    const d = this.input.drive;
+    this.lightState.reverse = this.car.reverseEngaged && forwardSpeed(this.car) < -0.05;
+    this.lightState.brake = d.handbrake || (d.brake > 0 && !this.car.reverseEngaged);
+    return this.lightState;
   }
 
   start(): void {
@@ -160,8 +173,9 @@ export class Game {
     this.pose.x = lerp(this.prev.x, this.car.x, alpha);
     this.pose.z = lerp(this.prev.z, this.car.z, alpha);
     this.pose.heading = lerpAngle(this.prev.heading, this.car.heading, alpha);
-    this.carView.sync(this.pose, this.car.steer, forwardSpeed(this.car), simDt);
-    this.cameraRig.update(this.pose, realDt);
+    this.carView.sync(this.pose, this.car, this.lights(), simDt);
+    this.cameraRig.update(this.pose, this.car, realDt);
+    this.renderer.follow(this.pose.x, this.pose.z, this.pose.heading);
     this.visualTime += realDt;
     this.stageView?.update(this.visualTime);
     this.renderer.render();

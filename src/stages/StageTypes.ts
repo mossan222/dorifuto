@@ -44,5 +44,5 @@ export interface StageDef {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   roads: RoadDef[];
   obstacles: ObstacleDef[];
-  decor: { seed: number; trees: number; buildings: 'auto' | BuildingDef[] };
+  decor: { seed: number; trees: number; buildings: 'auto' | BuildingDef[]; cones?: [number, number][] };
 }

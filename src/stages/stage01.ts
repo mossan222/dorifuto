@@ -23,5 +23,15 @@ export const stage01: StageDef = {
     { kind: 'parkedCar', x: -2.6, z: 72, width: 1.8, length: 4.2, heading: 0 },
     { kind: 'parkedCar', x: 2.6, z: 72, width: 1.8, length: 4.2, heading: 0 },
   ],
-  decor: { seed: 1, trees: 14, buildings: 'auto' },
+  decor: {
+    seed: 1,
+    trees: 14,
+    buildings: 'auto',
+    cones: [
+      [5.6, 64],
+      [5.6, 66],
+      [-5.6, 65],
+      [5.6, 3],
+    ],
+  },
 };

@@ -94,29 +94,29 @@
   - 内容: wall/building/parkedCar/pylon/planter/guardrail の生成と物理側 OBB 登録。パイロンの吹っ飛び演出。
   - 完了条件: Stage 1 の左右駐車車両・奥の壁に当たると止められ、HUD の接触数が増える。
 
-- [ ] **2-3 道路・白線・横断歩道・歩道**
+- [x] **2-3 道路・白線・横断歩道・歩道**
   - 対象: `src/render/builders/Road.ts`, `Crosswalk.ts`, `Sidewalk.ts`
   - 内容: SPEC 6.4 の色・寸法。白線は polygonOffset、横断歩道/タイルは InstancedMesh。
   - 完了条件: Z-fighting なし、ドローコール増加 ≤ 10（`renderer.info` で確認）。
 
-- [ ] **2-4 建物・木・パレット**
+- [x] **2-4 建物・木・パレット**
   - 対象: `src/render/builders/Buildings.ts`, `Trees.ts`, `src/config/palette.ts`
   - 内容: seed 固定の手続き配置、ローポリ・フラットシェーディング、共有マテリアル（`src/render/Materials.ts` も可）。
   - 完了条件: 同じ seed で毎回同じ街並み。60fps 維持。
 
-- [ ] **2-5 ライティング・空・影**
+- [x] **2-5 ライティング・空・影**
   - 対象: `src/render/Renderer.ts`
   - 内容: Hemisphere + Directional（影 2048、車追従）、グラデーション空、Fog。
   - 完了条件: 車と建物に影が落ち、遠景がフォグで馴染む。
 
-- [ ] **2-6 ローポリ車体モデル**
+- [x] **2-6 ローポリ車体モデル**
   - 対象: `src/render/CarView.ts`
   - 内容: Box/Cylinder 組み合わせの車体（ボディ・キャビン・ライト・4輪）、前輪の舵角表示、車輪回転、ドリフト時のわずかなロール。判定フットプリント（4.2×1.8）と見た目の外寸を一致させる。
   - 完了条件: `?debug=1` の判定矩形と車体外形がズレていない。
 
 - [ ] **2-7 カメラ完全版（ドリフト遅延・FOV・接近カメラ）**
   - 対象: `src/camera/CameraRig.ts`, `src/config/camera.ts`
-  - 内容: SPEC 5.2〜5.4、5.7（スナップ）。モードブレンド方式。
+  - 内容: SPEC 5.2〜5.4、5.7（スナップ）。モードブレンド方式。※5.2/5.3（FOV・ドリフト遅延・横ずらし・ロール）は実装済み。残りは接近カメラ(5.4)と `C` 切替。
   - 完了条件: ドリフト中にカメラが遅れて回り込み、枠 12m 以内で高めの視点に滑らかに移行、`C` で視点切替。
 
 - [ ] **2-8 目標マーカーと発光枠**
