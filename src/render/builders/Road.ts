@@ -25,8 +25,11 @@ export function buildRoads(stage: StageDef, city: CityLayout): THREE.Group {
   const asphaltGeos: THREE.BufferGeometry[] = [];
   const lineGeos: THREE.BufferGeometry[] = [];
 
-  // painted lines must not run through parking spots or crosswalks
+  // painted lines must not run through parking spots, crosswalks or across a junction mouth
   const noPaint = [
+    ...stage.roads
+      .filter((r) => r.kind === 'intersection')
+      .map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading })),
     ...[stage.spot, ...stage.dummySpots].map((s) =>
       rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }, 0.8),
     ),

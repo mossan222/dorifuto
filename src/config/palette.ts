@@ -8,6 +8,7 @@ export const PALETTE = {
 
   asphalt: '#3d414b',
   lineWhite: '#f4f4ee',
+  guidePaint: '#ffc21a', // drift guide chevrons / dashed line
   sidewalk: '#ddd3c3',
   sidewalkAlt: '#cdc1ae',
   curb: '#ebe6dc',

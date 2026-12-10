@@ -1,7 +1,13 @@
 # 限界ドリフト・ミリ単位パーキング 詳細仕様書（SPEC）
 
-> 版: v0.1（実装着手前） / 対象: Webブラウザ（PC・キーボード主体、ゲームパッドは Phase 4）
+> 版: v0.2（2026-12-11 部分改訂） / 対象: Webブラウザ（PC・キーボード主体、ゲームパッドは Phase 4）
 > 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、デバッグパネルから実行時に調整できること。
+
+### 改訂履歴
+| 版 | 内容 |
+|---|---|
+| v0.1 | 初版（実装着手前） |
+| v0.2 | プレイテストで「まっすぐ進んでブレーキで止めるだけになり、ドリフトが主役になっていない」と判明したため、ドリフトを主役にする部分改訂。①**ドリフト・フィニッシュ**（3.9）：停車直前のドリフトが S/GOD の条件。不成立ならランク上限A（3.6）、ドリフト駐車でボーナスとスコア×1.25（3.7）。HUD に `DRIFT READY!`（7.1）、リザルトに `NO DRIFT`（7.2）を表示。②**Stage 1 を「T字路・横滑り縦列」に刷新**（6.2/6.3）。路面に目安ペイントを追加（6.1/6.4）。③**サイドブレーキ物理**：回転速度を指定する方式に変更、真横スライドと減速を追加（2.2/2.3）。カメラはスライド中に進行方向を見る（5.3）。④最小限の**衝突**（2.4）と **lil-gui デバッグパネル**を前倒しで実装。 |
 
 ---
 
@@ -84,8 +90,9 @@ requestAnimationFrame(realNow):
 throttle == 0 かつ reverse入力 == 0        // アクセルを離している＝コミットの意思
 insideRatio >= JUDGE_MIN_INSIDE (0.5)       // 枠に半分以上入っている
 ```
-- 確定時に `v = 0, ω = 0` にスナップ。
+- 確定時に `v = 0, ω = 0` にスナップ。**スナップの直前に**、ドリフト・フィニッシュ（3.9）を評価して `RunSession.finish` に保存する。
 - `insideRatio < 0.5` で停止した場合は判定せずプレイ続行（HUDに「枠に入れよう」ヒント）。
+- （v0.2）スライド中はフットブレーキを押し続けてもバックに入らない（2.3）。横滑りで止まった瞬間にブレーキを踏んでいても、そのまま確定する。
 - コンセプトは「一発で滑り込む」ため、枠内でアクセルを離して止まった時点で確定する（切り返しによる微調整はできない）。
 - 設定 `commitMode: 'auto' | 'manual'`（Phase 4）。`manual` は停止中に Enter で確定する練習用モード。
 
@@ -147,15 +154,27 @@ steer:    目標値へ 4.0/s で接近（0→1 = 0.25s）、中立復帰は 6.0/
 | `LAT_DRIFT` | 1.2 /s | ドリフト時 |
 | `LAT_HANDBRAKE` | 0.6 /s | サイドブレーキ保持中 |
 | `HANDBRAKE_DECEL` | 4 m/s² | 走行中。低速(<3m/s)では 10 m/s²（ブレーキ代わり） |
-| `HANDBRAKE_YAW_GAIN` | 1.6 | サイド中の目標ヨーレート倍率 |
+| `HANDBRAKE_YAW_GAIN` | 1.6 | （v0.2）低速グリップ時のヨー上限（キネマティック上限）の、サイド中の倍率 |
+| `HANDBRAKE_YAW_RATE` | 180 °/s | （v0.2）サイド中にステアを全開にしたときの回転速度。速度が `HANDBRAKE_YAW_SPEED` 以上で最大になる。キーを 0.5s 押すと約90°、1s 強で180° |
+| `HANDBRAKE_YAW_SPEED` | 8 m/s | （v0.2）これ未満では回転速度が速度に比例して落ちる（遅いほど微調整しやすい） |
+| `HANDBRAKE_YAW_RESPONSE` | 12 /s | （v0.2）サイド中のヨー追従係数。ステアを離したあとの回り過ぎ量を決める（キー入力の戻りを含め約30°） |
+| `SLIDE_DECEL` | 5 m/s² | （v0.2）サイド中の横滑りに一定の減速をかける。真横スライドが一定の距離で止まる |
+| `SLIDE_BRAKE_DECEL` | 9 m/s² | （v0.2）スライド中（サイド中またはドリフト中）にフットブレーキを踏んだときの横方向の追加減速。スライド距離の補正に使う |
+| `REVERSE_MAX_SLIDE` | 0.5 m/s | （v0.2）速度がこれ以上ある間はバックに入らない（真横スライド中は vF≈0 でも後退させない） |
 | `DRIFT_STEER_GAIN` | 1.4 | ドリフト中の目標ヨーレート倍率 |
 | `DRIFT_ALIGN` | 2.0 /s | ドリフト中、車体の向きを進行方向へ戻す自己復元。ステア量でドリフト角が決まる操作感にする |
 | `DRIFT_ENTER_SLIP` | 12° | |
 | `DRIFT_ENTER_SPEED` | 8 m/s | |
 | `DRIFT_EXIT_SLIP` | 5° | この値未満が 0.15s 続くと終了 |
 | `GRIP_RECOVERY_TIME` | 0.35 s | ドリフト→グリップの摩擦係数補間時間 |
-| `DRIFT_MOMENTUM_TRANSFER` | 0.25 | 横速度減衰分のうち前進速度へ変換する割合（ドリフト時のみ） |
-| `MAX_SLIP` | 70° | スリップ角上限（スピン防止） |
+| `DRIFT_MOMENTUM_TRANSFER` | 0.25 | 横速度減衰分のうち前進速度へ変換する割合（ドリフト中のみ。v0.2：サイド中は 0） |
+| `MAX_SLIP` | 70° | スリップ角上限（スピン防止）。v0.2：ドリフト中のみ適用 |
+| `MAX_SLIP_HANDBRAKE` | 90° | （v0.2）サイド中のスリップ角上限。90°＝制限なしで、真横スライドを許す |
+| `COLLISION_RESTITUTION` | 0.2 | （v0.2）衝突の反発係数 e（2.4） |
+| `COLLISION_FRICTION` | 0.85 | （v0.2）衝突時に残す接線速度の割合（2.4） |
+| `CONTACT_SPEED` | 1.5 m/s | （v0.2）これを超える衝突を「接触」として数える（2.4） |
+
+> v0.2 の調整意図：「高速進入 → Space＋ステアで90〜180°向きを変える → 横滑りしながら減速して枠内で静止」を狙って決められるようにする。18 m/s で走ってきてガイド線でサイドを引くと、約 0.55s キーを押して約90°回り、約13m 横滑りして止まる（フットブレーキで約3割短くできる）。`?debug=1` のパネルで実行中に調整できる。
 
 ### 2.3 物理更新（1ステップ、dt=1/120）
 状態: `pos(x,z)`, `θ`, `vel(x,z)`（ワールド）, `ω`, `steer`, `isDrifting`, `gripBlend(0..1)`。
@@ -167,7 +186,8 @@ vF = vel·f, vL = vel·r, speed = |vel|
 // 1. 縦方向
 if throttle>0:              vF += ENGINE_ACCEL*(1-(vF/MAX)^2)*throttle*dt
 if brake>0:
-   if vF > 0.5:             vF -= brakeDecel(vF)*brake*dt（0を跨いだら0にクランプ）
+   if !reverse && (vF > 0.05 || speed > REVERSE_MAX_SLIDE):
+                            vF -= brakeDecel(vF)*brake*dt（0を跨いだら0にクランプ）   // 横滑り中もバックに入らない
    else:                    停止後 REVERSE_ENGAGE_DELAY 経過で vF -= REVERSE_ACCEL*brake*dt（下限 -MAX_SPEED_REV）
 vF -= sign(vF)*(ROLL_DRAG + AIR_DRAG*vF²)*dt（0を跨がない）
 if handbrake:               vF -= sign(vF)*hbDecel*dt
@@ -179,31 +199,39 @@ exit : |β|<DRIFT_EXIT_SLIP が 0.15s 継続 or speed<3
 gripBlend: drift中→0、非drift→ GRIP_RECOVERY_TIME かけて 1 へ線形
 
 // 3. ヨー
-δ = steer * δmax(vF)
-ωTarget = -(vF * tan(δ) / WHEELBASE)                  // 右ステア(+)でθ減少
-ωTarget *= drifting ? DRIFT_STEER_GAIN : 1
-ωTarget += drifting ? -β * DRIFT_ALIGN * sign(vF) : 0
-ωTarget *= handbrake ? HANDBRAKE_YAW_GAIN : 1
-k = lerp(YAW_RESPONSE_DRIFT, YAW_RESPONSE_GRIP, gripBlend)
+if handbrake:                                          // (v0.2) サイドターン：速度で回転速度が決まる
+   ωTarget = -steer * HANDBRAKE_YAW_RATE * clamp(speed / HANDBRAKE_YAW_SPEED, 0, 1)
+   k = HANDBRAKE_YAW_RESPONSE                          // 自己復元なし → 向きはプレイヤーが決める
+else:
+   δ = steer * δmax(vF)
+   ωTarget = -(vF * tan(δ) / WHEELBASE)               // 右ステア(+)でθ減少
+   ωTarget *= drifting ? DRIFT_STEER_GAIN : 1
+   ωTarget += drifting ? -β * DRIFT_ALIGN * sign(vF) : 0
+   k = lerp(YAW_RESPONSE_DRIFT, YAW_RESPONSE_GRIP, gripBlend)
 ω += (ωTarget - ω) * (1 - exp(-k*dt))
-非ドリフト時は |ω| ≤ speed*tan(STEER_MAX_LOW)/WHEELBASE にクランプ（停止中に車体が回り続けない）
+非ドリフト時は |ω| ≤ speed*tan(STEER_MAX_LOW)/WHEELBASE（サイド中は ×HANDBRAKE_YAW_GAIN）にクランプ（停止中に車体が回り続けない）
 θ += ω*dt
 
 // 4. 横方向（θ更新後の f,r で再分解）
 μ = handbrake ? LAT_HANDBRAKE : lerp(LAT_DRIFT, speed<2 ? LAT_GRIP_LOWSPEED : LAT_GRIP, gripBlend)
 vL' = vL * exp(-μ*dt)
-if drifting: vF += sign(vF) * |vL - vL'| * DRIFT_MOMENTUM_TRANSFER
-|β| > MAX_SLIP なら vL' をクランプ
+slide = (handbrake ? SLIDE_DECEL : 0) + ((handbrake || drifting) && !reverse ? SLIDE_BRAKE_DECEL*brake : 0)
+vL' = approachZero(vL', slide*dt)                      // (v0.2) スライドの一定減速
+if drifting && !handbrake: vF += sign(vF) * |vL - vL'| * DRIFT_MOMENTUM_TRANSFER   // ロックした後輪は押し出さない
+drifting && |β| > (handbrake ? MAX_SLIP_HANDBRAKE : MAX_SLIP) なら速度を保ったまま vL' をクランプ
 vel = f*vF + r*vL'
 pos += vel*dt
 ```
 **ポイント**: 車体の向き θ は ω で回り、速度ベクトルは横速度の減衰でゆっくり向きに追従する → 向きと進行方向のズレ（＝ドリフト角）が自然に発生。カウンターステアは ωTarget を逆向きにして角度を保持する操作になる。
 
-### 2.4 衝突
+**サイドターン → スライド停車（v0.2）**: Space を押したままステアを入れると、そのステア量に比例した速さで車体が回る（向きは進行方向に引き戻されない）。ステアを離すと約30°余分に回って止まり、そのまま真横に滑りながら `SLIDE_DECEL` で減速して静止する。フットブレーキで滑る距離を短くできる。回転速度は速度に比例して落ちるので、止まる直前ほど小さく角度を微調整できる。スリップ角の上限（MAX_SLIP）はドリフト中だけにかける。そのため、低速でサイドを離しても車が鼻先方向へ押し出されることはない。
+
+### 2.4 衝突（v0.2 で最小実装、`physics/Collision.ts`）
 - 障害物は `OBB(center, halfExtents, θ)` または円。車は OBB（4.2×1.8）。
-- 2D SAT で最小貫通軸を求め、押し出し。法線方向速度を `-e * vN`（反発 e=0.2）、接線速度×0.85。
-- `|vN| > 1.5 m/s` の衝突は「接触」としてカウント（減点）、シェイク trauma +0.3、衝突SE。
-- パイロンは動的（ぶつかると速度方向に飛ぶ簡易演出、以後衝突無効）・接触カウント対象。
+- 2D SAT（`math2d.obbContact`）で最小貫通軸を求め、押し出す。法線方向速度は `-e * vN`（反発 e=`COLLISION_RESTITUTION`=0.2）にする。接線速度とヨーレートは `keep = 1 - (1 - COLLISION_FRICTION) * clamp(|vN| / CONTACT_SPEED)` 倍にする。軽く触れる程度ならほとんど減速しない（壁沿いに押し付けても止まらない）。
+- `|vN| > CONTACT_SPEED (1.5 m/s)` の衝突は「接触」として数える（減点・ランク上限S）。シェイク trauma +0.3、衝突SE は Phase 3。
+- 衝突対象は `stage.obstacles` のうち `pylon` 以外。物理ステップの直後に解決する（`PlayingState`）。
+- パイロンは動的（ぶつかると速度方向に飛ぶ簡易演出、以後衝突無効）・接触カウント対象（Phase 2 後半）。
 
 ### 2.5 完全停止判定の閾値（まとめ）
 | 名前 | 値 |
@@ -270,28 +298,54 @@ insideRatio = area(clip(carPoly, spotPoly)) / (CAR_LENGTH*CAR_WIDTH)
 - `insideRatio < 0.9` → **MISS**
 - `0.9 ≤ insideRatio < 1.0`（白線踏み）→ 上限 **B**
 - 接触カウント ≥ 1 → 上限 **S**（GODは無接触のみ）
+- （v0.2）**`driftFinish == false`（ドリフトせずに普通に停車）→ 上限 A**（`RANK_CONFIG.noDriftCap`）。精度がどれだけ高くても S / GOD にならず、ヒットストップ演出（4.2/4.3）も発生しない。
 
-> 調整目標: 熟練者で GOD 率 3〜5%、S 率 20% 程度。Phase 4 のプレイテストで閾値を再調整（`src/config/ranks.ts`）。
+> 調整目標: 熟練者で GOD 率 3〜5%、S 率 20% 程度（いずれもドリフト・フィニッシュ時）。Phase 4 のプレイテストで閾値を再調整（`src/config/ranks.ts`）。
 
 ### 3.7 スコア計算
 ```
 posScore   = round(6000 * exp(-posErr_mm / 80))        // 5mm→5636, 20mm→4673, 50mm→3212
 angScore   = round(3000 * exp(-angleErr_deg / 3))      // 0.5°→2539, 3°→1104
 timeScore  = round(3000 * clamp((timeLimit - t) / (timeLimit - parTime), 0, 1))  // t≤par で満点
-driftBonus = round(min(1000, driftTime_s * 250))       // PLAYING中のドリフト状態累計時間
+driftBonus = driftFinish
+  ? round(1000                                              // 成立ボーナス
+        + 2000 * clamp((finish.maxDeg - 20) / (70 - 20))    // 停車直前ドリフトの最大角 20°→0 … 70°→2000
+        + 2000 * clamp((finish.entrySpeed - 8) / (20 - 8))) // そのドリフト開始時の速度 8 m/s→0 … 20 m/s→2000
+  : round(min(1000, driftTime_s * 250))                     // 不成立: 従来どおり（PLAYING中のドリフト累計時間）
+driftMult  = driftFinish ? 1.25 : 1                    // (v0.2) ドリフト駐車倍率
 insideFactor = insideRatio >= 1 ? 1 : insideRatio^4
 penalty    = contacts * 500 + pylons * 300
 godBonus   = rank == GOD ? 5000 : 0
 
-total = max(0, round((posScore + angScore + timeScore + driftBonus) * insideFactor) + godBonus - penalty)
+total = max(0, round((posScore + angScore + timeScore + driftBonus) * insideFactor * driftMult) + godBonus - penalty)
 MISS / FAIL の場合 total = 0
 ```
-- 理論最大: 6000+3000+3000+1000+5000 = **18000**。
+- 理論最大: (6000+3000+3000+5000)×1.25 + 5000 = **26250**（v0.1 は 18000）。
+- ドリフトなしの最大は A ランクの 6000+3000+3000+1000 = **13000**（GOD ボーナス・倍率なし）。
+- 係数はすべて `SCORE_CONFIG`（`finishBase / finishAngle* / finishSpeed* / finishMult`）。
 
 ### 3.8 リアルタイム精度ゲージ（PLAYING中）
 - 枠中心までの距離 < 10m でゲージ表示。毎フレーム 3.2〜3.5 を計算（コストは数十flop）。
 - ゲージ色: 予測ランク（現在姿勢で止まった場合）に応じ MISS灰 / C白 / B水色 / A緑 / S橙 / GOD金。
 - 枠フレームの発光色も同じ色に同期。
+- （v0.2）予測ランクは「今止まった場合」の `driftFinish`（= `DRIFT READY` 表示中か）を含めて計算する（READY でなければ A まで）。
+
+### 3.9 ドリフト・フィニッシュ（v0.2 新設、`gameplay/DriftFinish.ts`）
+停車確定（1.4）の直前 **2.0 秒以内**に、次の両方を満たす**ひと続きのドリフト**があれば `driftFinish = true`（ドリフト駐車成立）とする。
+- 最大ドリフト角（|スリップ角 β| の最大）≥ **20°**
+- ドリフトが途切れずに **0.25 秒**以上続いている
+
+```
+DriftFinishTracker.update(dt, drifting, |β|deg, speed)   // 毎物理ステップ（衝突解決の後）
+  drifting が立ち上がった時刻 = 区間開始。その時の speed を entrySpeed として記録
+  区間中に (経過 ≥ minDurationSec && 区間の最大角 ≥ minAngleDeg) を満たす間、
+      qualLast = 現在時刻、qualMax = 区間の最大角、qualEntry = entrySpeed   // 最新の成立区間
+ready  = (現在時刻 - qualLast) ≤ windowSec                                     // HUD「DRIFT READY!」
+result = ready ? { ok: true, maxDeg: qualMax, entrySpeed: qualEntry } : { ok: false, 0, 0 }
+```
+- 設定は `DRIFT_FINISH_CONFIG = { windowSec: 2.0, minAngleDeg: 20, minDurationSec: 0.25 }`（`src/config/ranks.ts`、デバッグパネルで変更可）。
+- 「ドリフト中」は物理の `drifting` フラグ（2.3）。速度が 3 m/s 未満になるとドリフトは解除されるが、スライド停車の最後の部分はふつう 2.0 秒の窓に収まる。
+- 効果: ランク上限（3.6）、driftBonus と ×1.25（3.7）、HUD バッジ（7.1）、リザルト表示（7.2）。
 
 ---
 
@@ -305,7 +359,8 @@ slowMo(scale, holdReal, easeOutReal)        // scale で hold、easeOutReal か�
 approachSlow(scale)                         // 毎フレーム要求（任意機能）
 ```
 
-### 4.2 GOD（≤5mm かつ ≤0.5°）タイムライン（実時間 t=0 が停車確定）
+### 4.2 GOD（≤5mm かつ ≤0.5° **かつドリフト・フィニッシュ**）タイムライン（実時間 t=0 が停車確定）
+> v0.2: GOD / S のヒットストップ演出は **`driftFinish == true` のときだけ**発生する。ドリフトなしの停車はランク上限 A（3.6）なので、4.3 の A/B/C 演出になる。
 | t (ms) | 出来事 |
 |---|---|
 | 0 | `hitStop(120)`。画面白フラッシュ（不透明度0.7→0、60ms）。**インパクトSE**（4.5参照）。シェイク trauma=0.6。枠フレームが金色に発光（emissive 3.0）、地面に金色リング衝撃波（半径0→6m、0.5s、実時間） |
@@ -321,7 +376,7 @@ approachSlow(scale)                         // 毎フレーム要求（任意機
 | ランク | 演出 |
 |---|---|
 | S | `hitStop(60)`、trauma 0.35、橙フラッシュ（0.4）、インパクトSE（弱め、ゲイン0.6）、`SHOWCASE` 0.8s で寄りカメラ |
-| A/B/C | ヒットストップなし、停車チャイム、`SHOWCASE` 0.6s |
+| A/B/C | ヒットストップなし、停車チャイム、`SHOWCASE` 0.6s（ドリフトなしで上限 A に抑えられた停車もここ） |
 | MISS | 低いブザー、カメラは寄らず 0.6s 後リザルト |
 | FAIL | TIME UP: 画面彩度低下＋ブザー / COURSE OUT: 落下を俯瞰で見せる |
 
@@ -384,6 +439,7 @@ P の posErr < 40mm かつ 予測 insideRatio ≥ 0.95
 
 ### 5.3 ドリフト時（チェイスの補正）
 - カメラヨー追従 rate を 8 → **3.5 /s** に落とす（遠心力で遅れて回り込む感覚）。
+- （v0.2）**スライド追従**: 車体の向きと進行方向のなす角を `travelAngle` とする。`slide = clamp(travelAngle / 60°)` に応じて、カメラヨーの進行方向ブレンドを 0.35 → **0.85**、注視方向を「車首方向」→「カメラヨー方向」へ寄せる（`CAMERA.chase.slideVelocityBlend / slideSlip`）。90° 振って横滑りしているあいだも、滑っていく先（駐車の隙間）が画面中央に見える。速度 2 m/s 未満とバック中は、ブレンドと進行方向を保持する（止まり際にカメラが振り戻らない）。
 - 横オフセット: `lateral = -sin(β) * 0.8 m`（滑っている外側へずらし、ドリフト角を見せる）。
 - FOV +4°、ロール `β * 0.05`（最大 3°）。
 - グリップ復帰時は 0.35s かけて通常値へ。
@@ -420,8 +476,12 @@ interface StageDef {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   roads: RoadDef[];          // 矩形道路・交差点・横断歩道
   obstacles: ObstacleDef[];  // 'wall' | 'building' | 'parkedCar' | 'pylon' | 'planter' | 'guardrail'
+  guides?: GuideDef[];       // (v0.2) 路面の目安ペイント（6.4）
   decor: { seed: number; trees: number; buildings: 'auto' | BuildingDef[] };
 }
+// (v0.2) heading = 矢印の向き（dashLine は heading に直交して引く）。width = heading に直交方向、length = heading 方向
+interface GuideDef { kind: 'chevrons' | 'dashLine'; x: number; z: number; heading: number;
+  width: number; length: number; count?: number }
 ```
 ※座標は start 位置を原点付近に置き、進行方向 +Z。heading の単位は rad。
 
@@ -429,7 +489,7 @@ interface StageDef {
 
 | # | 名前 | 枠 | 時間制限 / パー | 初速 | 学習要素 |
 |---|---|---|---|---|---|
-| 1 | ストレート一発停め | 直進突き当たり・前向き 2.5×5.0 | 12s / 5s | 12 m/s | 減速タイミングと精密停車アシスト |
+| 1 | **T字路・横滑り縦列**（v0.2） | T字路の向こう側、前後に車が詰まった縦列の隙間 3.0×6.5（±90°、バック可） | 15s / 6s | 18 m/s | 高速進入 → Space＋ステアで90°振る → 横滑りでピタッと止める（ドリフト駐車の基本） |
 | 2 | 交差点ドリフト縦列 | 右折直後の縦列 2.3×6.0 | 16s / 9s | 14 m/s | ドリフトで曲がり→縦列枠へ流し込み |
 | 3 | 直角スライド・ショップ前 | 道路脇の直角駐車 2.5×5.0（バック可） | 14s / 7s | 14 m/s | サイドブレーキで90°向き変え |
 | 4 | S字クランク狭小枠 | コーナー立ち上がり直後 2.1×4.6 | 18s / 11s | 12 m/s | 切り返しドリフト、狭い枠 |
@@ -437,10 +497,14 @@ interface StageDef {
 
 ### 6.3 各ステージ詳細
 
-**Stage 1: ストレート一発停め**
-- 道路: 幅10m、z=-10〜75。突き当たり z=76〜80 に建物（壁 OBB）。
-- 枠: 中心 (0, 72)、heading 0、2.5×5.0。左右 x=±2.6 に同サイズのダミー枠＋駐車車両。
-- 両側歩道（幅3m、タイル）、街路樹 10m 間隔、横断歩道 z=30。
+**Stage 1: T字路・横滑り縦列**（v0.2 で「ストレート一発停め」から差し替え。旧版はまっすぐ進んでブレーキで止めるだけで、ドリフトが不要だった）
+- 進入路A: 幅10m、x=-5〜5、z=-10〜47。交差点部（intersection）z=47〜50。突き当たりは横道B（heading π/2、z=50〜60、x=-45〜45）とのT字路。横断歩道 z=14。
+- 枠: 中心 (0, 58.2)、heading +π/2、**幅3.0（Z方向）×長さ6.5（X方向）**、`allowReverse=true`（左右どちらへ振っても可）。進入路の正面、横道Bの奥側の路肩（縁石 z=60）に沿った縦列駐車の隙間。
+- 縦列の駐車車両（向き ±π/2）: x=±5.55（バンパー |x|=3.45 ＝枠線のすぐ外）、x=±13.3。ダミー枠 x=±6.65、±13.3（開いた側が目標枠を向く）。
+- スタート: (1.4, 0)、heading 0、**18 m/s**（左車線を高速進入）。
+- **想定ルート**: アクセルを離して流す → 黄色の破線 z=45 で **Space＋→** → 約 0.55s で約90°振る → Space を押したまま約13m 横滑り → 隙間で静止。速すぎたらフットブレーキでスライドを縮める。
+- **グリップでは決まらない**: 最小回転半径（約4.2〜4.5m）のため、低速のフルロックでは前後の車に当たるか、枠中心から約1m以上ずれる（MISS）。そもそもドリフトなしは上限 A。`tests/stage01.test.ts` で「ガイド通りの入力でドリフト駐車が成立する」「グリップで入るどの走り方でも、接触なしで C 以上にはならない」を確認している。
+- 路面ペイント（6.4）: 左車線 x=1.4 に前向きシェブロン×4（z=29〜43）→ 横断する黄色破線 z=45（ここで Space＋→）→ 右（-X）向きシェブロン×3（z≈46.4）。破線の位置は、スタート速度のまま流してきた場合に合わせてある。
 
 **Stage 2: 交差点ドリフト縦列**
 - 道路A: x=-5〜5、z=-10〜65。交差点中心 (0, 60)、10×10。道路B: z=55〜65、x=-80〜5（右折で -X 方向へ）。
@@ -467,6 +531,7 @@ interface StageDef {
 
 ### 6.4 共通の見た目要素
 - アスファルト `#4a4e5a`、白線 `#f5f5f0`（幅0.15m）、横断歩道（0.5m 幅ストライプ×8、Instanced）、歩道タイル `#d9cfc0`/`#cfc4b3` の市松（1m グリッド、Instanced or 頂点カラー）。
+- （v0.2）**ドリフト目安ペイント**（`render/builders/GuidePaint.ts`、黄 `#ffc21a`、1メッシュに結合）: `chevrons` は「^」形の矢印を `count` 個（腕の太さ 0.32m）、`dashLine` は heading に直交する破線（0.9m 描いて 0.55m 空ける）。初めてでも「ここでサイドを引いて、こっちへ振る」と分かるようにする。交差点部（intersection）の矩形内には白線を引かない（T字路の口を横切る線を出さない）。
 - 木: 幹 Cylinder(6面) `#8b5a3c` + 葉 Icosahedron(detail0) or Cone(6面) `#5cbf6a`/`#3fa35a`。ランダム回転・スケール 0.8〜1.3（seed 固定）。
 - 建物: Box + 窓帯（頂点カラーの帯 or 小さな Box の Instanced）。パステル `#f2a65a #7fc8f8 #ffd166 #ef8a8a #a0d995`。屋上に室外機 Box。
 - 空: 背景グラデーション（`scene.background` に縦グラデの CanvasTexture `#8ecdf7`→`#e8f6ff`）、Fog（near 60, far 180）。
@@ -485,6 +550,7 @@ interface StageDef {
 ┌───────────────────────────────────────────────┐
 │ STAGE 2  交差点ドリフト縦列        ⏱ 07.42 / 16.00 │  ← 上部中央: 経過時間（残り3sで赤点滅）
 │                                     BEST 8.91 │
+│              ⟪ DRIFT READY! ⟫                 │  ← (v0.2) ドリフト・フィニッシュ条件成立中だけ表示
 │                                               │
 │                 [ 精度ゲージ ]                 │  ← 枠まで10m以内で中央下に出現
 │         ±  23.4 mm   ∠ 1.82°   IN 100%        │
@@ -499,23 +565,26 @@ interface StageDef {
 - ドリフト角: 半円メーター（0〜70°）、ドリフト中は数値が橙で拡大、累計ドリフト時間表示。
 - 精度ゲージ: 位置ズレ（<1000mm は `xx.x mm`、以上は `x.xx m`）、角度ズレ（0.01°）、収まり率、予測ランク色バー。右側に**ミニ俯瞰図**（枠矩形と車体輪郭を 1:50 で描画した 120×120px の SVG、ズレを誇張表示×5 のトグルあり）。
 - 停止したが insideRatio<0.5 のとき「枠に半分以上入れて停車！」ヒント。
+- （v0.2）**`DRIFT READY!` バッジ**: `DriftFinishTracker.ready`（3.9）の間だけ、タイマーの下中央に表示する。登場時に 1.6→1.0 倍でポップ。背景は青→シアン→金→橙のグラデーションが流れ、外側の発光が青↔金で脈動する（CSS アニメーション）。「このまま枠へ滑り込めば S/GOD が狙える」とひと目で分かるようにするのが目的。条件が切れたら消える。
 
 ### 7.2 リザルト画面
 ```
         ★ MILLI-PERFECT!! ★          （ランクスタンプ）
+   [ DRIFT FINISH ×1.25  最大 72° / 進入 65 km/h ]   ← (v0.2) 青→金の帯
    位置ズレ      3.2 mm   （前後 +2.1 / 左右 -2.4 mm）
    角度ズレ      0.12°
    4隅ズレ      FL 4.1  FR 3.0  RL 5.2  RR 2.8 mm
    収まり率      100.0 %
-   タイム        6.84 s  (PAR 9.00)
+   タイム        5.84 s  (PAR 6.00)
    ─────────────────────
    精度   5,636 + 2,880
-   タイム 3,000   ドリフト 625   GOD +5,000   接触 -0
-   SCORE  17,141      NEW RECORD!
-   BEST   ズレ 3.2mm / タイム 6.21s / スコア 17,141
+   タイム 3,000   ドリフト 4,667   ドリフト駐車 ×1.25   GOD +5,000   接触 -0
+   SCORE  25,229      NEW RECORD!
+   BEST   ズレ 3.2mm / タイム 5.84s / スコア 25,229
 
    [R] リトライ   [Enter] 次のステージ   [Esc] タイトル
 ```
+- （v0.2）ドリフトせずに停車した場合は、帯の代わりに **`NO DRIFT（ドリフト駐車でS/GOD解放！）`**（橙の枠付き）を表示する。このときランクは A が上限（3.6）。
 - 数値は 300ms ずつ順番にカウントアップ表示（Enter で即全表示）。
 - 自己ベスト更新項目は金色＋「NEW」。
 - 背景は 5.6 のリザルトカメラ映像（4隅のズレ線付き）。
@@ -565,6 +634,7 @@ interface StageDef {
 │  │  └─ Collision.ts         # SAT・押し出し・応答
 │  ├─ gameplay/               # ★Three非依存
 │  │  ├─ ParkingJudge.ts      # posErr/angleErr/corners/insideRatio
+│  │  ├─ DriftFinish.ts       # (v0.2) ドリフト・フィニッシュ判定（3.9）
 │  │  ├─ Scoring.ts           # rank / score
 │  │  ├─ StopDetector.ts      # 停車確定判定
 │  │  ├─ RunSession.ts        # 1プレイの状態（タイマー、統計、接触数）
@@ -582,7 +652,7 @@ interface StageDef {
 │  │  ├─ GhostView.ts
 │  │  ├─ StageBuilder.ts      # StageDef → THREE.Group（キャッシュ）
 │  │  ├─ builders/  Road.ts  Sidewalk.ts  Crosswalk.ts  Buildings.ts  Trees.ts
-│  │  │             ParkingSpot.ts  Marker.ts  Rooftop.ts  Obstacles.ts
+│  │  │             ParkingSpot.ts  Marker.ts  Rooftop.ts  Obstacles.ts  GuidePaint.ts(v0.2)
 │  │  ├─ SkidMarks.ts         # リングバッファ帯
 │  │  ├─ Particles.ts         # 煙・紙吹雪・衝撃波リング（Instanced プール）
 │  │  └─ Materials.ts         # 共有マテリアル（使い回し）
@@ -602,6 +672,7 @@ interface StageDef {
 └─ tests/
    ├─ math2d.test.ts  carPhysics.test.ts  collision.test.ts
    ├─ parkingJudge.test.ts  scoring.test.ts  stopDetector.test.ts  ghost.test.ts
+   ├─ driftFinish.test.ts  stage01.test.ts（v0.2: ガイド通りの入力でドリフト駐車が成立するかを end-to-end で確認）
 ```
 
 ### 8.1 主要インターフェース
@@ -620,8 +691,15 @@ function judge(car: CarPose, spot: SpotDef, dims: CarDims): JudgeResult;
 
 // gameplay/Scoring.ts
 type Rank = 'GOD' | 'S' | 'A' | 'B' | 'C' | 'MISS';
-function rankOf(j: JudgeResult, contacts: number, cfg: RankConfig): Rank;
+function rankOf(j: JudgeResult, contacts: number, driftFinish: boolean, cfg: RankConfig): Rank; // v0.2
 function scoreOf(j: JudgeResult, rank: Rank, run: RunStats, stage: StageDef, cfg: ScoreConfig): ScoreBreakdown;
+// RunStats.finish: DriftFinishResult { ok, maxDeg, entrySpeed }、ScoreBreakdown に driftFinish / driftMult（v0.2）
+
+// gameplay/DriftFinish.ts（v0.2）
+class DriftFinishTracker { update(dt, drifting, slipDeg, speed): void; readonly ready: boolean; result(): DriftFinishResult }
+
+// physics/Collision.ts（v0.2）
+function collideCar(s: CarState, boxes: readonly Obb[], p: Tuning): number; // 最大衝突速度 m/s
 ```
 
 ### 8.2 依存の向き

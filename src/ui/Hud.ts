@@ -1,4 +1,4 @@
-// In-game HUD (Phase 1: timer, speed, drift angle, countdown, hint, debug text).
+// In-game HUD (timer, speed, drift angle, DRIFT READY badge, countdown, hint, debug text).
 
 function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
   const d = document.createElement('div');
@@ -16,6 +16,7 @@ export class Hud {
   private drift: HTMLDivElement;
   private center: HTMLDivElement;
   private hint: HTMLDivElement;
+  private ready: HTMLDivElement;
   private debug: HTMLDivElement;
   private last = new Map<HTMLElement, string>();
 
@@ -28,6 +29,7 @@ export class Hud {
     this.drift = el(this.root, 'hud-drift mono');
     this.center = el(this.root, 'hud-center hidden');
     this.hint = el(this.root, 'hud-hint hidden', '枠に半分以上入れて停車！');
+    this.ready = el(this.root, 'hud-ready hidden', 'DRIFT READY!');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -67,6 +69,11 @@ export class Hud {
 
   showHint(on: boolean): void {
     this.hint.classList.toggle('hidden', !on);
+  }
+
+  /** Drift-finish condition met: stopping in the spot now unlocks S / GOD (SPEC 3.9). */
+  setDriftReady(on: boolean): void {
+    this.ready.classList.toggle('hidden', !on);
   }
 
   setDebug(text: string | null): void {

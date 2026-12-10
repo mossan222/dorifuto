@@ -21,6 +21,9 @@ preloadCityAssets((loaded, total) => {
 }).then(() => {
   loading.remove();
   const game = new Game(document.getElementById('app')!, ui, { stageIndex, debug });
-  if (debug) (window as unknown as { __game: Game }).__game = game; // console / automated checks
+  if (debug) {
+    (window as unknown as { __game: Game }).__game = game; // console / automated checks
+    void import('./debug/DebugPanel').then((m) => m.createDebugPanel());
+  }
   game.start();
 });

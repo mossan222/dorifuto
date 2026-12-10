@@ -97,7 +97,8 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): vo
   }
 
   if (inp.brake > 0) {
-    if (vF > 0.05 && !s.reverseEngaged) {
+    // still sliding (e.g. sideways after a handbrake turn, vF ≈ 0): keep braking, never engage reverse
+    if (!s.reverseEngaged && (vF > 0.05 || speed > p.REVERSE_MAX_SLIDE)) {
       vF = approachZero(vF, brakeDecel(vF, p) * inp.brake * dt);
       s.reverseTimer = 0;
     } else {
@@ -150,15 +151,23 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): vo
   else s.gripBlend = Math.min(1, s.gripBlend + dt / p.GRIP_RECOVERY_TIME);
 
   // --- 3. yaw ---
-  const delta = inp.steer * steerMaxRad(vF, p);
-  let wTarget = -(vF * Math.tan(delta)) / p.WHEELBASE;
-  if (s.drifting) {
-    wTarget *= p.DRIFT_STEER_GAIN;
-    // self-align: heading rotates toward the velocity direction
-    wTarget += -beta * p.DRIFT_ALIGN * Math.sign(vF || 1);
+  let wTarget: number;
+  let k: number;
+  if (inp.handbrake) {
+    // handbrake turn: the nose swings toward the steer at a rate set by total speed (not vF), so the
+    // car keeps rotating past 90° while it slides sideways. No self-align → the angle is the player's.
+    wTarget = -inp.steer * p.HANDBRAKE_YAW_RATE * DEG * clamp01(speed / p.HANDBRAKE_YAW_SPEED);
+    k = p.HANDBRAKE_YAW_RESPONSE;
+  } else {
+    const delta = inp.steer * steerMaxRad(vF, p);
+    wTarget = -(vF * Math.tan(delta)) / p.WHEELBASE;
+    if (s.drifting) {
+      wTarget *= p.DRIFT_STEER_GAIN;
+      // self-align: heading rotates toward the velocity direction
+      wTarget += -beta * p.DRIFT_ALIGN * Math.sign(vF || 1);
+    }
+    k = lerp(p.YAW_RESPONSE_DRIFT, p.YAW_RESPONSE_GRIP, s.gripBlend);
   }
-  if (inp.handbrake) wTarget *= p.HANDBRAKE_YAW_GAIN;
-  const k = lerp(p.YAW_RESPONSE_DRIFT, p.YAW_RESPONSE_GRIP, s.gripBlend);
   s.yawRate += (wTarget - s.yawRate) * (1 - Math.exp(-k * dt));
   if (!s.drifting) {
     // kinematic cap: a gripping car cannot yaw faster than its rolling speed allows
@@ -179,14 +188,20 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): vo
   const grip = speed < 2 ? p.LAT_GRIP_LOWSPEED : p.LAT_GRIP;
   const mu = inp.handbrake ? p.LAT_HANDBRAKE : lerp(p.LAT_DRIFT, grip, s.gripBlend);
   let vL2 = vL * Math.exp(-mu * dt);
-  if (s.drifting && vF !== 0) {
+  // sliding friction: the handbrake scrubs the sideways slide at a constant rate, the foot brake harder
+  let slideDecel = inp.handbrake ? p.SLIDE_DECEL : 0;
+  if ((inp.handbrake || s.drifting) && !s.reverseEngaged) slideDecel += p.SLIDE_BRAKE_DECEL * inp.brake;
+  if (slideDecel > 0) vL2 = approachZero(vL2, slideDecel * dt);
+  // power-drift only: lost sideways speed is carried forward (a locked rear axle carries nothing)
+  if (s.drifting && !inp.handbrake && vF !== 0) {
     vF += Math.sign(vF) * Math.abs(vL - vL2) * p.DRIFT_MOMENTUM_TRANSFER;
   }
 
-  // clamp slip angle while preserving speed (spin prevention)
-  const maxSlip = p.MAX_SLIP * DEG;
+  // clamp slip angle while drifting, preserving speed (spin prevention; free while the handbrake is
+  // held). Not below drift speed: there lateral grip simply stops a sideways car, it does not push it.
+  const maxSlip = (inp.handbrake ? p.MAX_SLIP_HANDBRAKE : p.MAX_SLIP) * DEG;
   const b2 = Math.atan2(Math.abs(vL2), Math.max(Math.abs(vF), 1e-6));
-  if (b2 > maxSlip) {
+  if (s.drifting && b2 > maxSlip) {
     const sp = Math.hypot(vF, vL2);
     const sf = vF < 0 ? -1 : 1;
     vF = sf * sp * Math.cos(maxSlip);

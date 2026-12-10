@@ -9,6 +9,9 @@ export const CAMERA = {
     yawRate: 8, // 1/s heading follow (grip)
     yawRateDrift: 3.5, // 1/s heading follow while drifting (camera lags → slide angle visible)
     velocityBlend: 0.35, // camera yaw = lerp(heading, velocity direction, this)
+    slideVelocityBlend: 0.85, // … rising to this at slideSlip (handbrake slides: look where the car goes)
+    slideSlip: 60, // deg
+    slideMinSpeed: 2, // m/s: below this the velocity direction is not used
     fov: 60, // base FOV
     fovSpeed: 12, // + at max speed
     fovDrift: 4, // + while drifting

@@ -7,9 +7,34 @@ import {
   yawToward,
   type CityCatalog,
 } from '../src/render/builders/CityLayout';
-import { stage01 } from '../src/stages/stage01';
+import type { SpotDef } from '../src/gameplay/ParkingJudge';
+import { stage01 as tJunction } from '../src/stages/stage01';
+import type { StageDef } from '../src/stages/StageTypes';
 
-// stage01: one road along +Z at x = 0, 10 m wide → curb at |x| = 5, sidewalk to |x| = 8
+// Fixture: the v0.1 straight stage — one road along +Z at x = 0, 10 m wide → curb at |x| = 5,
+// sidewalk to |x| = 8 (the generator tests below are written against this simple layout).
+const fixSpot = (x: number): SpotDef => ({ x, z: 72, heading: 0, width: 2.5, length: 5.0, allowReverse: false });
+const stage01: StageDef = {
+  id: 'fixture-straight',
+  name: 'straight',
+  timeLimit: 12,
+  parTime: 5,
+  start: { x: 0, z: 0, heading: 0, speed: 12 },
+  spot: fixSpot(0),
+  dummySpots: [fixSpot(-2.6), fixSpot(2.6)],
+  floor: { kind: 'ground' },
+  bounds: { minX: -30, maxX: 30, minZ: -20, maxZ: 90 },
+  roads: [
+    { kind: 'road', x: 0, z: 32.5, width: 10, length: 85, heading: 0 },
+    { kind: 'crosswalk', x: 0, z: 30, width: 10, length: 4, heading: 0 },
+  ],
+  obstacles: [
+    { kind: 'building', x: 0, z: 78, width: 24, length: 4, heading: 0, height: 8 },
+    { kind: 'parkedCar', x: -2.6, z: 72, width: 1.8, length: 4.2, heading: 0 },
+    { kind: 'parkedCar', x: 2.6, z: 72, width: 1.8, length: 4.2, heading: 0 },
+  ],
+  decor: { seed: 1, trees: 14, buildings: 'auto', cones: [[5.6, 64], [5.6, 66], [-5.6, 65], [5.6, 3]] },
+};
 const road = stage01.roads[0];
 const HW = road.width / 2;
 const FRONT_EDGE = HW + CITY.sidewalkWidth + CITY.buildingSetback;
@@ -148,6 +173,45 @@ describe('CityLayout with a model catalogue', () => {
       rectPolygon({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading }),
     );
     for (const p of polys) for (const k of blockers) expect(polygonsOverlap(p, k)).toBe(false);
+  });
+});
+
+describe('CityLayout on the Stage 1 T junction', () => {
+  const city = generateCity(tJunction, CITY, catalog);
+  const roads = tJunction.roads.filter((r) => r.kind !== 'crosswalk');
+
+  it('keeps buildings off roads (incl. sidewalks), spots and obstacles', () => {
+    const blockers = [
+      ...roads.map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading }, CITY.sidewalkWidth)),
+      ...[tJunction.spot, ...tJunction.dummySpots].map((s) =>
+        rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }),
+      ),
+      ...tJunction.obstacles.map((o) => rectPolygon({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading })),
+    ];
+    expect(city.buildings.length).toBeGreaterThan(20);
+    for (const b of city.buildings) {
+      const poly = rectPolygon(b);
+      for (const k of blockers) expect(polygonsOverlap(poly, k)).toBe(false);
+    }
+  });
+
+  it('puts no sidewalk or street furniture on the carriageway', () => {
+    const carriageway = roads.map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading }));
+    for (const s of city.sidewalks) {
+      const poly = rectPolygon(s, -0.01);
+      for (const k of carriageway) expect(polygonsOverlap(poly, k)).toBe(false);
+    }
+    const items = [...city.lamps, ...city.trafficLights, ...city.signs, ...city.trees, ...city.parasols, ...city.dumpsters];
+    for (const p of items) {
+      const dot = rectPolygon({ x: p.x, z: p.z, w: 0.02, l: 0.02, heading: 0 });
+      for (const k of carriageway) expect(polygonsOverlap(dot, k)).toBe(false);
+    }
+  });
+
+  it('sidewalks do not overlap each other at the junction', () => {
+    const polys = city.sidewalks.map((s) => rectPolygon(s, -0.01));
+    for (let i = 0; i < polys.length; i++)
+      for (let j = i + 1; j < polys.length; j++) expect(polygonsOverlap(polys[i], polys[j])).toBe(false);
   });
 });
 

@@ -4,7 +4,7 @@ import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
 import { judge, type CarPose, type JudgeResult } from '../gameplay/ParkingJudge';
 import { RunSession } from '../gameplay/RunSession';
 import { carSpeed, createCarState, forwardSpeed, resetCarState, type CarState } from '../physics/CarPhysics';
-import { lerp, lerpAngle } from '../physics/math2d';
+import { lerp, lerpAngle, type Obb } from '../physics/math2d';
 import type { CarLights } from '../render/car/CarMesh';
 import { CarView } from '../render/CarView';
 import { Renderer } from '../render/Renderer';
@@ -47,6 +47,8 @@ export class Game {
   stageIndex = 0;
   stage: StageDef;
   stageView: StageView | null = null;
+  /** Static obstacles the car collides with (pylons are excluded until they become dynamic). */
+  colliders: Obb[] = [];
   /** Live judge of the current pose (updated every physics step while playing). */
   live: JudgeResult | null = null;
 
@@ -86,6 +88,7 @@ export class Game {
   loadStage(index: number): void {
     this.stageIndex = ((index % STAGES.length) + STAGES.length) % STAGES.length;
     this.stage = STAGES[this.stageIndex];
+    this.colliders = this.stage.obstacles.filter((o) => o.kind !== 'pylon');
     if (this.stageView) this.renderer.scene.remove(this.stageView.group);
     this.stageView = getStageView(this.stage);
     this.renderer.scene.add(this.stageView.group);
@@ -120,6 +123,7 @@ export class Game {
     this.hud.setTimer(0, this.stage.timeLimit);
     this.hud.setSpeed(st.speed);
     this.hud.setDrift(0, false, 0);
+    this.hud.setDriftReady(false);
     this.fsm.change('ready');
   }
 
@@ -201,7 +205,7 @@ export class Game {
     this.hud.setDebug(
       [
         `FPS ${this.fps.toFixed(0)}  steps/s ${this.stepsPerSec.toFixed(0)}  draw ${info.calls}  tri ${info.triangles}`,
-        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}`,
+        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  driftReady ${this.run.drift.ready ? 1 : 0}  contacts ${this.run.contacts}`,
         `in  thr ${d.throttle.toFixed(2)} brk ${d.brake.toFixed(2)} str ${d.steer.toFixed(2)} hb ${d.handbrake ? 1 : 0}`,
         `car x ${c.x.toFixed(3)} z ${c.z.toFixed(3)} hd ${((c.heading * 180) / Math.PI).toFixed(2)}°`,
         `    v ${carSpeed(c).toFixed(3)} vF ${forwardSpeed(c).toFixed(3)} ω ${((c.yawRate * 180) / Math.PI).toFixed(2)}°/s`,

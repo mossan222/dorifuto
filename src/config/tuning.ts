@@ -27,6 +27,12 @@ export interface Tuning {
   HANDBRAKE_DECEL: number;
   HANDBRAKE_DECEL_LOW: number;
   HANDBRAKE_YAW_GAIN: number;
+  HANDBRAKE_YAW_RATE: number;
+  HANDBRAKE_YAW_SPEED: number;
+  HANDBRAKE_YAW_RESPONSE: number;
+  SLIDE_DECEL: number;
+  SLIDE_BRAKE_DECEL: number;
+  REVERSE_MAX_SLIDE: number;
   DRIFT_STEER_GAIN: number;
   DRIFT_ALIGN: number;
   DRIFT_ENTER_SLIP: number;
@@ -38,6 +44,10 @@ export interface Tuning {
   GRIP_RECOVERY_TIME: number;
   DRIFT_MOMENTUM_TRANSFER: number;
   MAX_SLIP: number;
+  MAX_SLIP_HANDBRAKE: number;
+  COLLISION_RESTITUTION: number;
+  COLLISION_FRICTION: number;
+  CONTACT_SPEED: number;
 }
 
 export const TUNING: Tuning = {
@@ -65,7 +75,13 @@ export const TUNING: Tuning = {
   LAT_HANDBRAKE: 0.6, // 1/s
   HANDBRAKE_DECEL: 4, // m/s²
   HANDBRAKE_DECEL_LOW: 10, // m/s² (|v| < 3)
-  HANDBRAKE_YAW_GAIN: 1.6,
+  HANDBRAKE_YAW_GAIN: 1.6, // low-speed (grip) yaw cap multiplier while the handbrake is held
+  HANDBRAKE_YAW_RATE: 180, // deg/s: handbrake-turn yaw rate at full steer (v >= HANDBRAKE_YAW_SPEED)
+  HANDBRAKE_YAW_SPEED: 8, // m/s
+  HANDBRAKE_YAW_RESPONSE: 12, // 1/s: yaw-rate follow while the handbrake is held (lower = more overshoot)
+  SLIDE_DECEL: 5, // m/s²: constant sideways-slide decel while the handbrake is held
+  SLIDE_BRAKE_DECEL: 9, // m/s²: extra sideways decel from the foot brake while sliding
+  REVERSE_MAX_SLIDE: 0.5, // m/s: reverse never engages while the car still moves faster than this
   DRIFT_STEER_GAIN: 1.4,
   DRIFT_ALIGN: 2.0, // 1/s: heading turns toward velocity while drifting (self-align)
   DRIFT_ENTER_SLIP: 12, // deg
@@ -77,6 +93,10 @@ export const TUNING: Tuning = {
   GRIP_RECOVERY_TIME: 0.35, // s
   DRIFT_MOMENTUM_TRANSFER: 0.25,
   MAX_SLIP: 70, // deg
+  MAX_SLIP_HANDBRAKE: 90, // deg: no spin clamp while the handbrake is held (pure sideways slides)
+  COLLISION_RESTITUTION: 0.2, // SPEC 2.4
+  COLLISION_FRICTION: 0.85, // tangential speed kept per impact
+  CONTACT_SPEED: 1.5, // m/s: impacts faster than this count as a contact
 };
 
 /** Fixed physics timestep (SPEC 1.1). */

@@ -1,4 +1,4 @@
-// Rank thresholds and score coefficients (SPEC 3.6 / 3.7).
+// Rank thresholds, drift finish and score coefficients (SPEC 3.6 / 3.7 / 3.9).
 
 export type Rank = 'GOD' | 'S' | 'A' | 'B' | 'C' | 'MISS';
 
@@ -16,6 +16,7 @@ export interface RankConfig {
   missInsideRatio: number; // below → MISS
   lineTouchCap: Rank; // 0.9 <= insideRatio < 1
   contactCap: Rank; // any contact
+  noDriftCap: Rank; // stopped without a drift finish (SPEC 3.9)
 }
 
 export const RANK_CONFIG: RankConfig = {
@@ -29,6 +30,20 @@ export const RANK_CONFIG: RankConfig = {
   missInsideRatio: 0.9,
   lineTouchCap: 'B',
   contactCap: 'S',
+  noDriftCap: 'A',
+};
+
+/** Drift finish condition (SPEC 3.9). */
+export interface DriftFinishConfig {
+  windowSec: number; // the drift must have been going within this long before the stop
+  minAngleDeg: number; // max slip of that drift
+  minDurationSec: number; // continuous drift time
+}
+
+export const DRIFT_FINISH_CONFIG: DriftFinishConfig = {
+  windowSec: 2.0,
+  minAngleDeg: 20,
+  minDurationSec: 0.25,
 };
 
 export interface ScoreConfig {
@@ -37,8 +52,16 @@ export interface ScoreConfig {
   angMax: number;
   angDecayDeg: number;
   timeMax: number;
-  driftPerSec: number;
-  driftMax: number;
+  driftPerSec: number; // no drift finish: bonus per second of drift
+  driftMax: number; // no drift finish: cap
+  finishBase: number; // drift finish: flat bonus
+  finishAngleMax: number; // drift finish: + up to this for the drift's max angle …
+  finishAngleFrom: number; // deg → 0
+  finishAngleTo: number; // deg → finishAngleMax
+  finishSpeedMax: number; // drift finish: + up to this for the speed the drift began at …
+  finishSpeedFrom: number; // m/s → 0
+  finishSpeedTo: number; // m/s → finishSpeedMax
+  finishMult: number; // drift finish: multiplier on the whole (pre-GOD-bonus) score
   insidePower: number;
   contactPenalty: number;
   pylonPenalty: number;
@@ -53,6 +76,14 @@ export const SCORE_CONFIG: ScoreConfig = {
   timeMax: 3000,
   driftPerSec: 250,
   driftMax: 1000,
+  finishBase: 1000,
+  finishAngleMax: 2000,
+  finishAngleFrom: 20,
+  finishAngleTo: 70,
+  finishSpeedMax: 2000,
+  finishSpeedFrom: 8,
+  finishSpeedTo: 20,
+  finishMult: 1.25,
   insidePower: 4,
   contactPenalty: 500,
   pylonPenalty: 300,

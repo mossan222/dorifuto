@@ -1,12 +1,13 @@
 // StageDef → THREE.Group (cached per stage): ground, roads/sidewalks, city, props, obstacles, spot.
 // The city is built from preloaded GLB models (CityModels); anything missing falls back to the
-// procedural box buildings / props. Obstacles are visual only until collision is added in Phase 2.
+// procedural box buildings / props. Obstacle collision lives in physics/Collision (driven by Game).
 import * as THREE from 'three';
 import { PALETTE } from '../config/palette';
 import type { StageDef } from '../stages/StageTypes';
 import { buildBuildings } from './builders/Buildings';
 import { CITY, generateCity } from './builders/CityLayout';
 import { buildCityModels, cityCatalog } from './builders/CityModels';
+import { buildGuides } from './builders/GuidePaint';
 import { buildSpot } from './builders/ParkingSpot';
 import { buildProps } from './builders/Props';
 import { buildRoads } from './builders/Road';
@@ -74,6 +75,9 @@ function build(stage: StageDef): StageView {
       group.add(m);
     }
   }
+
+  const guides = buildGuides(stage.guides ?? []);
+  if (guides) group.add(guides);
 
   const spot = buildSpot(stage.spot, stage.dummySpots);
   group.add(spot.group);

@@ -15,6 +15,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "lil-gui": "^0.21.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"

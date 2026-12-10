@@ -1,4 +1,4 @@
-// Result panel (Phase 1 minimal: rank, millimetre deviations, time, score breakdown).
+// Result panel: rank, drift finish / NO DRIFT banner, millimetre deviations, time, score breakdown.
 import { RANK_COLOR, RANK_LABEL } from '../config/ranks';
 import type { RunSession } from '../gameplay/RunSession';
 import type { StageDef } from '../stages/StageTypes';
@@ -30,10 +30,15 @@ export class ResultScreen {
     }
     const j = run.judge;
     const s = run.score;
+    const f = run.finish;
     const c = j.cornerErrMm.map((v) => v.toFixed(1));
+    const finish = f?.ok
+      ? `<div class="result-finish ok">DRIFT FINISH ×${s.driftMult.toFixed(2)}　最大 ${Math.round(f.maxDeg)}° / 進入 ${Math.round(f.entrySpeed * 3.6)} km/h</div>`
+      : `<div class="result-finish no">NO DRIFT（ドリフト駐車でS/GOD解放！）</div>`;
     this.root.innerHTML = `
       <div class="result-rank" style="color:${RANK_COLOR[run.rank]}">${RANK_LABEL[run.rank]}</div>
       <div class="result-sub">RANK ${run.rank}　/　${stage.name}</div>
+      ${finish}
       <table class="mono">
         <tr><td>位置ズレ</td><td class="big">${fmtMm(j.posErrMm)}</td></tr>
         <tr><td></td><td class="dim">前後 ${fmtSignedMm(j.dLongMm)} / 左右 ${fmtSignedMm(j.dLatMm)}</td></tr>
@@ -48,6 +53,7 @@ export class ResultScreen {
         <tr><td>タイム</td><td>${fmtInt(s.timeScore)}</td></tr>
         <tr><td>ドリフト</td><td>${fmtInt(s.driftBonus)}</td></tr>
         ${j.lineTouch && run.rank !== 'MISS' ? `<tr><td>白線踏み</td><td>×${s.insideFactor.toFixed(3)}</td></tr>` : ''}
+        ${s.driftFinish && run.rank !== 'MISS' ? `<tr><td>ドリフト駐車</td><td>×${s.driftMult.toFixed(2)}</td></tr>` : ''}
         ${s.godBonus ? `<tr><td>GOD BONUS</td><td>+${fmtInt(s.godBonus)}</td></tr>` : ''}
         ${s.penalty ? `<tr><td>接触</td><td>-${fmtInt(s.penalty)}</td></tr>` : ''}
       </table>

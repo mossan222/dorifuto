@@ -151,6 +151,53 @@ function intersect(p: Vec2, q: Vec2, sp: number, sq: number): Vec2 {
   return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
 }
 
+/** Oriented box: `length` along its heading (local Z), `width` across (local X). */
+export interface Obb {
+  x: number;
+  z: number;
+  heading: number;
+  length: number;
+  width: number;
+}
+
+/** Minimum translation that pushes box A out of box B: unit normal (pointing B → A) and depth. */
+export interface ObbContact {
+  nx: number;
+  nz: number;
+  depth: number;
+}
+
+/** 2D SAT on the four box axes. Returns null when the boxes do not overlap (touching = no overlap). */
+export function obbContact(a: Obb, b: Obb): ObbContact | null {
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  const afx = Math.sin(a.heading);
+  const afz = Math.cos(a.heading);
+  const bfx = Math.sin(b.heading);
+  const bfz = Math.cos(b.heading);
+  // forward (sinθ, cosθ) and right (-cosθ, sinθ) of each box
+  const axes = [afx, afz, -afz, afx, bfx, bfz, -bfz, bfx];
+  let best = Infinity;
+  let nx = 0;
+  let nz = 0;
+  for (let i = 0; i < 8; i += 2) {
+    const ux = axes[i];
+    const uz = axes[i + 1];
+    const ra = (a.length / 2) * Math.abs(afx * ux + afz * uz) + (a.width / 2) * Math.abs(-afz * ux + afx * uz);
+    const rb = (b.length / 2) * Math.abs(bfx * ux + bfz * uz) + (b.width / 2) * Math.abs(-bfz * ux + bfx * uz);
+    const dist = dx * ux + dz * uz;
+    const overlap = ra + rb - Math.abs(dist);
+    if (overlap <= 0) return null;
+    if (overlap < best) {
+      best = overlap;
+      const sgn = dist >= 0 ? 1 : -1;
+      nx = ux * sgn;
+      nz = uz * sgn;
+    }
+  }
+  return { nx, nz, depth: best };
+}
+
 /** Point-in-convex-polygon test (either winding). */
 export function pointInConvex(p: Vec2, poly: Polygon): boolean {
   let sign = 0;

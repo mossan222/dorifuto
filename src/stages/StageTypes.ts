@@ -31,6 +31,20 @@ export interface BuildingDef {
   heading: number;
 }
 
+/**
+ * Painted driving guide (SPEC 6.4). `heading` is the direction the chevrons point; a dash line runs
+ * across it. `width` is across `heading`, `length` along it (dash line: the line thickness).
+ */
+export interface GuideDef {
+  kind: 'chevrons' | 'dashLine';
+  x: number;
+  z: number;
+  heading: number;
+  width: number;
+  length: number;
+  count?: number; // chevrons in the zone (default 3)
+}
+
 export interface StageDef {
   id: string;
   name: string;
@@ -44,5 +58,7 @@ export interface StageDef {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   roads: RoadDef[];
   obstacles: ObstacleDef[];
+  /** Road paint showing where to start the drift. */
+  guides?: GuideDef[];
   decor: { seed: number; trees: number; buildings: 'auto' | BuildingDef[]; cones?: [number, number][] };
 }
