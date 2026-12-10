@@ -29,10 +29,18 @@ body {
 /* ---- HUD ---- */
 .hud-top {
   position: absolute;
-  top: 14px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
+  white-space: nowrap;
+  /* pill backdrop: keeps the timer readable over bright / busy buildings */
+  padding: 5px 30px 4px;
+  border-radius: 999px;
+  background: rgba(14, 18, 28, 0.42);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
 }
 .hud-stage {
   font-size: 14px;
@@ -127,6 +135,35 @@ body {
 
 .hidden {
   display: none !important;
+}
+
+/* ---- Loading (city asset preload) ---- */
+.loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.loading-label {
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  opacity: 0.85;
+  margin-bottom: 10px;
+}
+.loading-bar {
+  width: 220px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.loading-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #fff;
+  transition: width 0.15s;
 }
 
 /* ---- Result ---- */

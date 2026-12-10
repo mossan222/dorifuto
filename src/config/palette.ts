@@ -2,8 +2,9 @@
 
 export const PALETTE = {
   skyTop: '#4fa6ec',
-  skyHorizon: '#dff1ff',
-  ground: '#b4d99a',
+  skyHorizon: '#dff1ff', // also the fog colour
+  skySunGlow: '#fff3d9',
+  ground: '#b3aea6', // paved plaza / lots between buildings
 
   asphalt: '#3d414b',
   lineWhite: '#f4f4ee',

@@ -1,9 +1,12 @@
-// Street props as InstancedMeshes (one draw call per prop type):
-// cone-type trees, round trees, street lamps, guardrail segments, traffic cones.
+// Procedural street props as InstancedMeshes (one draw call per prop type): cone-type and round
+// trees (the city kits have no tree GLB), plus street lamps / traffic cones as the fallback when
+// their GLB models failed to load.
 import * as THREE from 'three';
 import { PALETTE } from '../../config/palette';
 import { merge, painted, place } from '../geometry';
 import { CITY, mulberry32, type CityLayout, type PropPlacement } from './CityLayout';
+
+export type ProceduralProps = Pick<CityLayout, 'trees' | 'lamps' | 'cones'>;
 
 let geoCache: Record<string, THREE.BufferGeometry> | null = null;
 
@@ -28,12 +31,6 @@ function propGeometries(): Record<string, THREE.BufferGeometry> {
       painted(place(new THREE.CylinderGeometry(0.07, 0.1, 5.2, 6), 0, 2.6, 0), PALETTE.lampPole),
       painted(place(new THREE.BoxGeometry(1.5, 0.08, 0.08), 0.7, 5.1, 0), PALETTE.lampPole),
       painted(place(new THREE.BoxGeometry(0.55, 0.14, 0.3), 1.35, 5.0, 0), PALETTE.lampHead),
-    ]),
-    // one 4 m guardrail segment along local Z (post at each end + beam)
-    guardrail: merge([
-      painted(place(new THREE.BoxGeometry(0.1, 0.75, 0.1), 0, 0.375, -CITY.guardrailLength / 2 + 0.1), PALETTE.guardPost),
-      painted(place(new THREE.BoxGeometry(0.1, 0.75, 0.1), 0, 0.375, CITY.guardrailLength / 2 - 0.1), PALETTE.guardPost),
-      painted(place(new THREE.BoxGeometry(0.06, 0.3, CITY.guardrailLength), -0.06, 0.58, 0), PALETTE.guardrail),
     ]),
     cone: merge([
       painted(place(new THREE.BoxGeometry(0.42, 0.05, 0.42), 0, 0.025, 0), PALETTE.coneBase),
@@ -76,7 +73,7 @@ function instanced(
   return mesh;
 }
 
-export function buildProps(city: CityLayout, seed: number): THREE.Group {
+export function buildProps(props: ProceduralProps, seed: number): THREE.Group {
   const group = new THREE.Group();
   const g = propGeometries();
   const rnd = mulberry32(seed * 131 + 3);
@@ -84,11 +81,10 @@ export function buildProps(city: CityLayout, seed: number): THREE.Group {
   const swY = CITY.sidewalkHeight;
 
   const parts = [
-    instanced(g.treeCone, city.trees.filter((t) => t.kind === 0), swY, tint),
-    instanced(g.treeRound, city.trees.filter((t) => t.kind === 1), swY, tint),
-    instanced(g.lamp, city.lamps, swY),
-    instanced(g.guardrail, city.guardrails, swY),
-    instanced(g.cone, city.cones, swY),
+    instanced(g.treeCone, props.trees.filter((t) => t.kind === 0), swY, tint),
+    instanced(g.treeRound, props.trees.filter((t) => t.kind === 1), swY, tint),
+    instanced(g.lamp, props.lamps, swY),
+    instanced(g.cone, props.cones, swY),
   ];
   for (const p of parts) if (p) group.add(p);
   return group;

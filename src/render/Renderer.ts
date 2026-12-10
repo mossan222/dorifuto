@@ -1,23 +1,12 @@
-// WebGL renderer, scene, lighting (sun with stable follow shadows + hemisphere), sky dome, fog.
+// WebGL renderer (ACES Filmic), scene, lighting (sun with stable follow shadows + hemisphere),
+// gradient sky dome with sun glow, distance fog matching the horizon.
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
+import { LIGHTING } from '../config/lighting';
 import { PALETTE } from '../config/palette';
 import { clamp } from '../physics/math2d';
 
-export const LIGHTING = {
-  hemiIntensity: 1.35,
-  sunIntensity: 2.1,
-  sunDirection: new THREE.Vector3(-0.45, 1, 0.35).normalize(), // towards the sun
-  sunDistance: 120,
-  shadowMapSize: 2048,
-  shadowHalfMin: 26, // m
-  shadowHalfMax: 42,
-  shadowLead: 0.45, // shift the shadow box ahead of the car by this fraction of its half size
-  fogNear: 70,
-  fogFar: 240,
-  skyRadius: 320,
-};
-
+const SUN_DIR = new THREE.Vector3(...LIGHTING.sunDirection).normalize(); // towards the sun
 const tmp = new THREE.Vector3();
 
 export class Renderer {
@@ -35,6 +24,8 @@ export class Renderer {
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.gl.setSize(container.clientWidth, container.clientHeight);
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.gl.toneMappingExposure = LIGHTING.toneMappingExposure;
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFShadowMap; // crisp edges
     container.appendChild(this.gl.domElement);
@@ -57,14 +48,14 @@ export class Renderer {
     const sh = this.sun.shadow;
     sh.mapSize.set(LIGHTING.shadowMapSize, LIGHTING.shadowMapSize);
     sh.camera.near = 1;
-    sh.camera.far = LIGHTING.sunDistance * 2;
-    sh.bias = -0.0004;
-    sh.normalBias = 0.03;
+    sh.camera.far = LIGHTING.shadowFar;
+    sh.bias = LIGHTING.shadowBias;
+    sh.normalBias = LIGHTING.shadowNormalBias;
     this.scene.add(this.sun, this.sun.target);
     // light-space basis for texel snapping
-    this.lightRight.crossVectors(new THREE.Vector3(0, 1, 0), LIGHTING.sunDirection).normalize();
-    this.lightUp.crossVectors(LIGHTING.sunDirection, this.lightRight).normalize();
-    this.setShadowHalf(32);
+    this.lightRight.crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+    this.lightUp.crossVectors(SUN_DIR, this.lightRight).normalize();
+    this.setShadowHalf(LIGHTING.shadowHalfMin);
 
     this.sky = this.createSky();
     this.scene.add(this.sky);
@@ -78,16 +69,21 @@ export class Renderer {
     });
   }
 
+  /** Vertex-coloured dome: horizon (= fog colour, so distant buildings melt into it) → zenith, plus sun glow. */
   private createSky(): THREE.Mesh {
-    const geo = new THREE.SphereGeometry(LIGHTING.skyRadius, 24, 12);
+    const geo = new THREE.SphereGeometry(LIGHTING.skyRadius, LIGHTING.skyWidthSegments, LIGHTING.skyHeightSegments);
     const top = new THREE.Color(PALETTE.skyTop);
     const horizon = new THREE.Color(PALETTE.skyHorizon);
+    const glow = new THREE.Color(PALETTE.skySunGlow);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const c = new THREE.Color();
+    const dir = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
-      const t = clamp(pos.getY(i) / LIGHTING.skyRadius, 0, 1);
-      c.lerpColors(horizon, top, Math.pow(t, 0.6));
+      dir.fromBufferAttribute(pos, i).normalize();
+      c.lerpColors(horizon, top, Math.pow(clamp(dir.y, 0, 1), LIGHTING.skyGradientPower));
+      const sun = Math.pow(Math.max(0, dir.dot(SUN_DIR)), LIGHTING.sunGlowPower) * LIGHTING.sunGlowStrength;
+      c.lerp(glow, sun * clamp(dir.y * 4, 0, 1)); // no glow below the horizon (keeps the fog match)
       colors.set([c.r, c.g, c.b], i * 3);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -113,7 +109,7 @@ export class Renderer {
   /** Fit the shadow box to the stage size (smaller stages → sharper shadows). */
   fitStage(bounds: { minX: number; maxX: number; minZ: number; maxZ: number }): void {
     const diag = Math.hypot(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
-    this.setShadowHalf(clamp(diag / 4, LIGHTING.shadowHalfMin, LIGHTING.shadowHalfMax));
+    this.setShadowHalf(clamp(diag * LIGHTING.shadowStageFrac, LIGHTING.shadowHalfMin, LIGHTING.shadowHalfMax));
   }
 
   /** Move sun shadow box (texel-snapped to avoid shimmering) and sky dome. */
@@ -123,14 +119,10 @@ export class Renderer {
     const texel = (this.shadowHalf * 2) / LIGHTING.shadowMapSize;
     const a = Math.round(tmp.dot(this.lightRight) / texel) * texel;
     const b = Math.round(tmp.dot(this.lightUp) / texel) * texel;
-    const c = tmp.dot(LIGHTING.sunDirection);
-    tmp
-      .copy(this.lightRight)
-      .multiplyScalar(a)
-      .addScaledVector(this.lightUp, b)
-      .addScaledVector(LIGHTING.sunDirection, c);
+    const c = tmp.dot(SUN_DIR);
+    tmp.copy(this.lightRight).multiplyScalar(a).addScaledVector(this.lightUp, b).addScaledVector(SUN_DIR, c);
     this.sun.target.position.copy(tmp);
-    this.sun.position.copy(tmp).addScaledVector(LIGHTING.sunDirection, LIGHTING.sunDistance);
+    this.sun.position.copy(tmp).addScaledVector(SUN_DIR, LIGHTING.sunDistance);
     this.sky.position.copy(this.camera.position);
   }
 

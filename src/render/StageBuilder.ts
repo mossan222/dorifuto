@@ -1,10 +1,12 @@
 // StageDef → THREE.Group (cached per stage): ground, roads/sidewalks, city, props, obstacles, spot.
-// Obstacles are visual only until collision is added in Phase 2 (TASKS 2-1/2-2).
+// The city is built from preloaded GLB models (CityModels); anything missing falls back to the
+// procedural box buildings / props. Obstacles are visual only until collision is added in Phase 2.
 import * as THREE from 'three';
 import { PALETTE } from '../config/palette';
 import type { StageDef } from '../stages/StageTypes';
 import { buildBuildings } from './builders/Buildings';
-import { generateCity, type BuildingLot } from './builders/CityLayout';
+import { CITY, generateCity } from './builders/CityLayout';
+import { buildCityModels, cityCatalog } from './builders/CityModels';
 import { buildSpot } from './builders/ParkingSpot';
 import { buildProps } from './builders/Props';
 import { buildRoads } from './builders/Road';
@@ -33,21 +35,19 @@ function build(stage: StageDef): StageView {
   ground.receiveShadow = true;
   group.add(ground);
 
-  const city = generateCity(stage);
+  const city = generateCity(stage, CITY, cityCatalog());
   group.add(buildRoads(stage, city));
-
-  // stage-defined building obstacles join the generated city blocks
-  const lots: BuildingLot[] = [...city.buildings];
-  stage.obstacles.forEach((o, i) => {
-    if (o.kind === 'building') lots.push({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading, h: o.height ?? 8, color: i % PALETTE.buildings.length });
-  });
-  group.add(buildBuildings(lots, stage.decor.seed));
 
   // pylons share the cone prop; other simple obstacles are boxes
   city.cones.push(
     ...stage.obstacles.filter((o) => o.kind === 'pylon').map((o) => ({ x: o.x, z: o.z, rot: o.heading, scale: 1 })),
   );
-  group.add(buildProps(city, stage.decor.seed));
+
+  // GLB buildings (incl. stage building obstacles) + street furniture; procedural fallbacks for the rest
+  const models = buildCityModels(city, stage);
+  group.add(models.group);
+  if (models.fallbackLots.length) group.add(buildBuildings(models.fallbackLots, stage.decor.seed));
+  group.add(buildProps({ trees: city.trees, lamps: models.fallbackLamps, cones: models.fallbackCones }, stage.decor.seed));
 
   let paint = 0;
   for (const o of stage.obstacles) {
