@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import { SMOKE } from '../../config/fx';
 
+/** Puff parameters (tyre smoke: SMOKE; damage smoke: DAMAGE_SMOKE). RATE is per emitter point (two). */
+export type SmokeConfig = Pick<typeof SMOKE, 'POOL' | 'RATE' | 'COLOR' | 'OPACITY' | 'LIFE' | 'SIZE_START' | 'SIZE_END' | 'RISE' | 'CAR_VEL' | 'JITTER'>;
+
 const VERT = /* glsl */ `
 attribute float aSize;
 attribute float aAlpha;
@@ -29,7 +32,7 @@ const rand = (a: number, b: number) => a + (b - a) * Math.random();
 
 export class Smoke {
   readonly points: THREE.Points;
-  private readonly cap = SMOKE.POOL;
+  private readonly cap: number;
   private n = 0;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
@@ -40,7 +43,8 @@ export class Smoke {
   private readonly mat: THREE.ShaderMaterial;
   private acc = 0;
 
-  constructor() {
+  constructor(private readonly cfg: SmokeConfig = SMOKE) {
+    this.cap = cfg.POOL;
     this.pos = new Float32Array(this.cap * 3);
     this.vel = new Float32Array(this.cap * 3);
     this.age = new Float32Array(this.cap);
@@ -54,7 +58,7 @@ export class Smoke {
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
-      uniforms: { uColor: { value: new THREE.Color(SMOKE.COLOR) }, uViewportH: { value: 720 } },
+      uniforms: { uColor: { value: new THREE.Color(cfg.COLOR) }, uViewportH: { value: 720 } },
       transparent: true,
       depthWrite: false,
     });
@@ -80,7 +84,7 @@ export class Smoke {
    * @param dt game time; viewportH = drawing buffer height (px)
    */
   update(on: boolean, wheels: Float32Array, vx: number, vz: number, dt: number, viewportH: number): void {
-    const c = SMOKE;
+    const c = this.cfg;
     if (on && dt > 0) {
       this.acc += c.RATE * 2 * dt;
       let w = 0;
@@ -120,7 +124,7 @@ export class Smoke {
 
   private spawn(x: number, y: number, z: number, vx: number, vz: number, dt: number): void {
     if (this.n >= this.cap) return;
-    const c = SMOKE;
+    const c = this.cfg;
     const i = this.n++;
     const i3 = i * 3;
     const back = rand(0, dt);

@@ -3,6 +3,7 @@
 // run (a lap run is one lap). The step is tested as the swept interval (sUPrev, sU], so no speed can
 // skip a pad.
 import { GATE } from '../config/boost';
+import { JUMP } from '../config/jump';
 import type { CourseDef, GateDef } from '../courses/CourseTypes';
 import type { Track } from '../physics/track/Track';
 
@@ -48,9 +49,13 @@ export class Gates {
     return this.hit[i];
   }
 
-  /** Step 11 (SPEC 1.4): progress swept from sUPrev to sU at lateral position d. Returns the fired gate or −1. */
-  update(sUPrev: number, sU: number, d: number): number {
+  /**
+   * Step 15 (SPEC 1.4): progress swept from sUPrev to sU at lateral position d, h m above the deck
+   * (a gate does not fire above GATE_MAX_H, SPEC 11.2). Returns the fired gate or −1.
+   */
+  update(sUPrev: number, sU: number, d: number, h = 0): number {
     this.fired = -1;
+    if (h > JUMP.GATE_MAX_H) return -1;
     const lo = Math.min(sUPrev, sU);
     const hi = Math.max(sUPrev, sU);
     for (let i = 0; i < this.pads.length; i++) {

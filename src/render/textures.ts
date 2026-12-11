@@ -295,3 +295,63 @@ export function chevronTexture(): THREE.Texture {
   g.fill();
   return finish(key, c, true, true);
 }
+
+/** Jump ramp surface (SPEC 11.2): yellow with black chevrons pointing to +v (the driving direction). */
+export function jumpRampTexture(): THREE.Texture {
+  const key = 'jumpRamp';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = '#f2c200';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#141414';
+  g.beginPath();
+  g.moveTo(64, 10);
+  g.lineTo(124, 70);
+  g.lineTo(124, 106);
+  g.lineTo(64, 46);
+  g.lineTo(4, 106);
+  g.lineTo(4, 70);
+  g.closePath();
+  g.fill();
+  return finish(key, c);
+}
+
+/** `JUMP` road paint (white on transparent), read from the approaching car (top = ahead). */
+export function jumpPaintTexture(): THREE.Texture {
+  const key = 'jumpPaint';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(256, 512);
+  g.clearRect(0, 0, 256, 512);
+  g.fillStyle = 'rgba(255,255,255,0.92)';
+  g.font = 'bold 150px "Segoe UI", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // tall letters: painted road text is stretched along the travel direction
+  g.save();
+  g.translate(128, 256);
+  g.scale(1, 2.6);
+  g.fillText('JUMP', 0, 0);
+  g.restore();
+  return finish(key, c, false);
+}
+
+/** Overhead jump sign: `JUMP ▲` (yellow) or, for a jump without parapets, red `NO FENCE`. */
+export function jumpSignTexture(noFence: boolean): THREE.Texture {
+  const key = `jumpSign:${noFence}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(512, 128);
+  g.fillStyle = noFence ? '#c8141c' : '#f2c200';
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = noFence ? '#ffffff' : '#141414';
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, 496, 112);
+  g.fillStyle = noFence ? '#ffffff' : '#141414';
+  g.font = 'bold 64px "Segoe UI", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(noFence ? '▲ NO FENCE' : 'JUMP ▲', 256, 68);
+  return finish(key, c, false);
+}

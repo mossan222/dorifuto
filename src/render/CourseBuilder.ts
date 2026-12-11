@@ -12,6 +12,7 @@ import { buildHighwayCityModels, cityCatalog } from './builders/CityModels';
 import { buildGateView, type GateView } from './builders/GateView';
 import { buildHighwayDeck } from './builders/HighwayDeck';
 import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
+import { buildJumpRampView } from './builders/JumpRampView';
 import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
 import { FogCuller } from './builders/FogCull';
 import { buildProps } from './builders/Props';
@@ -117,6 +118,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   group.add(buildHighwayProps(track));
   const gates = buildGateView(course, track);
   group.add(gates.group);
+  group.add(buildJumpRampView(course, track)); // v1.1 jumps (SPEC 11.2)
 
   const lamps = lampPlacements(track);
   const culler = new FogCuller<THREE.Object3D>();

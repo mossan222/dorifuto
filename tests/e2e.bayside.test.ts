@@ -64,6 +64,8 @@ describe('E2E bayside with traffic and gates (TASKS 2-10)', () => {
     expect(sim.timing.finishTime).toBeLessThan(70);
     expect(sim.run.contactsTraffic).toBeLessThanOrEqual(3);
     expect(sim.run.contactsWall).toBe(0);
+    expect(sim.run.damageTaken).toBe(0); // v1.1 (TASKS 5-4): no damage, no crash
+    expect(sim.run.outcome).toBe('running');
     expect(sim.run.gatesHit).toBeGreaterThanOrEqual(1);
     expect(sim.run.nearMissCount).toBeGreaterThanOrEqual(1);
     expect(sim.run.wrongWay).toBe(false);
@@ -77,6 +79,7 @@ describe('E2E bayside with traffic and gates (TASKS 2-10)', () => {
       expect(sim.timing.finishTime, `seed ${seed}`).toBeLessThan(80);
       expect(sim.run.contactsTraffic, `seed ${seed}`).toBeLessThanOrEqual(3);
       expect(sim.run.contactsWall, `seed ${seed}`).toBeLessThanOrEqual(1);
+      expect(sim.run.damageTaken, `seed ${seed}`).toBe(0);
     }
   }, 60000);
 

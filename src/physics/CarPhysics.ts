@@ -1,4 +1,6 @@
-// Arcade car physics (SPEC 3.3 grip / 3.4 button drift). Pure TS, in-place updates (no allocation per step).
+// Arcade car physics (SPEC 3.3 grip / 3.4 button drift / 11.2 air mode). Pure TS, in-place updates (no
+// allocation per step).
+import { JUMP } from '../config/jump';
 import type { Tuning } from '../config/tuning';
 import { approachZero, clamp, clamp01, DEG, lerp, wrapPi } from './math2d';
 
@@ -32,13 +34,14 @@ export interface DriveInput {
   drift: boolean; // drift button held
 }
 
-/** Boost-derived modifiers (SPEC 3.7, envelope already applied). */
+/** Boost-derived modifiers (SPEC 3.7, envelope already applied) and the air mode (SPEC 11.2). */
 export interface PhysicsMods {
   capBonus: number; // speed cap multiplier bonus (0.2 → cap ×1.2)
   boostAccel: number; // m/s², applied without throttle
+  airborne?: boolean; // in the air: no grip / drive / brake / boost accel, only drag and a little yaw
 }
 
-export const NO_MODS: Readonly<PhysicsMods> = Object.freeze({ capBonus: 0, boostAccel: 0 });
+export const NO_MODS: Readonly<PhysicsMods> = Object.freeze({ capBonus: 0, boostAccel: 0, airborne: false });
 
 const PRESS_AGE_IDLE = 99;
 
@@ -111,12 +114,13 @@ export function thrustHeadingShare(s: CarState, p: Tuning): number {
 }
 
 /**
- * Instant speed kick, capped at MAX_SPEED_ABS. Drifting: along the velocity. Grip: along the heading,
- * blended toward the velocity while recovering from a drift (thrustHeadingShare).
+ * Instant speed kick, capped at MAX_SPEED_ABS. Drifting (or alongVelocity, e.g. in the air): along the
+ * velocity. Grip: along the heading, blended toward the velocity while recovering from a drift
+ * (thrustHeadingShare).
  */
-export function addSpeed(s: CarState, dv: number, p: Tuning): void {
+export function addSpeed(s: CarState, dv: number, p: Tuning, alongVelocity = false): void {
   const v = Math.hypot(s.vx, s.vz);
-  if (s.drifting && v > 1e-6) {
+  if ((s.drifting || alongVelocity) && v > 1e-6) {
     const k = Math.min(Math.max(0, v + dv), p.MAX_SPEED_ABS) / v;
     s.vx *= k;
     s.vz *= k;
@@ -145,6 +149,10 @@ export function addSpeed(s: CarState, dv: number, p: Tuning): void {
 export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Readonly<PhysicsMods> = NO_MODS): void {
   s.steer = inp.steer;
   s.driftEnd = 'none';
+  if (mods.airborne) {
+    stepAir(s, inp, dt, p);
+    return;
+  }
 
   // --- drift button: press edge, input buffer, start / end (SPEC 3.4) ---
   const pressed = inp.drift && !s.driftHeld;
@@ -177,6 +185,37 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mod
   const vCap = p.MAX_SPEED_FWD * (1 + mods.capBonus);
   if (s.drifting) stepDrift(s, inp, dt, p, mods, vCap);
   else stepGrip(s, inp, dt, p, mods, vCap);
+}
+
+/**
+ * Air mode (SPEC 11.2): the velocity keeps its direction (no grip) and only loses air drag; steering
+ * trims the yaw a little. No new drift; a drift in progress is frozen (no φ rotation, no driftTime)
+ * and releasing the button ends it right there (the caller fires the mini turbo). gripBlend and the
+ * reverse logic are frozen.
+ */
+function stepAir(s: CarState, inp: DriveInput, dt: number, p: Tuning): void {
+  const pressed = inp.drift && !s.driftHeld;
+  s.driftHeld = inp.drift;
+  s.pressAge += dt;
+  if (pressed) s.pressAge = 0;
+  s.driftArm = 0;
+  if (s.drifting && !inp.drift) endDrift(s, 'release');
+
+  const v = Math.hypot(s.vx, s.vz);
+  if (v > 1e-6) {
+    const k = Math.max(0, v - p.AIR_DRAG * v * v * dt) / v;
+    s.vx *= k;
+    s.vz *= k;
+  }
+  // +steer = right = heading decreases (SPEC 0.3)
+  const target = -inp.steer * JUMP.AIR_YAW_MAX;
+  s.yawRate += (target - s.yawRate) * (1 - Math.exp(-JUMP.AIR_YAW_RESPONSE * dt));
+  s.heading += s.yawRate * dt;
+  const fx = Math.sin(s.heading);
+  const fz = Math.cos(s.heading);
+  s.slip = Math.atan2(s.vx * -fz + s.vz * fx, Math.max(Math.abs(s.vx * fx + s.vz * fz), 0.5));
+  s.x += s.vx * dt;
+  s.z += s.vz * dt;
 }
 
 /** Drift: rotate the velocity direction by a steer-selected lateral g; the body follows at a target angle. */

@@ -1,11 +1,14 @@
 import { Game } from './core/Game';
+import { COURSES } from './courses';
 import { preloadCityAssets } from './render/builders/CityModels';
 import './ui/styles.css';
 
 // URL parameters (SPEC 9.6): ?course=N (1-based, ?stage=N is an alias), ?debug=1, ?bot=1, ?city=0,
 // ?traffic=0, ?seed=N (fixed traffic layout; default: random per start / retry), ?touch=1 / 0 (force the
 // touch UI on / off; default: auto-detect, SPEC 3.8), ?ghost=0 (hide the ghost, SPEC 5.5). Without ?course=N
-// (or ?stage=N) the game starts at the title screen (SPEC 1.2 / 9.5).
+// (or ?stage=N) the game starts at the title screen (SPEC 1.2 / 9.5). ?nodamage=1: no damage / crash (SPEC 9.6).
+// Debug only (?debug=1): ?jump=S adds a temporary jump with its lip at s = S to the started course
+// (TASKS 5-7 visual check, never saved in the course data; ?jumpfence=1 keeps its parapets).
 const params = new URLSearchParams(location.search);
 const courseRaw = params.get('course') ?? params.get('stage');
 const courseParam = Number(courseRaw);
@@ -21,6 +24,12 @@ const touchParam = params.get('touch');
 const touch = touchParam === '1' ? true : touchParam === '0' ? false : null;
 const mobile = matchMedia('(pointer: coarse)').matches;
 const ghost = params.get('ghost') !== '0';
+const noDamage = params.get('nodamage') === '1';
+const jumpParam = Number(params.get('jump'));
+if (debug && params.get('jump') !== null && Number.isFinite(jumpParam)) {
+  const c = COURSES[(courseNumber - 1) % COURSES.length];
+  c.jumps = [...(c.jumps ?? []), { s: jumpParam, fence: params.get('jumpfence') === '1' }];
+}
 const ui = document.getElementById('ui')!;
 
 // City GLBs are preloaded before the first course is built (failures fall back to procedural meshes).
@@ -34,7 +43,7 @@ preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
 }).then(() => {
   loading.remove();
-  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse });
+  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage });
   if (debug) {
     (window as unknown as { __game: Game }).__game = game; // console / automated checks
     void import('./debug/DebugPanel').then((m) => m.createDebugPanel(game));

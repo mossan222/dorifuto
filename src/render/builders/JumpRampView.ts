@@ -1,0 +1,189 @@
+// Course jumps on the road (SPEC 11.2 演出): the yellow-black chevron ramp across the full width with a
+// white lip line and dark side / front faces, `JUMP` road paint and an overhead sign (`NO FENCE` in red
+// for jumps without parapets) 200 m / 100 m before the lip, and the green landing-zone strip around the
+// landing point at V_REF. Static, every jump of the course merged: ≤ 6 draw calls in total.
+// (The lowered deck of a step-down `drop` is not modelled yet: no course uses one before TASKS 5-15.)
+import * as THREE from 'three';
+import { DECK } from '../../config/highwayCity';
+import { JUMP, JUMP_VIEW } from '../../config/jump';
+import { PALETTE } from '../../config/palette';
+import type { CourseDef } from '../../courses/CourseTypes';
+import { flight, JumpProfile, type JumpSpec } from '../../physics/track/JumpProfile';
+import { createTrackPoint, type Track } from '../../physics/track/Track';
+import { merge, painted, place } from '../geometry';
+import { jumpPaintTexture, jumpRampTexture, jumpSignTexture } from '../textures';
+
+const tmpP = createTrackPoint();
+const LIFT = 0.03; // m: paint / strips above the road (+ polygonOffset)
+
+interface V3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Road point at (s, d), h above the surface (bank included). */
+function at(track: Track, s: number, d: number, h: number): V3 {
+  const p = track.sampleAt(track.wrapS(s), tmpP);
+  return { x: p.x - Math.cos(p.psi) * d, y: p.y - d * Math.sin(p.bank) + h, z: p.z + Math.sin(p.psi) * d };
+}
+
+/** Strip on the road between sA and sB across [dL, dR] at height h(s) (v along s, u across). */
+function strip(
+  track: Track,
+  sA: number,
+  sB: number,
+  dL: number,
+  dR: number,
+  h: (s: number) => number,
+  segs: number,
+  uMax: number,
+  vScale: number,
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let k = 0; k <= segs; k++) {
+    const s = sA + ((sB - sA) * k) / segs;
+    for (const side of [0, 1]) {
+      const p = at(track, s, side === 0 ? dL : dR, h(s));
+      pos.push(p.x, p.y, p.z);
+      uv.push(side * uMax, (s - sA) * vScale);
+    }
+    if (k > 0) {
+      const a = (k - 1) * 2;
+      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** One quad (a, b, c, d in order) as a painted non-indexed geometry with normals. */
+function quad(a: V3, b: V3, c: V3, d: V3, color: THREE.ColorRepresentation): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const p = [a, b, c, a, c, d].flatMap((v) => [v.x, v.y, v.z]);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.computeVertexNormals();
+  return painted(g, color);
+}
+
+/** Ramp side faces, the vertical lip face and the white lip line. */
+function rampStructure(track: Track, j: JumpSpec, out: THREE.BufferGeometry[]): void {
+  const n = JUMP_VIEW.RAMP_SEGMENTS;
+  const s0 = j.s - j.rampLength;
+  const dark = '#2a2c31';
+  for (let k = 0; k < n; k++) {
+    const sa = s0 + (j.rampLength * k) / n;
+    const sb = s0 + (j.rampLength * (k + 1)) / n;
+    const ha = (j.lipHeight * k) / n;
+    const hb = (j.lipHeight * (k + 1)) / n;
+    for (const right of [false, true]) {
+      const da = right ? track.wallRight(sa) : track.wallLeft(sa);
+      const db = right ? track.wallRight(sb) : track.wallLeft(sb);
+      out.push(quad(at(track, sa, da, 0), at(track, sb, db, 0), at(track, sb, db, hb), at(track, sa, da, ha), dark));
+    }
+  }
+  const wl = track.wallLeft(j.s);
+  const wr = track.wallRight(j.s);
+  out.push(quad(at(track, j.s, wl, 0), at(track, j.s, wr, 0), at(track, j.s, wr, j.lipHeight), at(track, j.s, wl, j.lipHeight), dark));
+  const sl = j.s - JUMP_VIEW.LIP_LINE;
+  const hl = j.lipHeight * (1 - JUMP_VIEW.LIP_LINE / j.rampLength);
+  const e = 0.02;
+  out.push(
+    quad(
+      at(track, sl, track.wallLeft(sl), hl + e),
+      at(track, sl, track.wallRight(sl), hl + e),
+      at(track, j.s, wr, j.lipHeight + e),
+      at(track, j.s, wl, j.lipHeight + e),
+      '#ffffff',
+    ),
+  );
+}
+
+/** Overhead sign gantry at s: poles + beam into `structure`, the panel quad into `panels`. */
+function signGantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[]): void {
+  const p = track.sampleAt(track.wrapS(s), tmpP);
+  const psi = p.psi;
+  const wl = track.wallLeft(s) - DECK.PARAPET_WIDTH / 2;
+  const wr = track.wallRight(s) + DECK.PARAPET_WIDTH / 2;
+  const top = JUMP_VIEW.SIGN_HEIGHT + JUMP_VIEW.SIGN_H / 2 + 0.3;
+  const poleLen = top - DECK.PARAPET_HEIGHT;
+  for (const d of [wl, wr]) {
+    const q = at(track, s, d, DECK.PARAPET_HEIGHT + poleLen / 2);
+    structure.push(place(painted(new THREE.BoxGeometry(0.3, poleLen, 0.3), PALETTE.gantry), q.x, q.y, q.z, psi));
+  }
+  const c = at(track, s, (wl + wr) / 2, top - 0.15);
+  structure.push(place(painted(new THREE.BoxGeometry(wr - wl, 0.3, 0.3), PALETTE.gantry), c.x, c.y, c.z, psi));
+  const pc = at(track, s, (wl + wr) / 2, JUMP_VIEW.SIGN_HEIGHT);
+  // facing the approaching car (−t)
+  const g = new THREE.PlaneGeometry(JUMP_VIEW.SIGN_W, JUMP_VIEW.SIGN_H);
+  g.rotateY(psi + Math.PI);
+  g.translate(pc.x - Math.sin(psi) * 0.2, pc.y, pc.z - Math.cos(psi) * 0.2);
+  panels.push(g);
+}
+
+export function buildJumpRampView(course: CourseDef, track: Track): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'jumps';
+  const profile = new JumpProfile(course.jumps, track);
+  if (profile.count === 0) return group;
+  const inRange = (s: number) => track.closed || (s >= 0 && s <= track.length);
+
+  const ramps: THREE.BufferGeometry[] = [];
+  const structure: THREE.BufferGeometry[] = [];
+  const paints: THREE.BufferGeometry[] = [];
+  const signs: THREE.BufferGeometry[][] = [[], []]; // [fence, no fence]
+  const zones: THREE.BufferGeometry[] = [];
+  for (const j of profile.jumps) {
+    const s0 = j.s - j.rampLength;
+    const wl = track.wallLeft(j.s);
+    const wr = track.wallRight(j.s);
+    ramps.push(
+      strip(track, s0, j.s, wl, wr, (s) => (j.lipHeight * (s - s0)) / j.rampLength + 0.005, JUMP_VIEW.RAMP_SEGMENTS, 3, 1 / JUMP_VIEW.CHEVRON_REPEAT),
+    );
+    rampStructure(track, j, structure);
+    for (const back of JUMP_VIEW.PAINT_AT) {
+      const s = j.s - back;
+      if (!inRange(s)) continue;
+      const half = (track.wallRight(s) - track.wallLeft(s)) * 0.3;
+      paints.push(strip(track, s - 6, s + 6, -half, half, () => LIFT, 2, 1, 1 / 12));
+      signGantry(track, s, structure, signs[j.fence ? 0 : 1]);
+    }
+    const land = j.s + flight(j, JUMP.V_REF_LANDING).distance;
+    const za = land - JUMP.LANDING_ZONE_HALF;
+    const zb = land + JUMP.LANDING_ZONE_HALF;
+    if (inRange(za) && inRange(zb)) {
+      zones.push(strip(track, za, zb, track.wallLeft(land), track.wallRight(land), () => LIFT, 8, 1, 1));
+    }
+  }
+
+  const decal = (map: THREE.Texture | null, color: THREE.ColorRepresentation, opacity: number) =>
+    new THREE.MeshBasicMaterial({
+      map,
+      color,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+  const ramp = new THREE.Mesh(merge(ramps), new THREE.MeshLambertMaterial({ map: jumpRampTexture(), side: THREE.DoubleSide }));
+  ramp.receiveShadow = true;
+  group.add(ramp);
+  const st = new THREE.Mesh(merge(structure), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  st.castShadow = true;
+  group.add(st);
+  if (paints.length) group.add(new THREE.Mesh(merge(paints), decal(jumpPaintTexture(), '#ffffff', 1)));
+  for (let k = 0; k < 2; k++) {
+    if (!signs[k].length) continue;
+    group.add(new THREE.Mesh(merge(signs[k]), new THREE.MeshBasicMaterial({ map: jumpSignTexture(k === 1), toneMapped: false })));
+  }
+  if (zones.length) group.add(new THREE.Mesh(merge(zones), decal(null, JUMP_VIEW.ZONE_COLOR, JUMP_VIEW.ZONE_OPACITY)));
+  return group;
+}

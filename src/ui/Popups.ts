@@ -3,7 +3,7 @@
 // while fading — the CSS animation does the motion, this class only adds / removes nodes).
 import { HUD_FX } from '../config/hud';
 
-export type PopupKind = 'near' | 'close' | 'mt1' | 'mt2' | 'mt3' | 'gate';
+export type PopupKind = 'near' | 'close' | 'mt1' | 'mt2' | 'mt3' | 'gate' | 'land' | 'damage';
 
 interface Item {
   el: HTMLDivElement;

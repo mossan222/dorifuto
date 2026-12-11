@@ -1,6 +1,6 @@
 // One-shot sound effects (SPEC 7.2), all procedural and EventBus driven. Every SE goes through the
 // merge gate (same kind within 0.08 s plays once) and the voice limiter (24 at once).
-import { SFX } from '../config/audio';
+import { SFX, SFX_V11 } from '../config/audio';
 import type { EventBus } from '../core/EventBus';
 import type { AudioEngine } from './AudioEngine';
 
@@ -35,6 +35,11 @@ export class Sfx {
     bus.on('wrongWay', (e) => {
       if (e.on) this.play('wrongWay', () => this.wrongWay());
     });
+    // v1.1
+    bus.on('damage', () => this.play('damage', () => this.damage()));
+    bus.on('crash', () => this.play('crash', () => this.crash()));
+    bus.on('takeoff', () => this.play('takeoff', () => this.takeoff()));
+    bus.on('land', (e) => this.play('land', () => this.land(e.sev, e.clean)));
   }
 
   private play(kind: string, fn: () => void): void {
@@ -211,6 +216,35 @@ export class Sfx {
         this.tone('triangle', f * 2, f * 2, chordAt + i * s.GOAL_NOTE_TIME, s.GOAL_NOTE_TIME * 1.5, s.GOAL_GAIN * 0.7, ui),
       );
     }
+  }
+
+  /** Damage (v1.1): the traffic contact ×1.3 + a two-tone warning beep. */
+  damage(): void {
+    const v = SFX_V11;
+    this.contactTraffic(v.DAMAGE_CONTACT_MULT);
+    v.DAMAGE_BEEP_F.forEach((f, i) => this.tone('square', f, f, i * v.DAMAGE_BEEP_TIME, v.DAMAGE_BEEP_TIME, v.DAMAGE_BEEP_GAIN, this.a.uiBus));
+  }
+
+  /** Crash (v1.1): falling lowpass rumble + three metal hits + glass. */
+  crash(): void {
+    const v = SFX_V11;
+    this.noise('lowpass', v.CRASH_NOISE_F[0], v.CRASH_NOISE_F[1], 0.7, 0, v.CRASH_NOISE_TIME, v.CRASH_NOISE_GAIN);
+    v.CRASH_METAL_F.forEach((f, i) => this.tone('square', f, f, v.CRASH_METAL_T[i], v.CRASH_METAL_TIME, v.CRASH_METAL_GAIN));
+    this.noise('highpass', v.CRASH_GLASS_F, v.CRASH_GLASS_F, 0.7, 0, v.CRASH_GLASS_TIME, v.CRASH_GLASS_GAIN);
+  }
+
+  /** Take-off (v1.1): rising whoosh. */
+  takeoff(): void {
+    const v = SFX_V11;
+    this.noise('bandpass', v.TAKEOFF_F[0], v.TAKEOFF_F[1], 1.5, 0, v.TAKEOFF_TIME, v.TAKEOFF_GAIN);
+  }
+
+  /** Landing (v1.1): thump by severity + a short noise; a clean landing adds the sparkle. */
+  land(sev: number, clean: boolean): void {
+    const v = SFX_V11;
+    this.tone('sine', v.LAND_THUMP_F[0], v.LAND_THUMP_F[1], 0, v.LAND_THUMP_TIME, v.LAND_THUMP_GAIN + v.LAND_THUMP_GAIN_SEV * sev);
+    this.noise('lowpass', v.LAND_NOISE_F, v.LAND_NOISE_F, 0.7, 0, v.LAND_NOISE_TIME, v.LAND_NOISE_GAIN);
+    if (clean) this.sparkle();
   }
 
   wrongWay(): void {

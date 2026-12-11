@@ -1,7 +1,7 @@
 // Player-car effects (SPEC 6.4 – 6.7): owns the particle pool, drift / contact sparks, afterfire,
-// tyre smoke, skid marks and the speed-line overlay; subscribes to the EventBus (bursts, pops,
-// retry) and reads the game state once per frame (read-only). Everything but the speed lines
-// advances with game time.
+// tyre smoke, skid marks and the speed-line overlay; v1.1: damage smoke, crash sparks / debris, landing
+// sparks + clean-landing ring (SPEC 11.1 / 11.2). Subscribes to the EventBus (bursts, pops, retry) and
+// reads the game state once per frame (read-only). Everything but the speed lines advances with game time.
 import * as THREE from 'three';
 import type { BoostSourceId } from '../../config/boost';
 import type { EventBus } from '../../core/EventBus';
@@ -10,12 +10,14 @@ import type { CarModel } from '../car/CarMesh';
 import type { RenderPose } from '../CarView';
 import { Afterfire } from './Afterfire';
 import { ContactSparks, type ScrapeInfo } from './ContactSparks';
+import { DamageSmoke } from './DamageSmoke';
 import { TUNING } from '../../config/tuning';
 import { DriftSparks } from './DriftSparks';
 import { Particles } from './Particles';
 import { SkidMarks } from './SkidMarks';
 import { Smoke } from './Smoke';
 import { SpeedLines } from './SpeedLines';
+import { WreckFx } from './WreckFx';
 
 export interface FxFrame {
   pose: RenderPose;
@@ -29,6 +31,10 @@ export interface FxFrame {
   dt: number;
   /** Wall-clock time of this frame (speed lines). */
   realDt: number;
+  /** HP below max: the bonnet smokes (SPEC 11.1). */
+  damaged: boolean;
+  /** In the air: no tyre smoke / skid marks. */
+  airborne: boolean;
   /** Viewport aspect (w / h) and drawing-buffer height (px). */
   aspect: number;
   viewportH: number;
@@ -43,6 +49,9 @@ export class FxLayer {
   readonly afterfire: Afterfire;
   readonly smoke = new Smoke();
   readonly skidMarks = new SkidMarks();
+  readonly damageSmoke = new DamageSmoke();
+  readonly wreck: WreckFx;
+  private crashPending = false;
   /** Full-screen overlay: hand to Renderer.overlay. */
   readonly speedLines = new SpeedLines();
   /** Rear wheel contact points [x, y, z] × 2 (left, right). */
@@ -52,7 +61,8 @@ export class FxLayer {
     this.driftSparks = new DriftSparks(this.particles);
     this.contactSparks = new ContactSparks(this.particles);
     this.afterfire = new Afterfire(car.exhausts);
-    this.root.add(this.skidMarks.mesh, this.smoke.points, this.particles.mesh, this.driftSparks.root);
+    this.wreck = new WreckFx(this.particles);
+    this.root.add(this.skidMarks.mesh, this.smoke.points, this.damageSmoke.smoke.points, this.wreck.mesh, this.particles.mesh, this.driftSparks.root);
 
     bus.on('driftLevel', (e) => this.driftSparks.levelUp(e.level));
     bus.on('contact', (e) => {
@@ -61,6 +71,13 @@ export class FxLayer {
     bus.on('boost', (e) => {
       this.afterfire.fire(e.source);
       this.speedLines.kick();
+    });
+    bus.on('crash', () => {
+      this.crashPending = true;
+    });
+    bus.on('land', (e) => {
+      this.wreck.land(e.sev);
+      if (e.clean) this.driftSparks.levelUp(1); // blue ring at the wheels
     });
     bus.on('retry', () => this.reset());
   }
@@ -73,6 +90,9 @@ export class FxLayer {
     this.smoke.clear();
     this.skidMarks.clear();
     this.speedLines.reset();
+    this.damageSmoke.clear();
+    this.wreck.reset();
+    this.crashPending = false;
   }
 
   /** Rear wheel contact points on the road (bank / grade included). */
@@ -99,10 +119,16 @@ export class FxLayer {
     const car = f.car;
     const wheels = this.rearWheels(f.pose);
     const speed = Math.hypot(car.vx, car.vz);
-    const smokeOn = car.drifting;
+    if (this.crashPending) {
+      this.crashPending = false;
+      this.wreck.crash(f.pose.x, f.pose.y, f.pose.z, car.vx, car.vz);
+    }
+    this.wreck.update(f.pose, car.vx, car.vz, f.dt);
+    this.damageSmoke.update(f.damaged, f.pose, car.vx, car.vz, f.dt, f.viewportH);
+    const smokeOn = car.drifting && !f.airborne;
     this.smoke.update(smokeOn, wheels, car.vx, car.vz, f.dt, f.viewportH);
     if (f.dt > 0) {
-      const skid = car.drifting && speed > 1;
+      const skid = car.drifting && speed > 1 && !f.airborne;
       this.skidMarks.update(skid, wheels, skid ? car.vx / speed : 0, skid ? car.vz / speed : 0);
     }
     this.speedLines.update(speed, f.boostEnv, f.realDt, f.aspect);

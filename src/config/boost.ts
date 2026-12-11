@@ -1,6 +1,6 @@
 // Mini-turbo charge and boost parameters (SPEC 3.6 / 3.7). Mutable for the debug panel.
 
-export type BoostSourceId = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearNear' | 'nearClose';
+export type BoostSourceId = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearNear' | 'nearClose' | 'land';
 
 export interface BoostSource {
   label: string; // popup text
@@ -57,6 +57,7 @@ export const BOOST_SOURCES: Record<BoostSourceId, BoostSource> = {
   gate: { label: 'BOOST!', dv: 6.0, duration: 1.5, capBonus: 0.28, accel: 24 },
   nearNear: { label: 'NEAR MISS!', dv: 1.5, duration: 0.6, capBonus: 0.06, accel: 8 },
   nearClose: { label: 'CLOSE CALL!!', dv: 2.5, duration: 0.9, capBonus: 0.1, accel: 10 },
+  land: { label: 'NICE LANDING!', dv: 3.0, duration: 0.8, capBonus: 0.1, accel: 14 }, // v1.1 (SPEC 11.2)
 };
 
 export const MT_SOURCES: readonly BoostSourceId[] = ['mt1', 'mt2', 'mt3'];

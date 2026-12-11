@@ -1,6 +1,7 @@
 // In-game HUD (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), checkpoint split, speed
 // with arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, popups (9.3), WRONG WAY, FINISH
-// block, debug text. DOM writes are skipped when nothing changed.
+// block, debug text; v1.1: HP gauge + red vignette, crash flash, CRASH! / COURSE OUT! banner. DOM writes
+// are skipped when nothing changed.
 import { HUD_FX } from '../config/hud';
 import { RACE } from '../config/race';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
@@ -43,12 +44,20 @@ export class Hud {
   private wrong: HTMLDivElement;
   private finish: HTMLDivElement;
   private debug: HTMLDivElement;
+  private hp: HTMLDivElement;
+  private hpSegs: HTMLDivElement[] = [];
+  private hpShown = -1;
+  private vignette: HTMLDivElement;
+  private flashEl: HTMLDivElement;
+  private wreck: HTMLDivElement;
   private last = new Map<HTMLElement, string>();
   private styles = new WeakMap<HTMLElement, Record<string, string>>();
   private mtLevel = 0;
 
   constructor(ui: HTMLElement) {
     this.root = el(ui, 'hud');
+    this.vignette = el(this.root, 'hud-vignette hidden');
+    this.flashEl = el(this.root, 'hud-flash hidden');
     const tl = el(this.root, 'hud-tl');
     this.course = el(tl, 'hud-course');
     this.progress = el(tl, 'hud-progress');
@@ -65,6 +74,8 @@ export class Hud {
     this.popups = new Popups(this.root);
 
     this.speedBox = el(this.root, 'hud-speed');
+    this.hp = el(this.speedBox, 'hud-hp');
+    el(this.hp, 'hud-hp-label', 'HP');
     this.speedArc = el(this.speedBox, 'hud-speed-arc');
     this.speedNum = el(this.speedBox, 'hud-speed-num mono');
     el(this.speedBox, 'hud-speed-unit', 'km/h');
@@ -83,6 +94,7 @@ export class Hud {
     this.center = el(this.root, 'hud-center hidden');
     this.wrong = el(this.root, 'hud-wrong hidden', 'WRONG WAY');
     this.finish = el(this.root, 'hud-finish hidden');
+    this.wreck = el(this.root, 'hud-wreck hidden');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -225,6 +237,11 @@ export class Hud {
     this.splitLeft = 0;
     this.split.classList.add('hidden');
     this.popups.clear();
+    this.showWrecked(null);
+    this.flashEl.classList.add('hidden');
+    this.flashEl.classList.remove('on');
+    this.hpShown = -1;
+    for (const s of this.hpSegs) s.classList.remove('lost-anim');
   }
 
   setWrongWay(on: boolean): void {
@@ -247,6 +264,45 @@ export class Hud {
 
   hideFinish(): void {
     this.finish.classList.add('hidden');
+  }
+
+  /**
+   * HP gauge (SPEC 9.2): one segment per HP. A lost segment blinks red and fades out; at HP 1 the last one
+   * pulses red-orange and the red vignette pulses at the screen corners.
+   */
+  setHp(hp: number, max: number): void {
+    if (hp === this.hpShown) return;
+    while (this.hpSegs.length < max) this.hpSegs.push(el(this.hp, 'hud-hp-seg'));
+    for (let i = 0; i < this.hpSegs.length; i++) {
+      const seg = this.hpSegs[i];
+      const lost = i >= hp;
+      const justLost = lost && this.hpShown > i;
+      seg.classList.toggle('hidden', i >= max);
+      seg.classList.toggle('lost', lost && !justLost);
+      seg.classList.toggle('lost-anim', justLost);
+      seg.classList.toggle('last', !lost && hp === 1);
+    }
+    this.vignette.classList.toggle('hidden', hp !== 1);
+    this.hpShown = hp;
+  }
+
+  /** White full-screen flash (crash, SPEC 11.1). */
+  flash(seconds: number): void {
+    const f = this.flashEl;
+    f.style.animationDuration = `${seconds}s`;
+    f.classList.remove('hidden');
+    f.classList.remove('on');
+    void f.offsetWidth; // restart the animation
+    f.classList.add('on');
+  }
+
+  /** WRECKED banner (SPEC 9.2): CRASH! (red) / COURSE OUT! (orange) + the retry hint. null hides it. */
+  showWrecked(kind: 'crash' | 'courseOut' | null): void {
+    this.wreck.classList.toggle('hidden', kind === null);
+    if (kind === null) return;
+    const title = kind === 'crash' ? 'CRASH!' : 'COURSE OUT!';
+    this.wreck.className = `hud-wreck ${kind}`;
+    this.wreck.innerHTML = `<div class="hud-wreck-title">${title}</div><div class="hud-wreck-hint">[R] / タップでリトライ</div>`;
   }
 
   setDebug(text: string | null): void {

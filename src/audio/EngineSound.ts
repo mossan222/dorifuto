@@ -73,14 +73,15 @@ export class EngineSound {
   }
 
   /** @param pitch extra pitch factor (FINISH slow-mo: timeScale^0.5) */
-  update(v: number, throttle: number, boostEnv: number, revving: boolean, pitch: number): void {
+  /** extraRpm: added to the rpm for the pitch (free spin in the air, SPEC 7.2 v1.1). */
+  update(v: number, throttle: number, boostEnv: number, revving: boolean, pitch: number, extraRpm = 0): void {
     const e = ENGINE;
     const now = this.a.now;
     const m = engineModel(v, throttle, revving, this.model);
     if (m.gear > this.lastGear && this.lastGear > 0) this.dipUntil = now + e.SHIFT_DIP_TIME;
     this.lastGear = m.gear;
     const tau = AUDIO.PARAM_TAU;
-    const f = m.f0 * pitch;
+    const f = (m.f0 + e.F0_RPM * extraRpm) * pitch;
     this.saw.frequency.setTargetAtTime(f, now, tau);
     this.sq.frequency.setTargetAtTime(f, now, tau);
     this.filter.frequency.setTargetAtTime(
@@ -93,9 +94,9 @@ export class EngineSound {
     this.out.gain.setTargetAtTime(gain, now, tau);
   }
 
-  /** Retry: fade out fast (the next update brings the idle back). */
-  silence(): void {
-    this.out.gain.setTargetAtTime(0, this.a.now, AUDIO.RETRY_TAU);
+  /** Retry: fade out fast (the next update brings the idle back). Crash: a slower tau. */
+  silence(tau = AUDIO.RETRY_TAU): void {
+    this.out.gain.setTargetAtTime(0, this.a.now, tau);
     this.lastGear = 0;
   }
 }

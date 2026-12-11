@@ -79,3 +79,38 @@ export class TouchRouter {
     this.brake = b;
   }
 }
+
+/**
+ * Tap-to-retry while WRECKED (SPEC 3.8 / 11.6): only a pointer pressed *after* arming (and at least
+ * `guard` seconds after it) retries, on its release. A finger held since the run (e.g. on DRIFT) that is
+ * lifted after the crash does nothing. Times are in seconds (any clock).
+ */
+export class WreckTap {
+  private armedAt = -1;
+  private readonly ids = new Set<number>();
+
+  constructor(private guard: number = TOUCH.WRECK_TAP_GUARD) {}
+
+  get armed(): boolean {
+    return this.armedAt >= 0;
+  }
+
+  arm(now: number): void {
+    this.armedAt = now;
+    this.ids.clear();
+  }
+
+  disarm(): void {
+    this.armedAt = -1;
+    this.ids.clear();
+  }
+
+  down(id: number, now: number): void {
+    if (this.armedAt >= 0 && now - this.armedAt >= this.guard) this.ids.add(id);
+  }
+
+  /** @returns true when this release is a retry tap. */
+  up(id: number): boolean {
+    return this.armedAt >= 0 && this.ids.delete(id);
+  }
+}

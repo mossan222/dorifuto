@@ -1,10 +1,12 @@
 // Main loop: rAF + fixed timestep + interpolation (SPEC 1.1), instant retry (SPEC 1.3),
 // course loading and the TITLE → COURSE_SELECT → READY → PLAYING (⇄ PAUSED) → FINISH → RESULT flow
-// (SPEC 1.2), settings (SPEC 5.6).
+// (SPEC 1.2), PLAYING → WRECKED on a crash / course-out (v1.1, SPEC 11.6), settings (SPEC 5.6).
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, MINI_TURBO } from '../config/boost';
+import { DAMAGE } from '../config/damage';
+import { WRECK_FX } from '../config/fx';
 import { GHOST } from '../config/ghost';
 import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
@@ -38,6 +40,7 @@ import { PlayingState } from '../states/PlayingState';
 import { ReadyState } from '../states/ReadyState';
 import { ResultState } from '../states/ResultState';
 import { TitleState } from '../states/TitleState';
+import { WreckedState } from '../states/WreckedState';
 import { CourseSelect, type CourseCard } from '../ui/CourseSelect';
 import { Hud } from '../ui/Hud';
 import { PauseMenu } from '../ui/PauseMenu';
@@ -50,7 +53,7 @@ import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { TimeFx } from './TimeFx';
 
-export type StateName = 'title' | 'courseSelect' | 'ready' | 'playing' | 'paused' | 'finish' | 'result';
+export type StateName = 'title' | 'courseSelect' | 'ready' | 'playing' | 'paused' | 'finish' | 'result' | 'wrecked';
 
 export interface GameOptions {
   /** 1-based course number. */
@@ -72,6 +75,8 @@ export interface GameOptions {
   ghost: boolean;
   /** Start at the title screen (no ?course=N: SPEC 9.6). */
   title: boolean;
+  /** ?nodamage=1: no damage / crash (SPEC 9.6). */
+  noDamage?: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -96,6 +101,8 @@ interface PrevPose {
   heading: number;
   s: number;
   d: number;
+  /** Jump lift over the track height (SPEC 11.2): flight height h, or the ramp / dropped deck. */
+  lift: number;
 }
 
 const tmpPoint = createTrackPoint();
@@ -166,8 +173,10 @@ export class Game {
   private sims = new Map<string, RaceSim>();
   private warmTimer = 0;
   /** Debug tools (SPEC 9.6), applied to every course's sim. */
-  private readonly debugFlags = { trafficFrozen: false, contactsOff: false };
-  private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0 };
+  private readonly debugFlags = { trafficFrozen: false, contactsOff: false, noDamage: false };
+  private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0, lift: 0 };
+  private readonly airView = { airborne: false, vy: 0 };
+  private readonly trafficLift = (s: number, v: number) => this.sim.jumps.visualLift(s, v);
   private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
   private lightState: CarLights = { brake: false, reverse: false, boost: false };
   private readonly scrapeInfo: ScrapeInfo = { on: false, nx: 0, nz: 0 };
@@ -182,6 +191,7 @@ export class Game {
     throttle: 0,
     revving: true,
     timeScale: 1,
+    airborne: false,
   };
   private lastDrive: DriveInput | null = null;
   private acc = 0;
@@ -202,6 +212,7 @@ export class Game {
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;
     this.fixedTrafficSeed = opts.trafficSeed;
+    this.debugFlags.noDamage = opts.noDamage ?? false;
     this.ghostAllowed = opts.ghost;
     this.showGhost = this.save.getSettings().showGhost;
     this.renderer = new Renderer(container, {
@@ -253,7 +264,8 @@ export class Game {
       .add(PlayingState)
       .add(PausedState)
       .add(FinishState)
-      .add(ResultState);
+      .add(ResultState)
+      .add(WreckedState);
     this.applySettings(this.save.getSettings());
     // leaving the tab pauses a run (SPEC 1.2)
     document.addEventListener('visibilitychange', () => {
@@ -278,6 +290,7 @@ export class Game {
     this.sim = sim;
     sim.trafficFrozen = this.debugFlags.trafficFrozen;
     sim.contactsOff = this.debugFlags.contactsOff;
+    sim.damage.disabled = this.debugFlags.noDamage;
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -372,12 +385,46 @@ export class Game {
     });
   }
 
-  /** Debug: traffic stop / player ↔ traffic contacts off (SPEC 9.6). */
-  setDebugFlags(f: { trafficFrozen: boolean; contactsOff: boolean }): void {
+  /** Current debug flags (the panel starts from them). */
+  get debugState(): { trafficFrozen: boolean; contactsOff: boolean; noDamage: boolean } {
+    return { ...this.debugFlags };
+  }
+
+  /** Debug: traffic stop / player ↔ traffic contacts off / no damage (SPEC 9.6). */
+  setDebugFlags(f: { trafficFrozen: boolean; contactsOff: boolean; noDamage: boolean }): void {
     this.debugFlags.trafficFrozen = f.trafficFrozen;
     this.debugFlags.contactsOff = f.contactsOff;
+    this.debugFlags.noDamage = f.noDamage;
     this.sim.trafficFrozen = f.trafficFrozen;
     this.sim.contactsOff = f.contactsOff;
+    this.sim.damage.disabled = f.noDamage;
+  }
+
+  /** Debug (TASKS 5-2): crash the car now while PLAYING → WRECKED. */
+  debugCrash(): void {
+    if (this.fsm.current !== 'playing') return;
+    const sim = this.sim;
+    if (!sim.crash('sedan', 1)) return;
+    this.events.emit('crash', { cause: sim.crashCause, side: sim.crashSide });
+    this.wreckRun();
+  }
+
+  /**
+   * The run ended by a crash / course-out (SPEC 11.6): count the play (no PB / splits / ghost / medal),
+   * start the slow-mo and enter WRECKED.
+   */
+  wreckRun(): void {
+    const run = this.sim.run;
+    const c = this.course;
+    const outcome = run.outcome === 'courseOut' ? 'courseOut' : 'crash';
+    this.save.recordRun(c.id, c.version, { outcome });
+    this.ghostView.hide();
+    this.hud.setGhostDelta(null);
+    this.hud.setGhostProgress(null);
+    this.hud.setWrongWay(false);
+    if (outcome === 'crash') this.timeFx.slowMo(RACE.CRASH_SLOW_SCALE, RACE.CRASH_SLOW_TIME, RACE.WRECK_SLOW_EASE);
+    else this.timeFx.slowMo(RACE.COURSE_OUT_SLOW_SCALE, RACE.COURSE_OUT_SLOW_TIME, RACE.WRECK_SLOW_EASE);
+    this.fsm.change('wrecked');
   }
 
   /** Debug: move the car to s (clamped / wrapped to the course) and snap the camera (SPEC 9.6). */
@@ -390,6 +437,7 @@ export class Game {
     this.prev.heading = c.heading;
     this.prev.s = sim.tracker.s;
     this.prev.d = sim.tracker.d;
+    this.prev.lift = this.lift();
     this.computePose(0);
     this.cameraRig.snap(this.pose, this.surface);
     this.fx.reset();
@@ -452,6 +500,7 @@ export class Game {
     this.prev.heading = c.heading;
     this.prev.s = tr.s;
     this.prev.d = tr.d;
+    this.prev.lift = this.lift();
     this.input.resetAnalog();
     this.touchUi.release();
     this.timeFx.reset();
@@ -462,7 +511,7 @@ export class Game {
     this.carView.reset(0);
     this.courseView?.reset();
     this.carView.sync(this.pose, c, this.lights(), 0);
-    this.trafficView.update(sim.traffic, 0, tr.sU);
+    this.trafficView.update(sim.traffic, 0, tr.sU, this.trafficLift);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.hud.showCenter(null);
     this.hud.hideFinish();
@@ -490,11 +539,11 @@ export class Game {
     const f = sim.tracker.frame;
     g.x = c.x;
     g.z = c.z;
-    g.y = f.y - sim.tracker.d * Math.sin(f.bank);
+    g.y = f.y - sim.tracker.d * Math.sin(f.bank) + this.lift(); // jumps included (SPEC 5.5)
     g.heading = c.heading;
     g.sU = sim.tracker.sU;
     const brake = (this.lastDrive?.brake ?? 0) > 0 && !c.reverseEngaged;
-    g.flags = ghostFlags(c.drifting, brake, sim.miniTurbo.level, sim.boost.active);
+    g.flags = ghostFlags(c.drifting, brake, sim.miniTurbo.level, sim.boost.active, sim.air.airborne);
     return g;
   }
 
@@ -541,6 +590,14 @@ export class Game {
       const h = sim.trafficHits[i];
       bus.emit('contact', { kind: 'traffic', sev: h.sev, x: h.x, y: sim.tracker.frame.y, z: h.z, carId: h.carId });
     }
+    if (sim.damageAmount > 0) {
+      const d = sim.damage;
+      bus.emit('damage', { hp: d.hp, amount: d.amount, cause: d.cause, x: d.x, y: sim.tracker.frame.y, z: d.z });
+    }
+    if (sim.crashedNow) bus.emit('crash', { cause: sim.crashCause, side: sim.crashSide });
+    const air = sim.air;
+    if (air.tookOff) bus.emit('takeoff', { vy: air.vy });
+    if (air.landed) bus.emit('land', { sev: air.landSev, clean: air.clean });
     if (sim.scrapeChanged) bus.emit('scrape', { on: sim.scraping, side: sim.wallHit.side });
     if (sim.wrongWayChanged) bus.emit('wrongWay', { on: sim.run.wrongWay });
     const tm = sim.timing;
@@ -562,6 +619,15 @@ export class Game {
       const text = e.tier === 'close' ? 'CLOSE CALL!!' : 'NEAR MISS!';
       hud.popup(e.combo >= 2 ? `${text} ×${e.combo}` : text, e.tier);
     });
+    bus.on('damage', (e) => {
+      if (e.hp === 1) hud.popup('DAMAGE!', 'damage');
+    });
+    bus.on('crash', () => hud.flash(WRECK_FX.FLASH_TIME));
+    bus.on('takeoff', () => {
+      const j = this.sim.jumps.jumps[this.sim.air.jump];
+      if (j) this.carView.takeoff(j.angle);
+    });
+    bus.on('land', (e) => this.carView.land(e.sev));
     bus.on('boost', (e) => {
       hud.flashBoost();
       if (e.source === 'nearMiss') return; // the nearMiss popup already says it
@@ -598,6 +664,7 @@ export class Game {
     const timeS = dnf ? this.course.timeLimit : this.sim.timing.finishTime;
     run.finished = true;
     run.dnf = dnf;
+    run.outcome = dnf ? 'dnf' : 'goal';
     run.finishTime = timeS;
     const prev = this.runBest;
     const ms = toMs(timeS);
@@ -678,6 +745,12 @@ export class Game {
     return f.y - f.d * Math.sin(f.bank);
   }
 
+  /** Current jump lift over the track height: flight height in the air, else ramp + dropped deck. */
+  private lift(): number {
+    const sim = this.sim;
+    return sim.air.airborne ? sim.air.h : sim.jumps.surface(sim.tracker.s);
+  }
+
   /** Interpolated draw pose: x/z/heading lerped, y / pitch / bank from the interpolated (s, d). */
   private computePose(alpha: number): void {
     const c = this.car;
@@ -690,8 +763,8 @@ export class Game {
     const s = t.wrapS(p.s + alpha * t.deltaS(tr.s, p.s));
     const d = lerp(p.d, tr.d, alpha);
     t.sampleAt(s, tmpPoint);
-    this.pose.y = tmpPoint.y - d * Math.sin(tmpPoint.bank);
-    this.pose.pitch = -Math.atan(tmpPoint.grade);
+    this.pose.y = tmpPoint.y - d * Math.sin(tmpPoint.bank) + lerp(p.lift, this.lift(), alpha);
+    this.pose.pitch = -Math.atan(tmpPoint.grade + (this.sim.air.airborne ? 0 : this.sim.jumps.rampSlope(s)));
     this.pose.bank = tmpPoint.bank;
   }
 
@@ -733,6 +806,7 @@ export class Game {
       this.prev.heading = c.heading;
       this.prev.s = tr.s;
       this.prev.d = tr.d;
+      this.prev.lift = this.lift();
       this.fsm.fixedUpdate(FIXED_DT);
       this.acc -= FIXED_DT;
       steps++;
@@ -746,7 +820,9 @@ export class Game {
 
     this.computePose(alpha);
     const sim = this.sim;
-    this.carView.sync(this.pose, this.car, this.lights(), simDt);
+    this.airView.airborne = sim.air.airborne;
+    this.airView.vy = sim.air.vy;
+    this.carView.sync(this.pose, this.car, this.lights(), simDt, this.airView);
     this.fx.update({
       pose: this.pose,
       car: this.car,
@@ -758,10 +834,12 @@ export class Game {
       realDt,
       aspect: this.renderer.camera.aspect,
       viewportH: this.renderer.gl.domElement.height,
+      damaged: sim.damage.hp < DAMAGE.HP_MAX,
+      airborne: sim.air.airborne,
     });
-    this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU);
+    this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
     this.updateGhost(alpha, realDt);
-    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping }, this.surface);
+    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
     this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
@@ -823,6 +901,7 @@ export class Game {
     a.throttle = this.fsm.current === 'ready' ? this.input.drive.throttle : d.throttle;
     a.revving = this.fsm.current === 'ready';
     a.timeScale = this.timeFx.timeScale;
+    a.airborne = sim.air.airborne;
     this.audio.update(a);
   }
 
@@ -841,6 +920,7 @@ export class Game {
     const playing = this.fsm.current === 'playing';
     hud.setTimer(run.finished ? run.finishTime : run.elapsed, playing && this.course.timeLimit - run.elapsed < RACE.DNF_WARN_TIME);
     hud.setPB(this.pbMs === null ? null : this.pbMs / 1000);
+    hud.setHp(run.hp, DAMAGE.HP_MAX);
     hud.setSpeed(carSpeed(car), sim.boost.active);
     hud.setBoost(sim.boost.remaining / BOOST.BOOST_MAX_TIME, sim.boost.active && sim.boost.env < 1);
     const mt = sim.miniTurbo;
@@ -873,6 +953,7 @@ export class Game {
         `charge ${this.sim.miniTurbo.charge.toFixed(2)} Lv${this.sim.miniTurbo.level}  boost ${this.sim.boost.remaining.toFixed(2)}s env ${this.sim.boost.env.toFixed(2)}`,
         `traffic ${this.sim.traffic.count} seed ${this.sim.trafficSeed} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
         `nearMiss ${this.sim.run.nearMissCount} combo ${this.sim.nearMiss.combo} (max ${this.sim.run.maxCombo})  gates ${this.sim.run.gatesHit}/${this.sim.gates.count}`,
+        `HP ${this.sim.damage.hp}${this.sim.damage.disabled ? ' (nodamage)' : ''} iframe ${this.sim.damage.invuln.toFixed(2)}  outcome ${this.sim.run.outcome}  air ${this.sim.air.airborne ? 1 : 0} h ${this.sim.air.h.toFixed(2)} vy ${this.sim.air.vy.toFixed(2)} jumps ${this.sim.run.jumps}/${this.sim.run.cleanLandings}`,
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

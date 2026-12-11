@@ -216,39 +216,40 @@
   - 実装: `JumpDef` `HazardDef` `BosozokuDef` と `CourseDef.jumps / hazards / bosozoku`。`MIN_RADIUS` 60→50、`HAIRPIN_MAX_RADIUS` `HAIRPIN_MIN_ANGLE`。2.8-7〜9 の検証（データが空のコースでは自明に通る）。
   - 完了条件: 既存 bayside がそのまま通る。違反データ（曲線上のジャンプ、インの危険区間、R50 のヘアピン、ヘアピン直前の急カーブ）を与えたテストで各ルールが落ちる。
 
-- [ ] **5-2 RunSession の終了理由と WRECKED 状態**（SPEC 1.2, 1.3, 1.4 末尾, 3.8, 5.2, 11.6）
+- [x] **5-2 RunSession の終了理由と WRECKED 状態**（SPEC 1.2, 1.3, 1.4 末尾, 3.8, 5.2, 11.6）
   - 対象: `src/gameplay/RunSession.ts` `RaceSim.ts`, `src/states/WreckedState.ts`（新規）, `src/core/Game.ts`
   - 実装: `outcome` / `endTime`、outcome 確定ステップで計測停止して以降の処理を省略、PlayingState → WRECKED 遷移、WRECKED での R / Enter 即リトライ、記録を保存しない。この時点ではデバッグ用に `?debug=1` の「強制クラッシュ」ボタンで確認する。
   - 完了条件: 単体テストで outcome 確定後に timing が進まない・`endTime` が確定ステップの t。目視で強制クラッシュ → WRECKED → R で 1 フレーム内に READY。
 
-- [ ] **5-3 タップでリトライ**（SPEC 3.8 WRECKED, 11.6）
+- [x] **5-3 タップでリトライ**（SPEC 3.8 WRECKED, 11.6）
   - 対象: `src/core/TouchRouter.ts`, `src/ui/TouchControls.ts`, `src/states/WreckedState.ts`
   - 実装: WRECKED 中はドライブ用パッドを隠し、WRECKED 入り後に押下した指の pointerup（`WRECK_TAP_GUARD` 経過後）で retry。マウスクリックも同様。
   - 完了条件: スマホ実機 or `?touch=1` で、DRIFT を押したままクラッシュ → 指を離してもリトライしない → 改めてタップでリトライ。
 
 ### 5B 耐久（HP）とクラッシュ
 
-- [ ] **5-4 ダメージ判定とクラッシュ後の滑走**（SPEC 11.1）
+- [x] **5-4 ダメージ判定とクラッシュ後の滑走**（SPEC 11.1）
   - 対象: `src/gameplay/Damage.ts` `Wreck.ts`（新規）, `src/config/damage.ts`（新規）, `tests/damage.test.ts` `wreck.test.ts`, `src/gameplay/RaceSim.ts`
   - 実装: 本接触 BoxHit から dmg（DAMAGE_SEV・車種・i-frame）、HP 0 で `crash`、`Wreck.step`（減速・スピン・押し出し継続）、`damage` / `crash` イベント、`?nodamage=1`。
   - 完了条件: SPEC 11.7 の damage / wreck の各ケース。既存 E2E（bayside）がダメージ 0 で完走し結果不変。
 
-- [ ] **5-5 被弾・クラッシュの演出**（SPEC 6.3, 6.10, 7.2, 9.2, 9.3, 11.1）
+- [x] **5-5 被弾・クラッシュの演出**（SPEC 6.3, 6.10, 7.2, 9.2, 9.3, 11.1）
   - 対象: `src/ui/Hud.ts` `Popups.ts` `styles.css`, `src/render/fx/DamageSmoke.ts` `WreckFx.ts`（新規）, `src/core/TimeFx.ts`, `src/audio/Sfx.ts`
   - 実装: HP ゲージ・赤ビネット・`DAMAGE!`、白煙、クラッシュの火花・破片・フラッシュ・スロー・シェイク、`CRASH!` バナー＋`[R] / タップでリトライ`、ダメージ／クラッシュ SE。
   - 完了条件: `?debug=1`（接触を起こしやすいよう一般車停止）で、普通車に追突 → HP 1 演出、もう一度 → CRASH!。トラック 1 回で CRASH!。横擦りではゲージが減らない。retry で煙・破片が消える。60 fps 維持。
 
 ### 5C ジャンプ
 
-- [ ] **5-6 ジャンプ形状と空中ロジック**（SPEC 11.2）
+- [x] **5-6 ジャンプ形状と空中ロジック**（SPEC 11.2）
   - 対象: `src/physics/track/JumpProfile.ts`（新規）, `src/gameplay/Airborne.ts`（新規）, `src/physics/CarPhysics.ts`（空中モード）, `src/config/jump.ts`（新規）, `tests/jumpProfile.test.ts` `airborne.test.ts`
   - 実装: rampHeight / deckOffset / lipCrossed、踏切（掃引）・放物線・着地（clean / rough / drifting）、`PhysicsMods.airborne`、空中のドリフト凍結と空中 release、`takeoff` / `land`、`boost` の `land` ソース（`config/boost.ts`）。RaceSim のステップ 5 と、壁（高さ条件）・一般車（車高）・ゲート（GATE_MAX_H）・MT チャージ停止の連携。
   - 完了条件: SPEC 11.7 の jumpProfile / airborne の各ケース（飛距離表 ±3% を含む）。ジャンプ無しのコースでは全既存テストの結果が不変。
 
-- [ ] **5-7 ジャンプ台の表示と演出**（SPEC 11.2 演出, 6.2, 6.3, 7.2）
+- [x] **5-7 ジャンプ台の表示と演出**（SPEC 11.2 演出, 6.2, 6.3, 7.2）
   - 対象: `src/render/builders/JumpRampView.ts`（新規）, `src/render/CarView.ts`（y・ピッチ・サス）, `src/camera/CameraRig.ts`, `src/render/TrafficView.ts`（見た目の跳ね）
   - 実装: 斜路（シェブロン・白リップ）・段差・`JUMP` ペイント・頭上看板（`NO FENCE`）・着地帯、車体の y/ピッチ、カメラの浮遊感と着地シェイク、着地火花・clean リング、踏切／着地 SE、一般車・ゴーストの見た目の跳ね。
   - 完了条件: `?debug=1` の s テレポートで仮のジャンプ（デバッグ用に bayside 最終直線へ一時追加、コミットしない）を跳び、46 m/s で約 53 m 飛ぶ・真っすぐ着地で `NICE LANDING!`・斜め着地で減速。一般車が斜路で跳ねて見える。
+  - 実装メモ: 仮のジャンプはコースデータを編集せず `?debug=1&jump=S`（`&jumpfence=1` で fence あり）で起動時に追加する。段差（`drop > 0`）のデッキ・橋脚形状と着地側の黄黒縞は未実装（判定・車体/一般車の y は対応済み）→ drop を使う skyline 投入の 5-15 で `HighwayDeck` 改修として行う。fence なしジャンプで高欄を越えた場合は壁を無効化済み、`courseOut('jump')` 判定は 5-8。
 
 ### 5D コースアウト
 
@@ -295,7 +296,7 @@
 
 - [ ] **5-15 コースデータへの投入（midtown / skyline）**（SPEC 8.3, 8.4）
   - 対象: `src/courses/midtown.ts` `skyline.ts`, `tests/e2e.midtown.test.ts` `e2e.skyline.test.ts`
-  - 前提: 4-4, 4-5, 5-6, 5-8, 5-12 完了。
+  - 前提: 4-4, 4-5, 5-6, 5-8, 5-12 完了。skyline の段差ジャンプ用に、5-7 で保留した drop のデッキ・橋脚形状（`HighwayDeck`）と着地側の黄黒縞もここで実装する。
   - 実装: SPEC 8.3 / 8.4 の `jumps` / `hazards` / `bosozoku` を投入。
   - 完了条件: courses テスト（2.8-7〜9）通過、E2E が 5-14 の条件で通る。目視で midtown のキッカー・危険区間、skyline のゲート → 段差ジャンプ → ゴールの流れが成立。
 

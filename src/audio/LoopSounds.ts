@@ -88,12 +88,12 @@ export class LoopSounds {
     set(this.scrape.gain.gain, s.scraping ? L.SCRAPE_GAIN + L.SCRAPE_GAIN_V * clamp01(s.speed / L.SCRAPE_V) : 0);
   }
 
-  /** Retry: every loop out within ~30 ms. */
-  silence(): void {
+  /** Retry: every loop out within ~30 ms (crash: a slower tau, SPEC 7.2). */
+  silence(tau = AUDIO.RETRY_TAU): void {
     const now = this.a.now;
     for (const l of [this.turbo, this.wind, this.squeal, this.charge, this.scrape]) {
       l.gain.gain.cancelScheduledValues(now);
-      l.gain.gain.setTargetAtTime(0, now, AUDIO.RETRY_TAU);
+      l.gain.gain.setTargetAtTime(0, now, tau);
     }
   }
 }

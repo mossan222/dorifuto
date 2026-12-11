@@ -130,3 +130,33 @@ export const SFX = {
   WRONG_GAP: 0.3, // second beep starts after this
   WRONG_GAIN: 0.1,
 };
+
+/** v1.1 one-shots (SPEC 7.2): damage, crash, take-off / landing. */
+export const SFX_V11 = {
+  DAMAGE_CONTACT_MULT: 1.3, // traffic contact SE ×this
+  DAMAGE_BEEP_F: [880, 660], // square, each DAMAGE_BEEP_TIME
+  DAMAGE_BEEP_TIME: 0.09,
+  DAMAGE_BEEP_GAIN: 0.1,
+  CRASH_NOISE_F: [1200, 200], // lowpass sweep
+  CRASH_NOISE_TIME: 0.9,
+  CRASH_NOISE_GAIN: 0.6,
+  CRASH_METAL_F: [150, 223, 310], // square
+  CRASH_METAL_T: [0, 0.06, 0.14],
+  CRASH_METAL_TIME: 0.12,
+  CRASH_METAL_GAIN: 0.12,
+  CRASH_GLASS_F: 5000, // highpass noise
+  CRASH_GLASS_TIME: 0.25,
+  CRASH_GLASS_GAIN: 0.15,
+  CRASH_SILENCE_TAU: 0.07, // s: engine / loops fade (≈ 0.2 s to silence)
+  TAKEOFF_F: [500, 1800], // bandpass noise sweep
+  TAKEOFF_TIME: 0.3,
+  TAKEOFF_GAIN: 0.15,
+  AIR_RPM: 0.15, // engine rpm added while airborne (free spin)
+  LAND_THUMP_F: [90, 40], // sine
+  LAND_THUMP_TIME: 0.2,
+  LAND_THUMP_GAIN: 0.3, // + LAND_THUMP_GAIN_SEV·sev
+  LAND_THUMP_GAIN_SEV: 0.4,
+  LAND_NOISE_F: 600, // lowpass
+  LAND_NOISE_TIME: 0.1,
+  LAND_NOISE_GAIN: 0.25,
+};

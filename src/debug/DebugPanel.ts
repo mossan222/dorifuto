@@ -1,12 +1,15 @@
 // ?debug=1 parameter panel (lil-gui, loaded on demand). Edits the live config objects in place,
 // so changes apply on the next physics step / frame (SPEC 9.6, TASKS 4-8): every Phase 1–4 group
 // (走行 … オーディオ) and the tools — s teleport, traffic stop, contacts off, JSON dump of the configs.
-// The v1.1 groups / tools are added with their Phase 5 tasks.
+// The v1.1 groups / tools are added with their Phase 5 tasks (5-2 / 5-4: 強制クラッシュ・ダメージ無効・耐久,
+// 5-6: ジャンプ).
 import type GUIType from 'lil-gui';
 import { AUDIO, ENGINE, LOOPS, SFX } from '../config/audio';
 import { AUTOPILOT } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, GATE, MINI_TURBO, NEAR_MISS, type BoostSourceId } from '../config/boost';
 import { CAMERA } from '../config/camera';
+import { DAMAGE } from '../config/damage';
+import { JUMP, JUMP_VIEW } from '../config/jump';
 import { AFTERFIRE, CONTACT_SPARKS, DRIFT_SPARKS, PARTICLES, SHAKE, SKID, SMOKE, SPEED_LINES } from '../config/fx';
 import { TRAFFIC } from '../config/traffic';
 import { TUNING } from '../config/tuning';
@@ -148,6 +151,8 @@ const AUTO_GROUPS: { title: string; parts: [string, object][] }[] = [
   },
   { title: 'オーディオ', parts: [['AUDIO', AUDIO], ['ENGINE', ENGINE], ['LOOPS', LOOPS], ['SFX', SFX]] },
   { title: '自動走行', parts: [['AUTOPILOT', AUTOPILOT]] },
+  { title: '耐久・クラッシュ', parts: [['DAMAGE', DAMAGE]] },
+  { title: 'ジャンプ', parts: [['JUMP', JUMP], ['JUMP_VIEW', JUMP_VIEW]] },
 ];
 
 /** Slider range for a value without a hand-picked one: [0, 3·|v|] (negative values: symmetric). */
@@ -187,7 +192,7 @@ export async function createDebugPanel(game: Game): Promise<void> {
 
   // tools (SPEC 9.6)
   const tools = gui.addFolder('ツール');
-  const st = { s: 0, trafficFrozen: false, contactsOff: false };
+  const st = { s: 0, ...game.debugState };
   tools
     .add(st, 's', 0, 3000, 1)
     .name('s へテレポート')
@@ -200,6 +205,11 @@ export async function createDebugPanel(game: Game): Promise<void> {
     .add(st, 'contactsOff')
     .name('接触無効（一般車）')
     .onChange(() => game.setDebugFlags(st));
+  tools
+    .add(st, 'noDamage')
+    .name('ダメージ無効')
+    .onChange(() => game.setDebugFlags(st));
+  tools.add({ crash: () => game.debugCrash() }, 'crash').name('強制クラッシュ（PLAYING 中）');
   tools
     .add({ dump: () => console.log(JSON.stringify(allConfigs(), null, 2)) }, 'dump')
     .name('TUNING ほか全設定を JSON 出力');

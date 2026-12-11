@@ -201,8 +201,9 @@ export class TrafficView {
   /**
    * @param tRender world time to draw at (t_prev + alpha·dt)
    * @param playerSU the player's progress (view window centre)
+   * @param lift visual height over the deck at (s, speed): jump ramps / flights / dropped decks (SPEC 11.2)
    */
-  update(sim: TrafficSim, tRender: number, playerSU: number): void {
+  update(sim: TrafficSim, tRender: number, playerSU: number, lift?: (s: number, v: number) => number): void {
     const batches = this.batches;
     for (const t of TYPES) batches[t].count = batches[t].blinkCount = 0;
     const blinkOn = Math.floor(tRender * TRAFFIC.BLINK_HZ * 2) % 2 === 0;
@@ -216,7 +217,8 @@ export class TrafficView {
       const b = batches[c.type];
       if (b.count >= b.capacity) continue;
       track.sampleAt(pose.s, tp);
-      pos.set(pose.x, tp.y - pose.d * Math.sin(tp.bank), pose.z);
+      const h = lift ? lift(pose.s, c.vLong) : 0;
+      pos.set(pose.x, tp.y - pose.d * Math.sin(tp.bank) + h, pose.z);
       euler.set(-Math.atan(tp.grade), pose.heading, tp.bank);
       quat.setFromEuler(euler);
       mat.compose(pos, quat, ONE);

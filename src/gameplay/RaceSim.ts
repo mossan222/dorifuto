@@ -3,12 +3,14 @@
 // as fields so the game can turn them into EventBus events (gameplay does not depend on core).
 import { AUTOPILOT } from '../config/autopilot';
 import { MT_SOURCES, NEAR_MISS } from '../config/boost';
+import { JUMP } from '../config/jump';
 import { TRAFFIC } from '../config/traffic';
 import { TUNING, type Tuning } from '../config/tuning';
 import type { CourseDef } from '../courses/CourseTypes';
 import {
   carSpeed,
   createCarState,
+  endDrift,
   NO_MODS,
   resetCarState,
   stepCar,
@@ -18,19 +20,24 @@ import {
 } from '../physics/CarPhysics';
 import { collideCarMoving, type BoxHit, type MovingObb } from '../physics/Collision';
 import { createWallHit, collideWalls, type WallHit } from '../physics/WallCollision';
+import { JumpProfile } from '../physics/track/JumpProfile';
 import { Track } from '../physics/track/Track';
 import { TrackTracker } from '../physics/track/TrackTracker';
+import { Airborne } from './Airborne';
 import type { AutopilotTrafficCar } from './Autopilot';
 import { Boost } from './Boost';
+import { Damage, type DamageCause, type DamageContact } from './Damage';
 import { Gates } from './Gates';
 import { MiniTurbo, type MtLevel } from './MiniTurbo';
 import { NearMiss, type NearMissCar } from './NearMiss';
 import { RunSession } from './RunSession';
 import { Timing } from './Timing';
 import { generateTraffic, TrafficSim, type TrafficCarState } from './Traffic';
+import { Wreck } from './Wreck';
 import type { TrafficCarDef } from '../courses/CourseTypes';
 
 const trackCache = new Map<string, Track>();
+const alwaysIgnore = () => true;
 const trafficCache = new Map<string, TrafficCarDef[]>();
 
 /**
@@ -60,12 +67,9 @@ export interface RaceSimOptions {
   trafficSeed?: number;
 }
 
-/** A real traffic contact of the last step (SPEC 4.5). */
-export interface TrafficContact {
+/** A real traffic contact of the last step (SPEC 4.5), with what the damage check needs (SPEC 11.1). */
+export interface TrafficContact extends DamageContact {
   carId: number;
-  sev: number;
-  x: number;
-  z: number;
 }
 
 /** Track of a course (built once per course id + version). */
@@ -94,6 +98,11 @@ export class RaceSim {
   readonly timing: Timing;
   readonly gates: Gates;
   readonly nearMiss = new NearMiss();
+  /** v1.1 (SPEC 11): HP, the post-crash slide, course jumps and the airborne state. */
+  readonly damage = new Damage();
+  readonly wreck = new Wreck();
+  readonly jumps: JumpProfile;
+  readonly air: Airborne;
   /** Replaced by reseedTraffic (a new schedule); the reference is not stable across runs. */
   traffic: TrafficSim;
   /** Seed of the current traffic schedule. */
@@ -128,6 +137,12 @@ export class RaceSim {
   readonly nearCars: TrafficCarState[] = [];
   /** Gate fired on this step (index), −1 if none. */
   gateFired = -1;
+  /** HP lost on this step (0 = none; cause / point in damage) and whether it crashed the car. */
+  damageAmount = 0;
+  crashedNow = false;
+  /** Cause and side of the crash of this run (valid once run.outcome is 'crash'). */
+  crashCause: DamageCause = 'sedan';
+  crashSide: -1 | 1 = 1;
   /** Debug tools (SPEC 9.6): traffic stands still / player ↔ traffic contacts are ignored. */
   trafficFrozen = false;
   contactsOff = false;
@@ -155,6 +170,8 @@ export class RaceSim {
     this.goal = goalSU(course, this.track);
     this.timing = new Timing(course.checkpoints, this.goal);
     this.gates = new Gates(course, this.track);
+    this.jumps = new JumpProfile(course.jumps, this.track);
+    this.air = new Airborne(this.jumps);
     this.reset();
   }
 
@@ -196,6 +213,13 @@ export class RaceSim {
     this.nearMiss.reset(this.traffic.count);
     this.gates.reset();
     this.gateFired = -1;
+    this.damage.reset();
+    this.wreck.reset();
+    this.air.reset();
+    this.damageAmount = 0;
+    this.crashedNow = false;
+    this.crashCause = 'sedan';
+    this.crashSide = 1;
     this.t = this.tPrev = 0;
     this.tw = this.twPrev = 0;
     this.sUPrev = this.tracker.sU;
@@ -227,11 +251,31 @@ export class RaceSim {
     const f = t.sampleAt(s0, this.tracker.frame);
     resetCarState(this.car, p.x, p.z, f.psi, carSpeed(this.car));
     this.miniTurbo.reset();
+    this.air.reset();
     this.tracker.reset(s0, d0);
     this.tracker.update(p.x, p.z);
     this.tracker.sU = s0;
     this.sUPrev = s0;
     this.wasDrifting = false;
+  }
+
+  /**
+   * End the run with a crash now (SPEC 11.1 crash step): the clock stops at the current t, the drift is
+   * cancelled (charge lost), the boost is emptied and the slide begins. Also the debug "force crash".
+   * No-op once the run has an outcome.
+   */
+  crash(cause: DamageCause = 'sedan', side: -1 | 1 = 1): boolean {
+    if (!this.run.wreck('crash', this.t)) return false;
+    const car = this.car;
+    endDrift(car, 'cancel');
+    this.miniTurbo.reset();
+    this.boost.remaining = 0;
+    this.air.reset();
+    this.wreck.begin(car, side);
+    this.crashCause = cause;
+    this.crashSide = side;
+    this.crashedNow = true;
+    return true;
   }
 
   /**
@@ -241,47 +285,77 @@ export class RaceSim {
   step(inp: DriveInput, dt: number, timed: boolean): number {
     const car = this.car;
     const tr = this.tracker;
+    const run = this.run;
     this.sUPrev = tr.sU;
     this.tPrev = this.t;
     this.twPrev = this.tw;
     this.boost.beginStep();
-    this.boost.mods(this.mods); // 2
-    stepCar(car, inp, dt, this.tuning, this.mods); // 3
-    tr.update(car.x, car.z); // 4
-    collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit); // 5
-    if (!this.trafficFrozen) this.tw += dt;
-    this.traffic.step(this.tw, dt); // 6
-    this.collideTraffic(timed); // 7
-    tr.update(car.x, car.z); // 8
-    this.driftEndLevel = this.miniTurbo.level;
-    const lv = this.miniTurbo.update(car, dt, this.wallHit.scraping); // 9
-    this.firedLevel = lv;
-    if (lv) {
-      this.boost.apply(MT_SOURCES[lv - 1], car);
-      this.run.mtCount[lv - 1]++;
-    }
+    this.firedLevel = 0;
     this.gateFired = -1;
     this.nearMiss.eventCount = 0;
-    if (timed) {
-      this.updateNearMiss(); // 10
-      const g = this.gates.update(this.sUPrev, tr.sU, tr.d); // 11
-      if (g >= 0) {
-        this.boost.apply('gate', car);
-        this.gateFired = g;
-        this.run.gatesHit++;
-      }
+    this.trafficHitCount = 0;
+    this.damageAmount = 0;
+    this.crashedNow = false;
+    this.timing.eventCount = 0;
+    if (run.wrecked) {
+      this.stepWrecked(dt);
+      return 0;
     }
-    this.boost.update(dt); // 12
+    const air = this.air;
+    this.boost.mods(this.mods); // 2
+    this.mods.airborne = air.airborne;
+    stepCar(car, inp, dt, this.tuning, this.mods); // 3
+    tr.update(car.x, car.z); // 4
+    air.update(this.sUPrev, tr.sU, tr.s, tr.frame.psi, car, dt, this.boost); // 5
+    if (timed && air.tookOff) run.jumps++;
+    if (timed && air.landed) {
+      if (air.clean) run.cleanLandings++;
+      run.maxAirTime = Math.max(run.maxAirTime, air.lastAirTime);
+    }
+    // 6: over the parapets of a no-fence jump the side walls do not hold (course-out: TASKS 5-8)
+    const overWall = air.airborne && !air.fence && air.clearance(tr.s) > JUMP.PARAPET_CLEAR;
+    collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit, overWall);
+    if (!this.trafficFrozen) this.tw += dt;
+    this.traffic.step(this.tw, dt); // 8
+    this.collideTraffic(timed); // 9
+    let ended = false;
+    if (timed) {
+      // 10 (SPEC 11.1): HP 0 → crash; steps 11–17 are skipped
+      const crashed = this.damage.update(this.trafficHits, this.trafficHitCount, tr.d, dt);
+      this.damageAmount = this.damage.amount;
+      run.hp = this.damage.hp;
+      run.damageTaken += this.damage.amount;
+      if (crashed) ended = this.crash(this.damage.cause, this.damage.crashSide);
+    }
 
     let events = 0;
-    if (timed) {
-      this.t += dt; // 13
-      this.run.elapsed = this.t;
-      events = this.timing.update(this.sUPrev, tr.sU, this.tPrev, this.t);
+    if (!ended) {
+      tr.update(car.x, car.z); // 11
+      this.driftEndLevel = this.miniTurbo.level;
+      const lv = this.miniTurbo.update(car, dt, this.wallHit.scraping, air.airborne); // 12
+      this.firedLevel = lv;
+      if (lv) {
+        this.boost.apply(MT_SOURCES[lv - 1], car, 1, air.airborne);
+        run.mtCount[lv - 1]++;
+      }
+      if (timed) {
+        this.updateNearMiss(); // 13
+        const g = this.gates.update(this.sUPrev, tr.sU, tr.d, air.clearance(tr.s)); // 15
+        if (g >= 0) {
+          this.boost.apply('gate', car);
+          this.gateFired = g;
+          run.gatesHit++;
+        }
+      }
+      this.boost.update(dt); // 16
+      if (timed) {
+        this.t += dt; // 17
+        run.elapsed = this.t;
+        events = this.timing.update(this.sUPrev, tr.sU, this.tPrev, this.t);
+      }
     }
 
-    // 14: stats / wrong way
-    const run = this.run;
+    // 18: stats / wrong way
     const v = carSpeed(car);
     const touching = this.wallHit.side !== 0 || this.wallHit.impact > 0;
     this.wallContact = this.wallHit.impact > this.tuning.CONTACT_SPEED && !this.wasTouching;
@@ -305,13 +379,58 @@ export class RaceSim {
     return events;
   }
 
-  /** Step 7 (SPEC 4.5): player vs nearby traffic; the traffic share goes back as a bump. */
-  private collideTraffic(timed: boolean): void {
-    this.trafficHitCount = 0;
-    if (this.contactsOff) return;
+  /**
+   * A fixed step after a crash / course-out (SPEC 11.6). crash: the slide (SPEC 11.1) with wall and
+   * traffic push-out but no damage, contact or near-miss; courseOut: the car is frozen (the fall is
+   * visual). The traffic keeps running on its time functions.
+   */
+  private stepWrecked(dt: number): void {
+    const car = this.car;
     const tr = this.tracker;
-    const n = this.traffic.nearby(tr.sU, TRAFFIC.CONTACT_RANGE, this.nearCars);
-    if (n === 0) return;
+    this.wallContact = false;
+    this.wrongWayChanged = false;
+    this.driftStarted = 0;
+    this.driftEnded = 'none';
+    this.scrapeChanged = this.scraping;
+    this.scraping = false;
+    if (this.run.outcome === 'crash') {
+      this.wreck.step(car, dt);
+      tr.update(car.x, car.z);
+      collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit);
+      this.wallHit.scraping = false;
+    }
+    if (!this.trafficFrozen) this.tw += dt;
+    this.traffic.step(this.tw, dt);
+    if (this.run.outcome === 'crash') {
+      this.pushOutOfTraffic();
+      tr.update(car.x, car.z);
+    }
+    this.wasDrifting = false;
+  }
+
+  /** The wreck only stays out of the traffic cars (no impulse, bump or event). */
+  private pushOutOfTraffic(): void {
+    if (this.contactsOff) return;
+    const n = this.loadBoxes();
+    if (n > 0) collideCarMoving(this.car, this.tracker.frame, this.boxes, n, alwaysIgnore, this.tuning, this.boxHits);
+  }
+
+  /**
+   * Nearby traffic into nearCars / boxes. In the air, cars lower than the player's clearance are left
+   * out (flown over, SPEC 11.2). Returns the count.
+   */
+  private loadBoxes(): number {
+    const tr = this.tracker;
+    let n = this.traffic.nearby(tr.sU, TRAFFIC.CONTACT_RANGE, this.nearCars);
+    if (n > 0 && this.air.airborne) {
+      const h = this.air.clearance(tr.s);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const c = this.nearCars[i];
+        if (h <= (JUMP.TRAFFIC_HEIGHT[c.type] ?? c.height)) this.nearCars[k++] = c;
+      }
+      this.nearCars.length = n = k;
+    }
     const boxes = this.boxes;
     for (let i = 0; i < n; i++) {
       const c = this.nearCars[i];
@@ -326,6 +445,17 @@ export class RaceSim {
       b.vz = c.vz;
       b.d = c.d;
     }
+    return n;
+  }
+
+  /** Step 9 (SPEC 4.5): player vs nearby traffic; the traffic share goes back as a bump. */
+  private collideTraffic(timed: boolean): void {
+    this.trafficHitCount = 0;
+    if (this.contactsOff) return;
+    const tr = this.tracker;
+    const n = this.loadBoxes();
+    if (n === 0) return;
+    const boxes = this.boxes;
     const hits = collideCarMoving(this.car, tr.frame, boxes, n, this.ignoreBox, this.tuning, this.boxHits, this.touchBox);
     for (let k = 0; k < hits; k++) {
       const h = this.boxHits[k];
@@ -337,12 +467,14 @@ export class RaceSim {
       const dvz = -h.nz * h.dT;
       this.traffic.bump(c.index, dvx * fx + dvz * fz, -dvx * fz + dvz * fx);
       c.ignore = this.tuning.TRAFFIC_IGNORE_TIME;
-      if (k >= this.trafficHits.length) this.trafficHits.push({ carId: 0, sev: 0, x: 0, z: 0 });
+      if (k >= this.trafficHits.length) this.trafficHits.push({ carId: 0, sev: 0, x: 0, z: 0, type: 'sedan', d: 0 });
       const e = this.trafficHits[k];
       e.carId = c.id;
       e.sev = h.sev;
       e.x = h.px;
       e.z = h.pz;
+      e.type = c.type;
+      e.d = c.d;
       if (timed) this.run.contactsTraffic++;
     }
     this.trafficHitCount = hits;

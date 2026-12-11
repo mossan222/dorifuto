@@ -15,6 +15,13 @@ export const SHAKE = {
   GATE: 0.25,
   MT3: 0.15,
   MT2: 0.08,
+  // v1.1 (SPEC 6.3)
+  DAMAGE: 0.5,
+  CRASH: 0.9,
+  COURSE_OUT: 0.6,
+  BREACH: 0.8,
+  LAND_BASE: 0.15, // + LAND_SEV·landSev
+  LAND_SEV: 0.35,
   // high-speed rumble: trauma ≥ SPEED_FLOOR·clamp01((v − SPEED_FROM) / SPEED_RANGE)
   SPEED_FLOOR: 0.06,
   SPEED_FROM: 50, // m/s
@@ -93,7 +100,7 @@ export const AFTERFIRE = {
   POP_SIZE: 0.6, // m
   POP_COLOR: '#9fd0ff',
   /** srcLevel per boost source (near misses count as 1). */
-  SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1 },
+  SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1, land: 2 },
   TAIL_BOOST_EMISSIVE: 0.8, // tail lamps while boosting (SPEC 6.8; braking 1.6 wins)
 };
 
@@ -140,4 +147,41 @@ export const SKID = {
   MIN_STEP: 0.4, // m between strip points
   COLOR: '#15161a',
   OPACITY: 0.45,
+};
+
+/** White smoke from the bonnet while damaged (SPEC 11.1, render/fx/DamageSmoke.ts). */
+export const DAMAGE_SMOKE = {
+  POOL: 48,
+  RATE: 6, // puffs per second per emitter point (two points: 12/s)
+  COLOR: '#e8e8e8',
+  OPACITY: 0.45,
+  LIFE: 0.8, // s
+  SIZE_START: 0.35, // m
+  SIZE_END: 1.6,
+  RISE: 1.2, // m/s
+  CAR_VEL: 0.6, // × car velocity (the puffs trail the car a little)
+  JITTER: 0.4, // m/s random spread
+  BONNET_Z: 1.3, // m ahead of the car centre
+  BONNET_X: 0.4, // m either side
+  BONNET_Y: 0.9, // m above the road
+};
+
+/** Crash and landing effects (SPEC 11.1 / 11.2, render/fx/WreckFx.ts). */
+export const WRECK_FX = {
+  SPARKS: 60, // particles at the contact point
+  SPARK_SPEED: 9, // m/s random spread
+  SPARK_Y: 0.5, // m above the road
+  DEBRIS: 16, // dark little boxes
+  DEBRIS_SIZE_MIN: 0.12, // m (random edge)
+  DEBRIS_SIZE_MAX: 0.35,
+  DEBRIS_COLOR: '#26282d',
+  DEBRIS_SPEED: 7, // m/s random spread
+  DEBRIS_UP_MIN: 2, // m/s
+  DEBRIS_UP_MAX: 6,
+  DEBRIS_CAR_VEL: 0.5, // × car velocity
+  DEBRIS_GRAVITY: 14, // m/s²
+  DEBRIS_SPIN: 12, // rad/s random
+  DEBRIS_LIFE: 6, // s (then hidden)
+  FLASH_TIME: 0.08, // s white screen flash (HUD)
+  LAND_RING_COLOR: '#3fa9ff', // clean landing ring
 };

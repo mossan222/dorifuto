@@ -32,9 +32,10 @@ export class Boost {
     return r >= this.cfg.BOOST_FADE ? 1 : r > 0 ? r / this.cfg.BOOST_FADE : 0;
   }
 
-  apply(id: BoostSourceId, car: CarState, mult = 1): void {
+  /** alongVelocity: kick along the velocity instead of the nose (mini turbo released in the air, SPEC 11.2). */
+  apply(id: BoostSourceId, car: CarState, mult = 1, alongVelocity = false): void {
     const src = this.sources[id];
-    addSpeed(car, src.dv * mult, this.tuning);
+    addSpeed(car, src.dv * mult, this.tuning, alongVelocity);
     if (!this.active || src.capBonus >= this.capBonus) {
       this.capBonus = src.capBonus;
       this.accel = src.accel;

@@ -45,8 +45,10 @@ function respond(s: CarState, ox: number, oz: number, pen: number, p: Tuning, ou
 /**
  * Keep the car between wallLeft(s) and wallRight(s), using its d-direction half extent at the
  * current drift angle. `f` is the car's current track frame (from TrackTracker); `f.d` is updated.
+ * sideWallsOff: the car flies over the parapets (no-fence jump above PARAPET_CLEAR, SPEC 11.2); the
+ * sprint end walls still hold.
  */
-export function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning, out: WallHit): WallHit {
+export function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning, out: WallHit, sideWallsOff = false): WallHit {
   out.side = 0;
   out.impact = 0;
   out.sev = 0;
@@ -62,7 +64,9 @@ export function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning
   const dMin = track.wallLeft(f.s) + ed;
   let touched = false;
 
-  if (f.d > dMax) {
+  if (sideWallsOff) {
+    // over the parapets: no side response
+  } else if (f.d > dMax) {
     respond(s, nx, nz, f.d - dMax, p, out);
     f.d = dMax;
     out.side = 1;

@@ -4,7 +4,7 @@
 // devices, after the first touch, or with ?touch=1 (?touch=0 disables it). Adds `touch-ui` to <body>
 // for the responsive HUD layout.
 import type { Input } from '../core/Input';
-import type { TouchZone } from '../core/TouchRouter';
+import { WreckTap, type TouchZone } from '../core/TouchRouter';
 
 export interface TouchControlsOptions {
   /** true / false = forced by ?touch=1 / ?touch=0; null = auto (coarse pointer or the first touch). */
@@ -35,6 +35,9 @@ export class TouchControls {
   private auto: HTMLDivElement;
   private steerRect: DOMRect | null = null;
   private driving = true;
+  /** WRECKED: a tap / click anywhere retries (SPEC 3.8). */
+  private readonly wreckTap = new WreckTap();
+  private wreckTapped = false;
 
   constructor(
     ui: HTMLElement,
@@ -74,6 +77,21 @@ export class TouchControls {
       this.refreshAuto();
     });
     this.root.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // WRECKED: any tap / click (outside the top buttons) retries on release; works with the touch UI off too
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.wreckTap.armed) return;
+        if (e.target instanceof Element && e.target.closest('.touch-btn, .lil-gui')) return; // own buttons / debug panel
+        this.wreckTap.down(e.pointerId, performance.now() / 1000);
+      },
+      { capture: true },
+    );
+    const tapEnd = (e: PointerEvent): void => {
+      if (this.wreckTap.up(e.pointerId)) this.wreckTapped = true;
+    };
+    window.addEventListener('pointerup', tapEnd, { capture: true });
 
     // the first real touch turns the UI on (touch laptops, desktop-class tablets)
     window.addEventListener(
@@ -116,6 +134,20 @@ export class TouchControls {
     this.driving = on;
     this.pads.classList.toggle('hidden', !on);
     if (!on) this.release();
+  }
+
+  /** WRECKED on / off: arms the tap-to-retry (the driving pads are hidden by setDriving). */
+  setWrecked(on: boolean): void {
+    this.wreckTapped = false;
+    if (on) this.wreckTap.arm(performance.now() / 1000);
+    else this.wreckTap.disarm();
+  }
+
+  /** A retry tap happened since the last call. */
+  takeWreckTap(): boolean {
+    const t = this.wreckTapped;
+    this.wreckTapped = false;
+    return t;
   }
 
   /** Release every held touch button. */

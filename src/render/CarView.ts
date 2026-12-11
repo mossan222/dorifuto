@@ -1,7 +1,9 @@
 // Player car view: places the CarModel from the interpolated pose on the track surface (y, grade
 // pitch, bank roll, SPEC 6.8) and adds steering, wheel spin, body roll/pitch, brake/reverse lights,
-// the drift-button hop and a soft drop shadow. Sparks / afterfire: render/fx (SPEC 6.5 / 6.6).
+// the drift-button hop and a soft drop shadow; v1.1 jumps: nose-up take-off, pitch following the flight
+// path and a suspension sink on landing (SPEC 11.2). Sparks / afterfire: render/fx (SPEC 6.5 / 6.6).
 import * as THREE from 'three';
+import { JUMP, JUMP_VIEW } from '../config/jump';
 import { PALETTE } from '../config/palette';
 import { TUNING } from '../config/tuning';
 import type { CarState } from '../physics/CarPhysics';
@@ -35,6 +37,10 @@ export class CarView {
   private pitch = 0;
   private lastVF = 0;
   private smoothAccel = 0;
+  /** Jump pitch (rotation.x, added to the track pitch) and the landing sink timer. */
+  private airPitch = 0;
+  private sinkLeft = 0;
+  private sinkDepth = 0;
 
   constructor(debug: boolean) {
     const L = TUNING.CAR_LENGTH;
@@ -80,7 +86,20 @@ export class CarView {
     this.roll = this.pitch = 0;
     this.lastVF = forwardSpeed;
     this.smoothAccel = 0;
+    this.airPitch = 0;
+    this.sinkLeft = 0;
     this.model.body.rotation.set(0, 0, 0);
+  }
+
+  /** Take-off: the nose snaps up to the launch angle (rad). */
+  takeoff(angle: number): void {
+    this.airPitch = -angle;
+  }
+
+  /** Landing: the body sinks in proportion to the severity for LAND_SINK_TIME. */
+  land(sev: number): void {
+    this.sinkLeft = JUMP_VIEW.LAND_SINK_TIME;
+    this.sinkDepth = JUMP_VIEW.LAND_SINK * sev;
   }
 
   /**
@@ -88,11 +107,17 @@ export class CarView {
    * @param car current physics state (for speed / slip / yaw)
    * @param dt simulation dt of this frame (0 while frozen)
    */
-  sync(pose: RenderPose, car: CarState, lights: CarLights, dt: number): void {
+  sync(pose: RenderPose, car: CarState, lights: CarLights, dt: number, air: { airborne: boolean; vy: number } | null = null): void {
     const c = CAR_VIEW;
     const hop = car.pressAge < c.hopTime ? c.hopHeight * Math.sin((Math.PI * car.pressAge) / c.hopTime) : 0;
-    this.root.position.set(pose.x, pose.y + hop, pose.z);
-    this.root.rotation.set(pose.pitch, pose.heading, pose.bank);
+    if (dt > 0) {
+      const target = air?.airborne ? -Math.atan2(air.vy, Math.max(1, Math.hypot(car.vx, car.vz))) * JUMP.JUMP_PITCH_GAIN : 0;
+      this.airPitch += (target - this.airPitch) * (1 - Math.exp(-JUMP_VIEW.PITCH_RATE * dt));
+      this.sinkLeft = Math.max(0, this.sinkLeft - dt);
+    }
+    const sink = this.sinkLeft > 0 ? this.sinkDepth * Math.sin(Math.PI * (1 - this.sinkLeft / JUMP_VIEW.LAND_SINK_TIME)) : 0;
+    this.root.position.set(pose.x, pose.y + hop - sink, pose.z);
+    this.root.rotation.set(pose.pitch + this.airPitch, pose.heading, pose.bank);
 
     const vF = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
     const steerAngle = -car.steer * TUNING.STEER_MAX_LOW * DEG;

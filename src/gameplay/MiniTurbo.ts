@@ -25,10 +25,11 @@ export class MiniTurbo {
   }
 
   /** @returns the level fired by a release on this step (0 = nothing fired). */
-  update(car: CarState, dt: number, scraping: boolean): MtLevel {
+  update(car: CarState, dt: number, scraping: boolean, airborne = false): MtLevel {
     this.levelUp = 0;
     this.cancelled = false;
     if (car.drifting) {
+      if (airborne) return 0; // the charge pauses in the air, the level is kept (SPEC 11.2)
       const r = this.rate(car.slip / DEG, Math.hypot(car.vx, car.vz), scraping);
       this.addCharge(r * dt);
       return 0;

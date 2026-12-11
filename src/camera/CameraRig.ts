@@ -1,10 +1,12 @@
 // Chase camera (SPEC 6.1 / 6.2): exponential follow in x/y/z, velocity-blended yaw that lags while
 // drifting, sideways shift and roll during slides, part of the road bank, speed / boost FOV and a
 // minimum clearance above the road surface under the camera, FOV kick on boosts, boost dolly and
-// trauma shake (SPEC 6.3). Snap on retry (also clears kick / dolly / shake).
+// trauma shake (SPEC 6.3). v1.1: damage / crash / landing shake, a floaty height follow and +FOV in the
+// air (SPEC 11.2). Snap on retry (also clears kick / dolly / shake).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { SHAKE } from '../config/fx';
+import { JUMP, JUMP_VIEW } from '../config/jump';
 import type { EventBus } from '../core/EventBus';
 import type { CarState } from '../physics/CarPhysics';
 import { clamp, clamp01, DEG, lerp, lerpAngle } from '../physics/math2d';
@@ -21,6 +23,8 @@ export interface CameraFx {
   boostEnv: number;
   /** Scraping a wall (shake floor). */
   scraping?: boolean;
+  /** In the air (SPEC 11.2): slower height follow, +FOV. */
+  airborne?: boolean;
 }
 
 export class CameraRig {
@@ -108,6 +112,9 @@ export class CameraRig {
       if (e.kind === 'traffic') sh.add(SHAKE.TRAFFIC_BASE + SHAKE.TRAFFIC_SEV * e.sev);
       else sh.add(SHAKE.WALL_BASE + SHAKE.WALL_SEV * e.sev);
     });
+    bus.on('damage', () => sh.add(SHAKE.DAMAGE));
+    bus.on('crash', () => sh.add(SHAKE.CRASH));
+    bus.on('land', (e) => sh.add(SHAKE.LAND_BASE + SHAKE.LAND_SEV * e.sev));
     bus.on('boost', (e) => {
       this.kick(e.source);
       if (e.source === 'gate') sh.add(SHAKE.GATE);
@@ -168,13 +175,16 @@ export class CameraRig {
       f.speed * clamp01((speed - f.speedFrom) / (f.speedTo - f.speedFrom)) +
       f.boost * fx.boostEnv +
       (car.drifting ? f.drift : 0) +
+      (fx.airborne ? JUMP_VIEW.CAM_FOV : 0) +
       this.kickFov;
     this.dolly = fx.boostEnv;
     this.fov += (Math.min(fovT, f.max) - this.fov) * (1 - Math.exp(-f.rate * realDt));
     this.lookAhead = ch.lookAheadBase + ch.lookAheadPerSpeed * speed;
 
     this.computeTarget(pose, tmpTarget);
+    const y0 = this.pos.y;
     this.pos.lerp(tmpTarget, 1 - Math.exp(-ch.posRate * realDt));
+    if (fx.airborne) this.pos.y = y0 + (tmpTarget.y - y0) * (1 - Math.exp(-JUMP.JUMP_CAM_Y_RATE * realDt));
     this.clearance(surface);
     this.shake.floor(this.shake.speedFloor(speed));
     if (fx.scraping) this.shake.floor(SHAKE.SCRAPE_FLOOR);

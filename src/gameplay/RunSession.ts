@@ -1,6 +1,10 @@
-// One attempt: timer, result flags and statistics (SPEC 5.2), wrong-way detection (SPEC 2.10).
-// Pure TS, reset in place on retry.
+// One attempt: timer, result flags and statistics (SPEC 5.2), wrong-way detection (SPEC 2.10), how the
+// run ended (v1.1: crash / courseOut, SPEC 11.6). Pure TS, reset in place on retry.
+import { DAMAGE } from '../config/damage';
 import { RACE } from '../config/race';
+
+/** How the run ends (SPEC 5.2 v1.1). 'running' until the goal / DNF / a wreck. */
+export type RunOutcome = 'running' | 'goal' | 'dnf' | 'crash' | 'courseOut';
 
 /** Statistics of one run for the result screen (SPEC 9.4), a copy that survives the next retry. */
 export interface RunStats {
@@ -21,6 +25,15 @@ export interface RunStats {
 
 export class RunSession {
   elapsed = 0;
+  outcome: RunOutcome = 'running';
+  /** Clock value when a crash / course-out ended the run (s, the step's dt not added). */
+  endTime = 0;
+  hp = DAMAGE.HP_MAX;
+  damageTaken = 0;
+  jumps = 0;
+  cleanLandings = 0;
+  /** s */
+  maxAirTime = 0;
   finished = false;
   dnf = false;
   /** Final time (s) once finished (DNF: the time limit). */
@@ -38,6 +51,20 @@ export class RunSession {
   wrongWay = false;
   wrongWayTime = 0;
   private wrongTimer = 0;
+
+  /** The run was ended by a crash or a course-out (WRECKED). */
+  get wrecked(): boolean {
+    return this.outcome === 'crash' || this.outcome === 'courseOut';
+  }
+
+  /** End the run by a crash / course-out at clock value t (no-op once the run has an outcome). */
+  wreck(outcome: 'crash' | 'courseOut', t: number): boolean {
+    if (this.outcome !== 'running') return false;
+    this.outcome = outcome;
+    this.endTime = t;
+    this.elapsed = t;
+    return true;
+  }
 
   /** @returns true when the WRONG WAY state changed on this step. */
   updateWrongWay(vTrack: number, dt: number): boolean {
@@ -76,6 +103,13 @@ export class RunSession {
 
   reset(): void {
     this.elapsed = 0;
+    this.outcome = 'running';
+    this.endTime = 0;
+    this.hp = DAMAGE.HP_MAX;
+    this.damageTaken = 0;
+    this.jumps = 0;
+    this.cleanLandings = 0;
+    this.maxAirTime = 0;
     this.finished = false;
     this.dnf = false;
     this.finishTime = 0;

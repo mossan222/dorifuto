@@ -5,6 +5,8 @@ export const TOUCH = {
   STEER_DEADZONE: 0.06,
   /** Auto-accel default when no setting is saved (touch UI only). */
   AUTO_ACCEL_DEFAULT: true,
+  /** WRECKED: presses within this many seconds (real) of entering it do not retry (SPEC 3.8). */
+  WRECK_TAP_GUARD: 0.25,
 };
 
 export const DISPLAY = {
