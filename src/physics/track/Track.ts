@@ -1,7 +1,7 @@
 // Arc-length resampled track (SPEC 2.4–2.6). Pure TS, Struct-of-Arrays, no per-call allocation.
 import { TRACK, type TrackConfig } from '../../config/track';
 import { clamp, DEG, lerp, lerpAngle, wrapPi } from '../math2d';
-import { CatmullRom, type Vec3Like } from './CatmullRom';
+import { CatmullRom, type SplineTangents, type Vec3Like } from './CatmullRom';
 import { buildPath, type PathOrigin, type PathSeg } from './PathBuilder';
 
 /** Merge-lane widening outside the shoulder (SPEC 2.1 / 2.6). */
@@ -69,7 +69,7 @@ export class Track {
 
   static fromSource(src: TrackSource, cfg: TrackConfig = TRACK): Track {
     const built = buildPath(src.origin, src.path, src.type, cfg);
-    return new Track(built.points, built.closed, src.lanes, src.extraLanes ?? [], cfg);
+    return new Track(built.points, built.closed, src.lanes, src.extraLanes ?? [], cfg, built.tangents);
   }
 
   constructor(
@@ -78,13 +78,14 @@ export class Track {
     lanes: number,
     extraLanes: readonly ExtraLaneDef[] = [],
     cfg: TrackConfig = TRACK,
+    tangents?: SplineTangents,
   ) {
     this.cfg = cfg;
     this.closed = closed;
     this.lanes = lanes;
     this.extraLanes = extraLanes;
     this.halfWidth = (lanes * cfg.LANE_WIDTH) / 2 + cfg.SHOULDER_WIDTH;
-    const spline = new CatmullRom(points, closed);
+    const spline = new CatmullRom(points, closed, tangents);
     this.spline = spline;
 
     // 1. cumulative XZ chord length table

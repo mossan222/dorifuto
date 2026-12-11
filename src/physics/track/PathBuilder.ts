@@ -1,7 +1,7 @@
 // Turtle path → spline control points (SPEC 2.2). Pure TS.
 import { TRACK, type TrackConfig } from '../../config/track';
 import { DEG, wrapPi } from '../math2d';
-import type { Vec3Like } from './CatmullRom';
+import type { SplineTangents, Vec3Like } from './CatmullRom';
 
 export type PathSeg =
   | { kind: 'straight'; length: number; rise?: number } // m, elevation change m
@@ -17,6 +17,11 @@ export interface PathOrigin {
 export interface BuiltPath {
   /** Control points (lap: final duplicate removed → use as a closed spline). */
   points: Vec3Like[];
+  /**
+   * Exact turtle tangent at each point (unit XZ heading, y = dy/ds) and the Hermite tangent magnitude
+   * of each span (≈ its arc length; arcs: 4R·tan(φ/4) so a span reproduces the circle). SPEC 2.3.
+   */
+  tangents: SplineTangents;
   closed: boolean;
   /** Turtle arc length at each segment boundary (length = path.length + 1). */
   segS: number[];
@@ -79,6 +84,8 @@ export function buildPath(
   cfg: TrackConfig = TRACK,
 ): BuiltPath {
   const points: Vec3Like[] = [{ x: origin.x, y: origin.y, z: origin.z }];
+  const dirs: Vec3Like[] = [{ x: Math.sin(origin.heading), y: 0, z: Math.cos(origin.heading) }];
+  const spans: number[] = [];
   const segS: number[] = [0];
   let x = origin.x;
   let y = origin.y;
@@ -92,10 +99,14 @@ export function buildPath(
     const len = segLength(seg);
     const rise = seg.rise ?? 0;
     const n = Math.max(1, Math.round(len / cfg.CONTROL_SPACING));
+    const spanMag = seg.kind === 'arc' ? 4 * seg.radius * Math.tan(len / n / seg.radius / 4) : len / n;
     for (let j = 1; j <= n; j++) {
       const u = j / n;
       advance(seg, x, z, psi, u, tmp);
       points.push({ x: tmp.x, y: y + rise * smoothstep(u), z: tmp.z });
+      // d/ds of rise·smoothstep(s/len) = rise·6u(1 − u)/len
+      dirs.push({ x: Math.sin(tmp.psi), y: (rise * 6 * u * (1 - u)) / len, z: Math.cos(tmp.psi) });
+      spans.push(spanMag);
     }
     advance(seg, x, z, psi, 1, tmp);
     x = tmp.x;
@@ -118,6 +129,7 @@ export function buildPath(
       );
     }
     points.pop(); // duplicate of the first point
+    dirs.pop();
   }
-  return { points, closed, segS, length: s, end, yawTotal, closureError };
+  return { points, tangents: { dirs, spans }, closed, segS, length: s, end, yawTotal, closureError };
 }

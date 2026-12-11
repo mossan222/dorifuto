@@ -8,10 +8,12 @@ import type { Track } from '../../physics/track/Track';
 import { asphaltTexture, sidewalkTexture } from '../textures';
 import { MeshBuf, ringAt, type Ring } from './HighwayDeck';
 import { yawToward, type PropPlacement } from './layoutUtils';
+import { otherDeck, pillarStations } from './StackedLayout';
 
 export type LampPlacement = PropPlacement & { chunk: number };
 
 const GROUND_STEP = 4; // m between rings of the ground street
+const LAMP_ARM_REACH = 2.5; // m: the lamp arm reaches this far over the road
 const STREET_Y = 0.02;
 
 function groundRings(track: Track, a: number, b: number): Ring[] {
@@ -26,7 +28,11 @@ function groundRings(track: Track, a: number, b: number): Ring[] {
   return out;
 }
 
-/** Street + raised sidewalks under the deck, one set of meshes per render chunk. */
+/**
+ * Street + raised sidewalks under the deck, one set of meshes per render chunk. Where two parts of the
+ * course cross (a JCT loop), their streets are coplanar: each chunk gets its own depth offset so the
+ * later one wins instead of z-fighting.
+ */
 function buildGroundStreet(track: Track): THREE.Group {
   const group = new THREE.Group();
   const c = HIGHWAY_CITY;
@@ -38,9 +44,16 @@ function buildGroundStreet(track: Track): THREE.Group {
   const roadMat = new THREE.MeshLambertMaterial({ map: asphaltTexture() });
   const walkMat = new THREE.MeshLambertMaterial({ map: sidewalkTexture() });
   const curbMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  for (let a = 0; a < track.length - 1e-6; a += TRACK.CHUNK_LENGTH) {
+  for (let a = 0, chunk = 0; a < track.length - 1e-6; a += TRACK.CHUNK_LENGTH, chunk++) {
     const b = Math.min(track.length, a + TRACK.CHUNK_LENGTH);
     const rings = groundRings(track, a, b);
+    const layer = (base: THREE.MeshLambertMaterial) => {
+      const m = base.clone();
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -0.5;
+      m.polygonOffsetUnits = -2 * chunk;
+      return m;
+    };
     const road = new MeshBuf();
     const walk = new MeshBuf();
     const curbs = new MeshBuf();
@@ -50,8 +63,8 @@ function buildGroundStreet(track: Track): THREE.Group {
     curbs.strip(rings, () => -half, swY, () => -half, 0, curb);
     curbs.strip(rings, () => half, 0, () => half, swY, curb);
     for (const [buf, mat] of [
-      [road, roadMat],
-      [walk, walkMat],
+      [road, layer(roadMat)],
+      [walk, layer(walkMat)],
       [curbs, curbMat],
     ] as const) {
       const m = new THREE.Mesh(buf.build(), mat);
@@ -68,12 +81,13 @@ const pos = new THREE.Vector3();
 const scl = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** Pillars every PILLAR_SPACING (centre of the deck) with a cap beam under the deck. */
+/**
+ * Pillars every PILLAR_SPACING (centre of the deck) with a cap beam under the deck; none where the
+ * pillar would stand on a lower deck (grade-separated crossing).
+ */
 function buildPillars(track: Track): THREE.Group {
   const c = HIGHWAY_CITY;
-  const list: number[] = [];
-  const first = c.PILLAR_SPACING / 2;
-  for (let s = first; s < track.length - 1; s += c.PILLAR_SPACING) list.push(s);
+  const list = pillarStations(track);
   const unit = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const mat = new THREE.MeshLambertMaterial({ color: PALETTE.pillar });
   const cols = new THREE.InstancedMesh(unit, mat, list.length);
@@ -104,7 +118,10 @@ function buildPillars(track: Track): THREE.Group {
   return group;
 }
 
-/** Lamps on the parapets: left at LAMP_SPACING·k, right at LAMP_SPACING·k + LAMP_SPACING/2, arms over the road. */
+/**
+ * Lamps on the parapets: left at LAMP_SPACING·k, right at LAMP_SPACING·k + LAMP_SPACING/2, arms over the
+ * road. None under another deck (grade-separated crossing).
+ */
 export function lampPlacements(track: Track, chunkLength = TRACK.CHUNK_LENGTH): LampPlacement[] {
   const out: LampPlacement[] = [];
   const sp = HIGHWAY_CITY.LAMP_SPACING;
@@ -117,10 +134,14 @@ export function lampPlacements(track: Track, chunkLength = TRACK.CHUNK_LENGTH): 
     // arm toward the road centre: −side·n
     const dx = side * Math.cos(r.psi);
     const dz = -side * Math.sin(r.psi);
+    const x = r.x - Math.cos(r.psi) * d;
+    const z = r.z + Math.sin(r.psi) * d;
+    const y = r.y - d * Math.sin(r.bank) + DECK.PARAPET_HEIGHT;
+    if (otherDeck(track, x, z, s, y, 'above', LAMP_ARM_REACH)) continue;
     out.push({
-      x: r.x - Math.cos(r.psi) * d,
-      z: r.z + Math.sin(r.psi) * d,
-      y: r.y - d * Math.sin(r.bank) + DECK.PARAPET_HEIGHT,
+      x,
+      z,
+      y,
       rot: yawToward(dx, dz),
       scale: 1,
       chunk: Math.min(Math.ceil(track.length / chunkLength) - 1, Math.floor(s / chunkLength)),

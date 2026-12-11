@@ -31,7 +31,7 @@ export const AUTOPILOT: AutopilotConfig = {
   AP_LOOKAHEAD_TIME: 1.4, // s
   AP_LOOKAHEAD_MIN: 25, // m
   AP_LOOKAHEAD_STEP: 2, // m: curvature scan step
-  AP_GRIP_MARGIN: 0.9,
+  AP_GRIP_MARGIN: 0.8,
   AP_CRUISE: 48, // m/s (bot / demo)
   AP_K_D: 0.08, // rad/m
   AP_K_PSI: 2.0,

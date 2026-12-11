@@ -1,8 +1,11 @@
-// Course validity rules (SPEC 2.8), run for every registered course.
+// Course validity rules (SPEC 2.8), run for every registered course, plus broken data that must make
+// each rule fire (TASKS 5-1) and the grade-separated crossing rules (SPEC 2.8-5, v1.2).
 import { describe, expect, it } from 'vitest';
 import { TRACK } from '../src/config/track';
 import { COURSES, getCourse, getCourseById } from '../src/courses';
-import { buildPath } from '../src/physics/track/PathBuilder';
+import { bayside } from '../src/courses/bayside';
+import type { CourseDef, PathSeg } from '../src/courses/CourseTypes';
+import { findHairpins, validateCourse } from '../src/gameplay/CourseRules';
 import { Track } from '../src/physics/track/Track';
 
 describe('course registry', () => {
@@ -14,104 +17,178 @@ describe('course registry', () => {
     expect(getCourseById('bayside')).toBe(COURSES[0]);
   });
 
-  it('ids are unique', () => {
+  it('ids are unique; the three courses are registered in order', () => {
     expect(new Set(COURSES.map((c) => c.id)).size).toBe(COURSES.length);
+    expect(COURSES.map((c) => c.id)).toEqual(['bayside', 'midtown', 'skyline']);
   });
 });
 
 for (const c of COURSES) {
   describe(`course ${c.id} (SPEC 2.8)`, () => {
-    const t = Track.fromSource(c);
-    const count = t.x.length;
-    const goal = c.type === 'lap' ? t.length : (c.goalS ?? t.length);
+    it('passes every rule', () => {
+      expect(validateCourse(c)).toEqual([]);
+    });
 
-    it('1. min curvature radius ≥ MIN_RADIUS', () => {
+    it('spline curvature never exceeds the data radius (exact tangents, SPEC 2.3)', () => {
+      const t = Track.fromSource(c);
       let maxK = 0;
-      for (let k = 0; k < count; k++) maxK = Math.max(maxK, Math.abs(t.kappa[k]));
-      expect(1 / maxK).toBeGreaterThanOrEqual(TRACK.MIN_RADIUS);
-    });
-
-    it('2. max |grade| ≤ MAX_GRADE', () => {
-      let g = 0;
-      for (let k = 0; k < count; k++) g = Math.max(g, Math.abs(t.grade[k]));
-      expect(g).toBeLessThanOrEqual(TRACK.MAX_GRADE);
-    });
-
-    it('3. walls never move inward faster than MAX_EDGE_SLOPE', () => {
-      const step = 0.5;
-      for (let s = 0; s + step <= t.length; s += step) {
-        const inR = (t.wallRight(s) - t.wallRight(s + step)) / step;
-        const inL = (t.wallLeft(s + step) - t.wallLeft(s)) / step;
-        expect(inR).toBeLessThanOrEqual(TRACK.MAX_EDGE_SLOPE + 1e-9);
-        expect(inL).toBeLessThanOrEqual(TRACK.MAX_EDGE_SLOPE + 1e-9);
-      }
-      for (const x of c.extraLanes ?? []) {
-        expect(x.sStart).toBeLessThan(x.sTaper);
-        expect(x.sTaper).toBeLessThan(x.sEnd);
-      }
-    });
-
-    it('4. lap closes / sprint leaves ≥ 200 m run-off after the goal', () => {
-      if (c.type === 'lap') {
-        const p = buildPath(c.origin, c.path, 'lap');
-        expect(p.closureError).toBeLessThan(TRACK.LAP_CLOSURE_TOL);
-        expect(Math.abs(Math.abs(p.yawTotal) - 2 * Math.PI)).toBeLessThan(1e-6);
-        expect(c.goalS).toBeUndefined();
-      } else {
-        expect(c.goalS).toBeDefined();
-        expect(goal + 200).toBeLessThanOrEqual(t.length);
-      }
-    });
-
-    it('5. points ≥ 550 m apart along the track are ≥ 100 m apart horizontally', () => {
-      const stride = 4;
-      const L = t.length;
-      let minDist = Infinity;
-      for (let i = 0; i < count; i += stride) {
-        const si = i * t.ds;
-        for (let j = i + stride; j < count; j += stride) {
-          const sj = j * t.ds;
-          let arc = sj - si;
-          if (t.closed) arc = Math.min(arc, L - arc);
-          if (arc < 550) continue;
-          minDist = Math.min(minDist, Math.hypot(t.x[i] - t.x[j], t.z[i] - t.z[j]));
-        }
-      }
-      expect(minDist).toBeGreaterThanOrEqual(100);
-    });
-
-    it('6. checkpoints / start / gates are valid', () => {
-      expect(c.startS).toBeGreaterThanOrEqual(0);
-      expect(c.startS).toBeLessThan(goal);
-      expect(Number.isInteger(c.startLane)).toBe(true);
-      expect(c.startLane).toBeGreaterThanOrEqual(0);
-      expect(c.startLane).toBeLessThan(c.lanes);
-      expect(c.lanes).toBe(t.lanes);
-      let prev = c.startS;
-      for (const cp of c.checkpoints) {
-        expect(cp).toBeGreaterThan(prev);
-        prev = cp;
-      }
-      expect(prev).toBeLessThan(goal);
-      for (const g of c.gates) {
-        const span = g.lanes ?? 1;
-        expect(Number.isInteger(g.lane)).toBe(true);
-        expect(g.lane).toBeGreaterThanOrEqual(0);
-        expect(g.lane + span - 1).toBeLessThan(c.lanes);
-        expect(g.s).toBeGreaterThanOrEqual(0);
-        expect(g.s).toBeLessThanOrEqual(t.length);
-      }
-      // SPEC 5.1 rule 4: consecutive gates ≥ 150 m apart (lap: across the line too)
-      const gs = c.gates.map((g) => g.s).sort((a, b) => a - b);
-      for (let i = 1; i < gs.length; i++) expect(gs[i] - gs[i - 1]).toBeGreaterThanOrEqual(150);
-      if (c.type === 'lap' && gs.length > 1) expect(gs[0] + t.length - gs[gs.length - 1]).toBeGreaterThanOrEqual(150);
-      for (const st of c.traffic.streams) {
-        expect(st.lane).toBeGreaterThanOrEqual(0);
-        expect(st.lane).toBeLessThan(c.lanes);
-      }
-      expect(c.medals.gold).toBeLessThan(c.medals.silver);
-      expect(c.medals.silver).toBeLessThan(c.medals.bronze);
-      expect(c.medals.bronze).toBeLessThanOrEqual(c.timeLimit);
+      for (let k = 0; k < t.x.length; k++) maxK = Math.max(maxK, Math.abs(t.kappa[k]));
+      const minDataR = Math.min(...c.path.map((p) => (p.kind === 'arc' ? p.radius : Infinity)));
+      expect(1 / maxK).toBeGreaterThan(minDataR * 0.98);
     });
   });
 }
+
+describe('course data (SPEC 8.3 / 8.4)', () => {
+  it('midtown: two R60 180° hairpins, lap of ≈ 1763 m', () => {
+    const c = getCourseById('midtown')!;
+    const hp = findHairpins(c);
+    expect(hp.map((h) => [h.minRadius, h.angle])).toEqual([
+      [60, 180],
+      [60, 180],
+    ]);
+    expect(Track.fromSource(c).length).toBeCloseTo(1762.8, 0);
+  });
+
+  it('skyline: JCT hairpin (R65 −180°) and the 360° loop (R65→85) passing over its approach', () => {
+    const c = getCourseById('skyline')!;
+    const hp = findHairpins(c);
+    expect(hp.map((h) => [h.minRadius, h.angle])).toEqual([
+      [65, -180],
+      [65, 360],
+    ]);
+    expect(c.lanes).toBe(4);
+    expect(c.extraLanes?.map((x) => x.side)).toEqual(['left', 'right']);
+    // the right merge starts at the hairpin exit
+    expect(c.extraLanes![1].sStart - hp[0].sEnd).toBeLessThan(10);
+    // the loop crosses its own approach straight: a sample of the approach and one of the loop's last
+    // quarter coincide in plan view, ≥ CROSS_CLEARANCE apart vertically
+    const t = Track.fromSource(c);
+    const loop = hp[1];
+    let best = { h: Infinity, dy: 0, a: 0, b: 0 };
+    for (let a = loop.sStart - 120; a < loop.sStart; a += 1) {
+      for (let b = loop.sEnd - 135; b < loop.sEnd; b += 1) {
+        const ia = Math.round(a / t.ds);
+        const ib = Math.round(b / t.ds);
+        const h = Math.hypot(t.x[ia] - t.x[ib], t.z[ia] - t.z[ib]);
+        if (h < best.h) best = { h, dy: t.y[ib] - t.y[ia], a, b };
+      }
+    }
+    expect(best.h).toBeLessThan(1.5);
+    expect(best.dy).toBeGreaterThanOrEqual(TRACK.CROSS_CLEARANCE);
+  });
+});
+
+// ---- broken data: each rule must fire ----
+
+const base: CourseDef = { ...bayside, id: 'test', gates: [], checkpoints: [700, 1450, 2120] };
+const fires = (c: CourseDef, rule: string) => expect(validateCourse(c).some((m) => m.startsWith(`2.8-${rule}:`)), validateCourse(c).join('\n')).toBe(true);
+
+/** Straight runs with a single arc group, open sprint. */
+function sprint(path: PathSeg[], extra: Partial<CourseDef> = {}): CourseDef {
+  const L = path.reduce((a, p) => a + (p.kind === 'straight' ? p.length : (p.radius * Math.abs(p.angle) * Math.PI) / 180), 0);
+  return { ...base, path, checkpoints: [], goalS: L - 250, extraLanes: [], ...extra };
+}
+
+describe('rule violations fire (TASKS 5-1)', () => {
+  it('the base copy of bayside is valid', () => {
+    expect(validateCourse(base)).toEqual([]);
+  });
+
+  it('1: an R45 arc', () => {
+    fires(sprint([{ kind: 'straight', length: 300 }, { kind: 'arc', radius: 45, angle: 60 }, { kind: 'straight', length: 400 }]), '1');
+  });
+
+  it('2: too steep', () => {
+    fires(sprint([{ kind: 'straight', length: 100, rise: 9 }, { kind: 'straight', length: 500 }]), '2');
+  });
+
+  it('4: sprint without run-off', () => {
+    fires({ ...base, goalS: 2700 }, '4');
+  });
+
+  it('5a: distant parts close at the same height (no grade separation)', () => {
+    // out, U-turn (R80), back alongside 160 m away, then a 90° turn straight across the outbound leg
+    const path: PathSeg[] = [
+      { kind: 'straight', length: 400 },
+      { kind: 'arc', radius: 80, angle: 180 },
+      { kind: 'straight', length: 200 },
+      { kind: 'arc', radius: 80, angle: 90 },
+      { kind: 'straight', length: 400 },
+    ];
+    fires(sprint(path), '5a');
+  });
+
+  it('5b: a crossing without clearance; the same crossing with ≥ 10 m clearance passes', () => {
+    // straight approach, then a right spiral (R65 → 85) whose last quarter crosses the approach
+    const loop = (rise: number): PathSeg[] => [
+      { kind: 'straight', length: 300 },
+      { kind: 'arc', radius: 65, angle: 90, rise },
+      { kind: 'arc', radius: 70, angle: 90, rise },
+      { kind: 'arc', radius: 80, angle: 90, rise },
+      { kind: 'arc', radius: 85, angle: 90, rise },
+      { kind: 'straight', length: 500 },
+    ];
+    fires(sprint(loop(1)), '5b');
+    expect(validateCourse(sprint(loop(4)))).toEqual([]);
+  });
+
+  it('5c: a checkpoint gantry under the upper deck', () => {
+    const path: PathSeg[] = [
+      { kind: 'straight', length: 300 },
+      { kind: 'arc', radius: 65, angle: 90, rise: 4 },
+      { kind: 'arc', radius: 70, angle: 90, rise: 4 },
+      { kind: 'arc', radius: 80, angle: 90, rise: 4 },
+      { kind: 'arc', radius: 85, angle: 90, rise: 4 },
+      { kind: 'straight', length: 500 },
+    ];
+    fires(sprint(path, { checkpoints: [235] }), '5c'); // the crossing is ≈ 65 m before the loop
+  });
+
+  it('6: gates closer than 150 m / bad lane', () => {
+    fires({ ...base, gates: [{ s: 400, lane: 0 }, { s: 500, lane: 1 }] }, '6');
+    fires({ ...base, gates: [{ s: 400, lane: 3 }] }, '6');
+  });
+
+  it('7: a jump on a curve, a gate right before the lip, a drop on a lap course', () => {
+    fires({ ...base, jumps: [{ s: 1250 }] }, '7'); // inside the 135° right
+    fires({ ...base, jumps: [{ s: 2400 }], gates: [{ s: 2380, lane: 1 }] }, '7');
+    fires({ ...base, jumps: [{ s: 2400, drop: 4 }] }, '7');
+    expect(validateCourse({ ...base, jumps: [{ s: 2400, drop: 1.5 }] })).toEqual([]);
+  });
+
+  it('8: a hazard on the inside of a curve / too long / three of them', () => {
+    // 135° right (κ < 0) from 1175: the outside is the left
+    fires({ ...base, hazards: [{ sStart: 1250, sEnd: 1300, side: 'right' }] }, '8');
+    fires({ ...base, hazards: [{ sStart: 2300, sEnd: 2450, side: 'left' }] }, '8');
+    const ok = { sStart: 2320, sEnd: 2400, side: 'left' as const };
+    fires({ ...base, hazards: [ok, ok, ok] }, '8');
+    expect(validateCourse({ ...base, hazards: [ok] })).toEqual([]);
+  });
+
+  it('9: an R50 hairpin, and a hairpin right after a tight corner', () => {
+    fires(sprint([{ kind: 'straight', length: 300 }, { kind: 'arc', radius: 50, angle: 180 }, { kind: 'straight', length: 500 }]), '9');
+    fires(
+      sprint([
+        { kind: 'straight', length: 300 },
+        { kind: 'arc', radius: 90, angle: -60 },
+        { kind: 'straight', length: 40 },
+        { kind: 'arc', radius: 60, angle: 180 },
+        { kind: 'straight', length: 500 },
+      ]),
+      '9',
+    );
+    // a run of same-direction arcs counts as one corner (the 360° loop is a hairpin)
+    const hp = findHairpins({
+      path: [
+        { kind: 'straight', length: 100 },
+        { kind: 'arc', radius: 140, angle: 60 },
+        { kind: 'arc', radius: 70, angle: 100 },
+        { kind: 'arc', radius: 100, angle: -40 },
+      ],
+    });
+    expect(hp).toHaveLength(1);
+    expect(hp[0].angle).toBe(160);
+    expect(hp[0].minRadius).toBe(70);
+  });
+});

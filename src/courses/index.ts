@@ -1,8 +1,10 @@
 // Course registry. `?course=N` is 1-based.
 import { bayside } from './bayside';
+import { midtown } from './midtown';
+import { skyline } from './skyline';
 import type { CourseDef } from './CourseTypes';
 
-export const COURSES: readonly CourseDef[] = [bayside];
+export const COURSES: readonly CourseDef[] = [bayside, midtown, skyline];
 
 /** 1-based course number (falls back to the first course). */
 export function getCourse(n: number): CourseDef {

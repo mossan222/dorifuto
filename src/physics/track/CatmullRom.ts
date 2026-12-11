@@ -1,4 +1,7 @@
 // Centripetal Catmull-Rom spline (SPEC 2.3). Same formula as THREE.CatmullRomCurve3('centripetal').
+// With exact tangents (turtle paths, SPEC 2.3 v1.2) the segments become cubic Hermite curves through
+// the same points: estimating the tangent from neighbours overshoots the curvature by ~1.5× where an
+// arc meets a straight, exact tangents keep it at the data radius.
 // Pure TS. Coefficients are precomputed per segment; evaluation does not allocate.
 
 export interface Vec3Like {
@@ -29,6 +32,19 @@ function nonuniformCoeffs(
   out[o + 3] = 2 * x1 - 2 * x2 + t1 + t2;
 }
 
+/** Exact tangents per point (unit XZ direction, y = dy/ds) and arc length of each span (point i → i+1). */
+export interface SplineTangents {
+  dirs: readonly Vec3Like[];
+  spans: readonly number[];
+}
+
+function hermiteCoeffs(x1: number, x2: number, t1: number, t2: number, out: Float64Array, o: number): void {
+  out[o] = x1;
+  out[o + 1] = t1;
+  out[o + 2] = -3 * x1 + 3 * x2 - 2 * t1 - t2;
+  out[o + 3] = 2 * x1 - 2 * x2 + t1 + t2;
+}
+
 export class CatmullRom {
   readonly closed: boolean;
   /** Number of spline segments (closed: n, open: n − 1). */
@@ -36,7 +52,7 @@ export class CatmullRom {
   /** 12 coefficients per segment: x(4) y(4) z(4). */
   private readonly c: Float64Array;
 
-  constructor(points: readonly Vec3Like[], closed: boolean) {
+  constructor(points: readonly Vec3Like[], closed: boolean, tangents?: SplineTangents) {
     const n = points.length;
     if (n < 2 || (closed && n < 3)) throw new Error('CatmullRom: not enough points');
     this.closed = closed;
@@ -63,6 +79,25 @@ export class CatmullRom {
       const dz = a.z - b.z;
       return dx * dx + dy * dy + dz * dz;
     };
+
+    if (tangents) {
+      const { dirs, spans } = tangents;
+      if (dirs.length !== n || spans.length < this.segmentCount) throw new Error('CatmullRom: tangent count mismatch');
+      for (let i = 0; i < this.segmentCount; i++) {
+        const j = (i + 1) % n;
+        const a = points[i];
+        const b = points[j];
+        const ta = dirs[i];
+        const tb = dirs[j];
+        // tangent magnitude = span arc length (a circle span of φ: 4R·tan(φ/4) ≈ Rφ, 0.25% off at 20°)
+        const len = spans[i];
+        const o = i * 12;
+        hermiteCoeffs(a.x, b.x, ta.x * len, tb.x * len, this.c, o);
+        hermiteCoeffs(a.y, b.y, ta.y * len, tb.y * len, this.c, o + 4);
+        hermiteCoeffs(a.z, b.z, ta.z * len, tb.z * len, this.c, o + 8);
+      }
+      return;
+    }
 
     for (let i = 0; i < this.segmentCount; i++) {
       const p0 = at(i - 1);

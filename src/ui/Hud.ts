@@ -23,6 +23,8 @@ export class Hud {
   private progress: HTMLDivElement;
   private progressFill: HTMLDivElement;
   private progressCar: HTMLDivElement;
+  private progressGhost: HTMLDivElement;
+  private ghost: HTMLDivElement;
   private progressTicks: HTMLDivElement;
   private timer: HTMLDivElement;
   private pb: HTMLDivElement;
@@ -52,12 +54,14 @@ export class Hud {
     this.progress = el(tl, 'hud-progress');
     this.progressFill = el(this.progress, 'hud-progress-fill');
     this.progressTicks = el(this.progress, 'hud-progress-ticks');
+    this.progressGhost = el(this.progress, 'hud-progress-ghost hidden');
     this.progressCar = el(this.progress, 'hud-progress-car');
 
     const top = el(this.root, 'hud-top');
     this.timer = el(top, 'hud-timer mono');
     this.pb = el(top, 'hud-pb mono hidden');
     this.split = el(this.root, 'hud-split mono hidden');
+    this.ghost = el(this.root, 'hud-ghost mono hidden');
     this.popups = new Popups(this.root);
 
     this.speedBox = el(this.root, 'hud-speed');
@@ -110,6 +114,18 @@ export class Hud {
     const p = `${(Math.min(1, Math.max(0, frac)) * 100).toFixed(1)}%`;
     this.style(this.progressFill, 'width', p);
     this.style(this.progressCar, 'left', p);
+  }
+
+  /** Ghost marker on the progress bar (null hides it). */
+  setGhostProgress(frac: number | null): void {
+    this.progressGhost.classList.toggle('hidden', frac === null);
+    if (frac !== null) this.style(this.progressGhost, 'left', `${(Math.min(1, Math.max(0, frac)) * 100).toFixed(1)}%`);
+  }
+
+  /** Live difference to the ghost: `GHOST −0.32` coloured like a split (null hides it, SPEC 9.2). */
+  setGhostDelta(deltaS: number | null): void {
+    this.ghost.classList.toggle('hidden', deltaS === null);
+    if (deltaS !== null) this.set(this.ghost, `<span>GHOST</span> <b class="${deltaClass(deltaS)}">${fmtDelta(deltaS)}</b>`);
   }
 
   setTimer(elapsed: number, warn: boolean): void {

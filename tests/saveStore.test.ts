@@ -1,9 +1,13 @@
-// SaveStore, Phase 2 minimum (SPEC 5.6, TASKS 2-8): PB only on a new record, courseVersion
-// mismatch discards, storage exceptions / broken JSON never crash (stub storage).
+// SaveStore (SPEC 5.6, TASKS 2-8 / 4-3): PB only on a new record, courseVersion mismatch discards,
+// storage exceptions / broken JSON never crash (stub storage); settings, medals, plays, sector bests
+// (theoretical best) and ghosts.
 import { describe, expect, it } from 'vitest';
-import { SAVE_KEY, SaveStore, type StorageLike } from '../src/save/SaveStore';
+import { DEFAULT_SETTINGS, ghostKey, SAVE_KEY, SaveStore, type StorageLike } from '../src/save/SaveStore';
 
 class MemStorage implements StorageLike {
+  removeItem(k: string): void {
+    this.map.delete(k);
+  }
   map = new Map<string, string>();
   writes = 0;
   getItem(k: string): string | null {
@@ -57,7 +61,7 @@ describe('SaveStore (SPEC 5.6)', () => {
     const s = new SaveStore(st);
     expect(s.getBest('bayside', 2)).toEqual({ bestMs: null, bestSplitsMs: null });
     const json = JSON.parse(st.map.get(SAVE_KEY)!);
-    expect(json.courses.bayside).toEqual({ courseVersion: 2, bestMs: null, bestSplitsMs: null, plays: 7 });
+    expect(json.courses.bayside).toEqual({ courseVersion: 2, bestMs: null, bestSplitsMs: null, bestSectorsMs: null, medal: null, plays: 7 });
     expect(json.settings).toEqual({ volume: 0.5 });
     expect(s.submitRun('bayside', 2, 40000, [1, 2, 40000])).toBe(true);
   });
@@ -119,5 +123,88 @@ describe('SaveStore settings.autoAccel (SPEC 3.8)', () => {
     const st = new MemStorage();
     st.map.set(SAVE_KEY, JSON.stringify({ version: 1, courses: {}, settings: { autoAccel: 'yes' } }));
     expect(new SaveStore(st).getAutoAccel(true)).toBe(true);
+  });
+});
+
+describe('SaveStore full version (SPEC 5.6, TASKS 4-3)', () => {
+  const goal = (timeMs: number, splitsMs: number[], medal: 'gold' | 'silver' | 'bronze' | null = null) => ({
+    outcome: 'goal' as const,
+    timeMs,
+    splitsMs,
+    medal,
+  });
+
+  it('every run counts a play; only goals update PB / sectors / medal', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    expect(s.getCourseRecord('bayside', 2)).toEqual({ bestMs: null, bestSplitsMs: null, bestSectorsMs: null, medal: null, plays: 0 });
+    for (const outcome of ['dnf', 'crash', 'courseOut'] as const) {
+      const r = s.recordRun('bayside', 2, { outcome, timeMs: 1000, splitsMs: [400, 700, 1000] });
+      expect(r).toEqual({ newRecord: false, newMedal: false, theoreticalBestMs: null });
+    }
+    expect(s.getCourseRecord('bayside', 2).plays).toBe(3);
+    expect(s.getBest('bayside', 2).bestMs).toBeNull();
+    const r = s.recordRun('bayside', 2, goal(60000, [20000, 40000, 60000], 'bronze'));
+    expect(r).toEqual({ newRecord: true, newMedal: true, theoreticalBestMs: 60000 });
+    const rec = new SaveStore(st).getCourseRecord('bayside', 2);
+    expect(rec).toEqual({ bestMs: 60000, bestSplitsMs: [20000, 40000, 60000], bestSectorsMs: [20000, 20000, 20000], medal: 'bronze', plays: 4 });
+  });
+
+  it('theoretical best = sum of the fastest sectors over all goals, even from slower runs', () => {
+    const s = new SaveStore(new MemStorage());
+    s.recordRun('midtown', 1, goal(60000, [20000, 40000, 60000]));
+    // slower overall, but a faster middle sector (15 s)
+    const r = s.recordRun('midtown', 1, goal(61000, [23000, 38000, 61000]));
+    expect(r.newRecord).toBe(false);
+    expect(r.theoreticalBestMs).toBe(20000 + 15000 + 20000);
+    expect(s.getCourseRecord('midtown', 1).bestSectorsMs).toEqual([20000, 15000, 20000]);
+    expect(s.getBest('midtown', 1).bestMs).toBe(60000);
+  });
+
+  it('the medal only ever improves', () => {
+    const s = new SaveStore(new MemStorage());
+    expect(s.recordRun('bayside', 2, goal(50000, [1, 2, 50000], 'gold')).newMedal).toBe(true);
+    expect(s.recordRun('bayside', 2, goal(58000, [1, 2, 58000], 'silver')).newMedal).toBe(false);
+    expect(s.recordRun('bayside', 2, goal(70000, [1, 2, 70000], null)).newMedal).toBe(false);
+    expect(s.getCourseRecord('bayside', 2).medal).toBe('gold');
+  });
+
+  it('ghost: saved under its own key, read back, discarded with the PB on a courseVersion change', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    expect(s.getGhost('bayside', 2)).toBeNull();
+    s.recordRun('bayside', 2, goal(60000, [1, 2, 60000]));
+    s.setGhost('bayside', 'SERBRw==');
+    expect(st.map.get(ghostKey('bayside'))).toBe('SERBRw==');
+    expect(ghostKey('bayside')).toBe('hda.v1.ghost.bayside');
+    const again = new SaveStore(st);
+    expect(again.getGhost('bayside', 2)).toBe('SERBRw==');
+    // new course data version: PB, splits, sectors, medal and ghost go; plays stay
+    expect(again.getGhost('bayside', 3)).toBeNull();
+    expect(st.map.has(ghostKey('bayside'))).toBe(false);
+    expect(again.getCourseRecord('bayside', 3)).toEqual({ bestMs: null, bestSplitsMs: null, bestSectorsMs: null, medal: null, plays: 1 });
+  });
+
+  it('ghost storage failures keep the ghost in memory', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    s.recordRun('bayside', 2, goal(60000, [1, 2, 60000]));
+    st.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    s.setGhost('bayside', 'AAAA');
+    expect(s.getGhost('bayside', 2)).toBe('AAAA');
+  });
+
+  it('settings: defaults, clamped / typed reads, partial updates keep the rest', () => {
+    const st = new MemStorage();
+    st.map.set(SAVE_KEY, JSON.stringify({ version: 1, courses: {}, settings: { volume: 3, shake: 'x', fovFx: false, extra: 1 } }));
+    const s = new SaveStore(st);
+    expect(s.getSettings()).toEqual({ ...DEFAULT_SETTINGS, volume: 1, fovFx: false });
+    s.setSettings({ showGhost: false, volume: 0.25 });
+    const re = new SaveStore(st);
+    expect(re.getSettings()).toEqual({ ...DEFAULT_SETTINGS, volume: 0.25, fovFx: false, showGhost: false });
+    expect(JSON.parse(st.map.get(SAVE_KEY)!).settings.extra).toBe(1);
+    expect(new SaveStore(new MemStorage()).getSettings()).toEqual(DEFAULT_SETTINGS);
   });
 });

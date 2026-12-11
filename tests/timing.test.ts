@@ -153,3 +153,15 @@ describe('RunSession wrong way (SPEC 2.10)', () => {
     expect(r.elapsed).toBe(0);
   });
 });
+
+describe('medalFor (SPEC 5.4)', () => {
+  it('strictly faster than the medal time wins it', async () => {
+    const { medalFor } = await import('../src/gameplay/Timing');
+    const m = { gold: 52, silver: 57, bronze: 66 };
+    expect(medalFor(51.999, m)).toBe('gold');
+    expect(medalFor(52.0, m)).toBe('silver');
+    expect(medalFor(56.9994, m)).toBe('silver');
+    expect(medalFor(65.0, m)).toBe('bronze');
+    expect(medalFor(66.0, m)).toBeNull();
+  });
+});

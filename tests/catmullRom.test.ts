@@ -79,3 +79,35 @@ describe('CatmullRom (centripetal)', () => {
     expect(b.z).toBe(a.z);
   });
 });
+
+describe('exact tangents (Hermite, SPEC 2.3 v1.2)', () => {
+  it('reproduces a circular arc between straights without curvature overshoot', async () => {
+    const { buildPath } = await import('../src/physics/track/PathBuilder');
+    const R = 60;
+    const b = buildPath({ x: 0, y: 0, z: 0, heading: 0 }, [
+      { kind: 'straight', length: 100 },
+      { kind: 'arc', radius: R, angle: 180 },
+      { kind: 'straight', length: 100 },
+    ], 'sprint');
+    expect(b.tangents.dirs.length).toBe(b.points.length);
+    expect(b.tangents.spans.length).toBe(b.points.length - 1);
+    const c = new CatmullRom(b.points, false, b.tangents);
+    const plain = new CatmullRom(b.points, false);
+    // arc centre: right turn from heading +Z → centre at (−R, 0, 100)
+    const p = { x: 0, y: 0, z: 0 };
+    let maxErr = 0;
+    let maxErrPlain = 0;
+    const first = 5; // 100 m straight = 5 spans
+    const arcSpans = Math.round((Math.PI * R) / 20);
+    for (let seg = first; seg < first + arcSpans; seg++) {
+      for (let u = 0; u <= 1; u += 0.05) {
+        c.evalSegment(seg, u, p);
+        maxErr = Math.max(maxErr, Math.abs(Math.hypot(p.x + R, p.z - 100) - R));
+        plain.evalSegment(seg, u, p);
+        maxErrPlain = Math.max(maxErrPlain, Math.abs(Math.hypot(p.x + R, p.z - 100) - R));
+      }
+    }
+    expect(maxErr).toBeLessThan(0.01);
+    expect(maxErrPlain).toBeGreaterThan(maxErr * 5);
+  });
+});

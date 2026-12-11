@@ -7,8 +7,9 @@ let goTimer = 0;
 
 export const PlayingState: State<Game, StateName> = {
   name: 'playing',
-  enter() {
+  enter(g) {
     goTimer = 0;
+    g.beginGhostRecording();
   },
   fixedUpdate(g, dt) {
     g.input.sample(dt);

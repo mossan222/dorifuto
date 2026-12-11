@@ -23,6 +23,15 @@ export function splitDelta(timeS: number, refMs: number | null | undefined): num
   return (toMs(timeS) - refMs) / 1000;
 }
 
+/** Medal of a time (SPEC 5.4): strictly faster than the medal time, compared in integer ms. */
+export function medalFor(timeS: number, medals: { gold: number; silver: number; bronze: number }): 'gold' | 'silver' | 'bronze' | null {
+  const ms = toMs(timeS);
+  if (ms < toMs(medals.gold)) return 'gold';
+  if (ms < toMs(medals.silver)) return 'silver';
+  if (ms < toMs(medals.bronze)) return 'bronze';
+  return null;
+}
+
 export class Timing {
   /** Lines in progress (sU) order: checkpoints…, goal. */
   readonly lines: readonly number[];

@@ -4,6 +4,7 @@ import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, MINI_TURBO } from '../config/boost';
+import { GHOST } from '../config/ghost';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { DISPLAY, TOUCH } from '../config/touch';
@@ -12,17 +13,19 @@ import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
-import { splitDelta, toMs } from '../gameplay/Timing';
+import { createGhostSample, GhostPlayer, GhostRecorder, ghostFlags, type GhostSample } from '../gameplay/Ghost';
+import { medalFor, splitDelta, toMs } from '../gameplay/Timing';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
 import { DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
 import { createTrackFrame, createTrackPoint } from '../physics/track/Track';
 import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
+import { GhostView } from '../render/GhostView';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
-import { SaveStore, type CourseBest } from '../save/SaveStore';
+import { SaveStore, type CourseBest, type Medal } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
 import { FinishState } from '../states/FinishState';
 import { PlayingState } from '../states/PlayingState';
@@ -54,6 +57,8 @@ export interface GameOptions {
   touch: boolean | null;
   /** Coarse-pointer (mobile) device: lower devicePixelRatio cap. */
   mobile: boolean;
+  /** Ghost display allowed (?ghost=0 hides it; recording continues, SPEC 5.5). */
+  ghost: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -64,6 +69,9 @@ export interface RunResult {
   deltaS: number | null;
   bestS: number | null;
   splits: ResultSplit[];
+  /** Medal of this run (SPEC 5.4) and the theoretical best after it (SPEC 5.3), for the result screen. */
+  medal: Medal | null;
+  theoreticalBestS: number | null;
 }
 
 interface PrevPose {
@@ -86,6 +94,7 @@ export class Game {
   readonly cameraRig: CameraRig;
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
+  readonly ghostView = new GhostView();
   readonly fx: FxLayer;
   /** Procedural sound (null without Web Audio). */
   readonly audio: GameAudio | null;
@@ -111,7 +120,16 @@ export class Game {
   private runBest: CourseBest = { bestMs: null, bestSplitsMs: null };
   /** Current PB of the course (updated on a new record, HUD). */
   private pbMs: number | null = null;
-  result: RunResult = { timeS: 0, dnf: false, newRecord: false, deltaS: null, bestS: null, splits: [] };
+  result: RunResult = { timeS: 0, dnf: false, newRecord: false, deltaS: null, bestS: null, splits: [], medal: null, theoreticalBestS: null };
+  /** Ghost (SPEC 5.5): recorder of the current run, PB ghost per course, the one this run races. */
+  private readonly ghostRec = new GhostRecorder();
+  private readonly ghosts = new Map<string, GhostPlayer | null>();
+  private runGhost: GhostPlayer | null = null;
+  private readonly ghostSample: GhostSample = createGhostSample();
+  private readonly ghostDraw: GhostSample = createGhostSample();
+  private readonly ghostAllowed: boolean;
+  private showGhost: boolean;
+  private ghostHudTimer = 0;
   private readonly botCars: AutopilotTrafficCar[] = [];
 
   private sims = new Map<string, RaceSim>();
@@ -150,6 +168,8 @@ export class Game {
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;
     this.fixedTrafficSeed = opts.trafficSeed;
+    this.ghostAllowed = opts.ghost;
+    this.showGhost = this.save.getSettings().showGhost;
     this.renderer = new Renderer(container, {
       maxPixelRatio: opts.mobile ? DISPLAY.PIXEL_RATIO_MAX_MOBILE : DISPLAY.PIXEL_RATIO_MAX,
     });
@@ -157,6 +177,7 @@ export class Game {
     this.carView = new CarView(opts.debug);
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
+    this.renderer.scene.add(this.ghostView.root);
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
     this.renderer.overlay = this.fx.speedLines;
@@ -222,6 +243,11 @@ export class Game {
     this.runBest = this.save.getBest(this.course.id, this.course.version);
     this.pbMs = this.runBest.bestMs;
     sim.timing.setReference(this.runBest.bestSplitsMs);
+    this.runGhost = this.courseGhost();
+    this.ghostRec.clear();
+    this.ghostView.hide();
+    this.hud.setGhostDelta(null);
+    this.hud.setGhostProgress(null);
     sim.reset();
     const c = sim.car;
     const tr = sim.tracker;
@@ -252,10 +278,43 @@ export class Game {
     this.fsm.change('ready');
   }
 
+  /** PB ghost of the current course (decoded once; null if none / stale / broken). */
+  private courseGhost(): GhostPlayer | null {
+    const c = this.course;
+    if (!this.ghosts.has(c.id)) {
+      const data = this.save.getGhost(c.id, c.version);
+      this.ghosts.set(c.id, data ? GhostPlayer.decode(data, { courseId: c.id, courseVersion: c.version }) : null);
+    }
+    return this.ghosts.get(c.id) ?? null;
+  }
+
+  /** The car's state as a ghost sample (draw height, flags). */
+  private captureGhost(): GhostSample {
+    const g = this.ghostSample;
+    const sim = this.sim;
+    const c = sim.car;
+    const f = sim.tracker.frame;
+    g.x = c.x;
+    g.z = c.z;
+    g.y = f.y - sim.tracker.d * Math.sin(f.bank);
+    g.heading = c.heading;
+    g.sU = sim.tracker.sU;
+    const brake = (this.lastDrive?.brake ?? 0) > 0 && !c.reverseEngaged;
+    g.flags = ghostFlags(c.drifting, brake, sim.miniTurbo.level, sim.boost.active);
+    return g;
+  }
+
+  /** PLAYING starts: the ghost recording begins with the grid pose (t = 0). */
+  beginGhostRecording(): void {
+    this.ghostRec.clear();
+    this.ghostRec.step(this.captureGhost());
+  }
+
   /** One fixed step of the race with the given input (states call this). */
   stepRace(inp: DriveInput, timed: boolean): void {
     this.lastDrive = inp;
     this.sim.step(inp, FIXED_DT, timed);
+    if (timed) this.ghostRec.step(this.captureGhost());
     if (this.sim.wrongWayChanged) this.hud.setWrongWay(this.sim.run.wrongWay);
     this.emitStepEvents();
   }
@@ -349,9 +408,20 @@ export class Game {
     const prev = this.runBest;
     const ms = toMs(timeS);
     const splitsS = this.sim.timing.splits;
-    // NEW RECORD: time_ms < best_ms; saved only then (SPEC 5.2 / 5.6). DNF is never saved.
-    const newRecord = !dnf && this.save.submitRun(this.course.id, this.course.version, ms, splitsS.map(toMs));
-    if (newRecord) this.pbMs = ms;
+    // NEW RECORD: time_ms < best_ms; saved only then (SPEC 5.2 / 5.6). DNF only counts a play.
+    const c = this.course;
+    const medal = dnf ? null : medalFor(timeS, c.medals);
+    const saved = this.save.recordRun(c.id, c.version, dnf ? { outcome: 'dnf' } : { outcome: 'goal', timeMs: ms, splitsMs: splitsS.map(toMs), medal });
+    const newRecord = saved.newRecord;
+    if (newRecord) {
+      this.pbMs = ms;
+      // the PB ghost (SPEC 5.5): saved now, raced from the next run on
+      this.ghostRec.finish(this.captureGhost());
+      const meta = { courseId: c.id, courseVersion: c.version };
+      const data = this.ghostRec.encode(meta);
+      this.save.setGhost(c.id, data);
+      this.ghosts.set(c.id, GhostPlayer.decode(data, meta));
+    }
     const n = this.course.checkpoints.length;
     this.result = {
       timeS,
@@ -366,7 +436,12 @@ export class Game {
             timeS: t,
             deltaS: splitDelta(t, prev.bestSplitsMs?.[i]),
           })),
+      medal,
+      theoreticalBestS: saved.theoreticalBestMs === null ? null : saved.theoreticalBestMs / 1000,
     };
+    this.ghostView.hide();
+    this.hud.setGhostDelta(null);
+    this.hud.setGhostProgress(null);
     this.events.emit('goal', { time: timeS, delta: this.result.deltaS, newRecord, dnf });
     if (newRecord && prev.bestMs !== null) {
       this.timeFx.slowMo(RACE.NEW_RECORD_SLOW_SCALE, RACE.NEW_RECORD_SLOW_TIME, RACE.NEW_RECORD_SLOW_EASE);
@@ -439,6 +514,7 @@ export class Game {
     this.lastNow = now;
 
     if (this.input.wasPressed('KeyR')) this.retry();
+    if (this.input.wasPressed('KeyG')) this.toggleGhost();
     this.syncTouch();
 
     this.timeFx.update(realDt);
@@ -479,6 +555,7 @@ export class Game {
       viewportH: this.renderer.gl.domElement.height,
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU);
+    this.updateGhost(alpha, realDt);
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.updateAudio();
@@ -489,6 +566,38 @@ export class Game {
 
     if (this.debug) this.updateDebug(realDt, steps);
     this.input.endFrame();
+  }
+
+  /** G: ghost ON / OFF (saved setting, SPEC 5.5 / 9.4). */
+  toggleGhost(): void {
+    this.showGhost = !this.showGhost;
+    this.save.setSettings({ showGhost: this.showGhost });
+    this.hud.popup(this.showGhost ? 'GHOST ON' : 'GHOST OFF', 'gate');
+    if (!this.showGhost) {
+      this.ghostView.hide();
+      this.hud.setGhostDelta(null);
+      this.hud.setGhostProgress(null);
+    }
+  }
+
+  /** Ghost car + live difference (PLAYING only, SPEC 5.5 / 9.2). */
+  private updateGhost(alpha: number, realDt: number): void {
+    const g = this.runGhost;
+    const sim = this.sim;
+    if (!g || !this.showGhost || !this.ghostAllowed || this.fsm.current !== 'playing') {
+      this.ghostView.hide();
+      return;
+    }
+    const t = lerp(sim.tPrev, sim.t, alpha);
+    const s = g.sampleAt(t, this.ghostDraw);
+    this.ghostView.sync(s, sim.track, this.pose.x, this.pose.z, realDt);
+    const span = sim.goal - this.course.startS;
+    this.hud.setGhostProgress((s.sU - this.course.startS) / span);
+    this.ghostHudTimer -= realDt;
+    if (this.ghostHudTimer <= 0) {
+      this.ghostHudTimer = 1 / GHOST.DELTA_HZ;
+      this.hud.setGhostDelta(sim.t - g.timeAt(sim.tracker.sU));
+    }
   }
 
   /** Feed the sound with this frame's state (SPEC 7). */

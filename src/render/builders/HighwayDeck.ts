@@ -7,6 +7,7 @@ import { DECK } from '../../config/highwayCity';
 import { PALETTE } from '../../config/palette';
 import { TRACK } from '../../config/track';
 import type { CourseDef } from '../../courses/CourseTypes';
+import { wrapPi } from '../../physics/math2d';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
 import { asphaltTexture, checkerTexture, curveSignTexture, signPanelTexture } from '../textures';
@@ -351,7 +352,23 @@ function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number): void
   const dEnd = side * (track.halfWidth + lw / 2);
   const dFoot = dEnd + side * DECK.RAMP_OFFSET;
   const p1 = track.toWorld(sStart, dEnd, { x: 0, y: 0, z: 0 });
-  const p0 = track.toWorld(Math.max(0, sStart - DECK.RAMP_LENGTH), dFoot, { x: 0, y: 0, z: 0 });
+  // Foot: beside the road RAMP_LENGTH back (a chord on the inside of a curve that bends toward the
+  // ramp side), or straight back along the tangent at sStart when the road before it bends away from
+  // the ramp (the hairpin-exit JCT merge) — the chord would cut across that curve's deck.
+  const sFoot = Math.max(0, sStart - DECK.RAMP_LENGTH);
+  const psi0 = track.sampleAt(sStart, createTrackPoint()).psi;
+  const turn = wrapPi(psi0 - track.sampleAt(sFoot, createTrackPoint()).psi); // > 0: left turn
+  let p0: { x: number; y: number; z: number };
+  if (side * turn < 0) {
+    p0 = track.toWorld(sFoot, dFoot, { x: 0, y: 0, z: 0 });
+  } else {
+    const back = sStart - sFoot;
+    p0 = {
+      x: p1.x - Math.sin(psi0) * back - Math.cos(psi0) * (dFoot - dEnd),
+      y: 0,
+      z: p1.z - Math.cos(psi0) * back + Math.sin(psi0) * (dFoot - dEnd),
+    };
+  }
   p0.y = 0;
   const psi = Math.atan2(p1.x - p0.x, p1.z - p0.z);
   const len = Math.hypot(p1.x - p0.x, p1.z - p0.z);

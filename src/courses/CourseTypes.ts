@@ -11,6 +11,28 @@ export interface GateDef {
   lanes?: 1 | 2;
 }
 
+/** Jump ramp across the full width (SPEC 2.1 / 11.2). Defaults: config/jump.ts. */
+export interface JumpDef {
+  s: number; // lip (take-off) position
+  rampLength?: number; // m
+  lipHeight?: number; // m
+  angle?: number; // deg, launch angle
+  drop?: number; // m: step-down of the landing deck (≤ JUMP_DROP_MAX, 0 on lap courses)
+  fence?: boolean; // true = parapets stay solid in the air (no jump course-out). Default false
+}
+
+/** Section without guard rail on one side (SPEC 2.1 / 11.3). */
+export interface HazardDef {
+  sStart: number;
+  sEnd: number;
+  side: 'left' | 'right';
+}
+
+/** Where the rare bosozoku encounter may happen (SPEC 2.1 / 11.4). */
+export interface BosozokuDef {
+  sRange: [number, number];
+}
+
 /** Per-lane traffic stream (SPEC 4.2). */
 export interface LaneStream {
   lane: number;
@@ -59,6 +81,9 @@ export interface CourseDef {
   goalS?: number; // sprint only (lap: goal = one lap = L)
   checkpoints: number[]; // ascending s, excluding the goal
   gates: GateDef[];
+  jumps?: JumpDef[]; // v1.1
+  hazards?: HazardDef[]; // v1.1
+  bosozoku?: BosozokuDef | null; // v1.1: omitted / null = no natural encounter
   traffic: TrafficDef;
   timeLimit: number; // s, DNF
   medals: { gold: number; silver: number; bronze: number }; // s (provisional)
