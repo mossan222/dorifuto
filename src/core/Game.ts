@@ -18,6 +18,8 @@ import { createTrackFrame, createTrackPoint } from '../physics/track/Track';
 import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
+import type { ScrapeInfo } from '../render/fx/ContactSparks';
+import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
 import { SaveStore, type CourseBest } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
@@ -83,6 +85,7 @@ export class Game {
   readonly cameraRig: CameraRig;
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
+  readonly fx: FxLayer;
   readonly hud: Hud;
   readonly resultScreen: ResultScreen;
   readonly touchUi: TouchControls;
@@ -111,7 +114,8 @@ export class Game {
   private sims = new Map<string, RaceSim>();
   private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0 };
   private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
-  private lightState: CarLights = { brake: false, reverse: false };
+  private lightState: CarLights = { brake: false, reverse: false, boost: false };
+  private readonly scrapeInfo: ScrapeInfo = { on: false, nx: 0, nz: 0 };
   private lastDrive: DriveInput | null = null;
   private acc = 0;
   private lastNow = 0;
@@ -138,6 +142,9 @@ export class Game {
     this.carView = new CarView(opts.debug);
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
+    this.fx = new FxLayer(this.events, this.carView.model);
+    this.renderer.scene.add(this.fx.root);
+    this.cameraRig.subscribe(this.events);
     this.hud = new Hud(ui);
     // on-screen buttons go through Input, so the states see them exactly like R / Enter
     this.resultScreen = new ResultScreen(ui, {
@@ -215,7 +222,7 @@ export class Game {
     this.cameraRig.snap(this.pose, this.surface);
     this.carView.reset(0);
     this.courseView?.gates.reset();
-    this.carView.sync(this.pose, c, this.lights(), 0, { mtLevel: 0 });
+    this.carView.sync(this.pose, c, this.lights(), 0);
     this.trafficView.update(sim.traffic, 0, tr.sU);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.hud.showCenter(null);
@@ -352,7 +359,22 @@ export class Game {
     const d = this.lastDrive ?? this.input.drive;
     this.lightState.reverse = this.car.reverseEngaged && forwardSpeed(this.car) < -0.05;
     this.lightState.brake = d.brake > 0 && !this.car.reverseEngaged;
+    this.lightState.boost = this.sim.boost.active;
     return this.lightState;
+  }
+
+  /** Wall scraping for the contact sparks: direction from the car toward the wall (track normal). */
+  private scrape(): ScrapeInfo {
+    const info = this.scrapeInfo;
+    const side = this.sim.wallHit.side;
+    info.on = this.sim.scraping && side !== 0;
+    if (info.on) {
+      // +d (right) = (−cos ψ, sin ψ) (Track.toWorld)
+      const psi = this.sim.tracker.frame.psi;
+      info.nx = -Math.cos(psi) * side;
+      info.nz = Math.sin(psi) * side;
+    }
+    return info;
   }
 
   /** Road surface height under (x, z) for the camera clearance (null when off the deck). */
@@ -421,11 +443,19 @@ export class Game {
     this.hud.tick(realDt);
 
     this.computePose(alpha);
-    const mt = this.sim.miniTurbo;
-    this.carView.sync(this.pose, this.car, this.lights(), simDt, { mtLevel: mt.level });
     const sim = this.sim;
+    this.carView.sync(this.pose, this.car, this.lights(), simDt);
+    this.fx.update({
+      pose: this.pose,
+      car: this.car,
+      mtLevel: sim.miniTurbo.level,
+      boostEnv: sim.boost.env,
+      boostSource: sim.boost.source,
+      scrape: this.scrape(),
+      dt: simDt,
+    });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU);
-    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: this.sim.boost.env }, this.surface);
+    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.visualTime += realDt;
     this.courseView?.update(this.visualTime);
@@ -476,7 +506,7 @@ export class Game {
     this.hud.setDebug(
       [
         `FPS ${this.fps.toFixed(0)}  steps/s ${this.stepsPerSec.toFixed(0)}  draw ${info.calls}  tri ${info.triangles}`,
-        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}`,
+        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}  fov ${this.cameraRig.fovNow.toFixed(1)}  shake ${this.cameraRig.shake.trauma.toFixed(2)}  fx ${this.fx.particles.count}`,
         `in  thr ${d.throttle.toFixed(2)} brk ${d.brake.toFixed(2)} str ${d.steer.toFixed(2)} dr ${d.drift ? 1 : 0}`,
         `v ${carSpeed(c).toFixed(2)} vF ${forwardSpeed(c).toFixed(2)} slip ${(c.slip / DEG).toFixed(1)}° drift ${c.drifting ? c.driftDir : 0}`,
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,

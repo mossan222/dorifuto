@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）実装タスク書（TASKS）
 
-> 仕様は [SPEC.md](./SPEC.md) を正とする（v1.0）。各タスクは 1〜4 ファイル程度で完結させ、完了条件を満たしたらチェックを入れる。
+> 仕様は [SPEC.md](./SPEC.md) を正とする（v1.1。v1.1 の追加要素は SPEC 11章・本書 Phase 5）。各タスクは 1〜4 ファイル程度で完結させ、完了条件を満たしたらチェックを入れる。
 > 共通の確認コマンド: `npm run dev`（目視） / `npm test`（Vitest） / `npm run build`（型チェック＋ビルド）
 > **すべてのタスクの完了条件に「`npm test` と `npm run build` がグリーン」を含む**（以下では省略）。
 > `src/physics/`（`physics/track/` 含む）・`src/gameplay/` は Three.js 非依存。変更時は必ずテストを伴う。数値は `src/config/` に置く。
@@ -171,12 +171,12 @@
 
 ## Phase 3: スピード演出＆サウンド
 
-- [ ] **3-1 カメラシェイク**（SPEC 6.3） — 対象: `src/camera/Shake.ts` `CameraRig.ts`, `src/config/fx.ts`。完了条件: 接触・擦過・ゲートで揺れ、retry で 0。
-- [ ] **3-2 FOV・ドリー・キック**（SPEC 6.1, 6.2） — 対象: `CameraRig.ts`, `config/camera.ts`。完了条件: ゲート通過で FOV が最大 +10 程度跳ねて 0.35 s で戻り、≤ 92 に収まる。
-- [ ] **3-3 パーティクル基盤**（SPEC 6.6 共通） — 対象: `src/render/fx/Particles.ts`。完了条件: 768 粒で 60 fps、ゲーム時間更新、retry で全消去、毎フレームのアロケーションなし。
-- [ ] **3-4 ドリフト火花（段階色・バースト）＋ホップ**（SPEC 6.6, 6.8） — 対象: `fx/DriftSparks.ts`, `CarView.ts`（1-14 の簡易表示を置換）。完了条件: Lv0 粉塵→青→橙→紫、段階アップでバースト＋リング。
-- [ ] **3-5 衝突火花**（SPEC 6.6） — 対象: `fx/ContactSparks.ts`。完了条件: 一般車接触点で 30 粒、壁擦り中に継続発生。
-- [ ] **3-6 アフターファイア**（SPEC 6.5） — 対象: `fx/Afterfire.ts`, `render/car/CarMesh.ts` `proceduralCar.ts`（exhausts 追加）。完了条件: ブースト中に青い炎が env に応じて伸縮、発動時に 3 連ポップ。
+- [x] **3-1 カメラシェイク**（SPEC 6.3） — 対象: `src/camera/Shake.ts` `CameraRig.ts`, `src/config/fx.ts`。完了条件: 接触・擦過・ゲートで揺れ、retry で 0。
+- [x] **3-2 FOV・ドリー・キック**（SPEC 6.1, 6.2） — 対象: `CameraRig.ts`, `config/camera.ts`。完了条件: ゲート通過で FOV が最大 +10 程度跳ねて 0.35 s で戻り、≤ 92 に収まる。
+- [x] **3-3 パーティクル基盤**（SPEC 6.6 共通） — 対象: `src/render/fx/Particles.ts`。完了条件: 768 粒で 60 fps、ゲーム時間更新、retry で全消去、毎フレームのアロケーションなし。
+- [x] **3-4 ドリフト火花（段階色・バースト）＋ホップ**（SPEC 6.6, 6.8） — 対象: `fx/DriftSparks.ts`, `CarView.ts`（1-14 の簡易表示を置換）。完了条件: Lv0 粉塵→青→橙→紫、段階アップでバースト＋リング。
+- [x] **3-5 衝突火花**（SPEC 6.6） — 対象: `fx/ContactSparks.ts`。完了条件: 一般車接触点で 30 粒、壁擦り中に継続発生。
+- [x] **3-6 アフターファイア**（SPEC 6.5） — 対象: `fx/Afterfire.ts`, `render/car/CarMesh.ts` `proceduralCar.ts`（exhausts 追加）。完了条件: ブースト中に青い炎が env に応じて伸縮、発動時に 3 連ポップ。
 - [ ] **3-7 スピードライン**（SPEC 6.4） — 対象: `fx/SpeedLines.ts`, `Renderer.ts`。完了条件: 47 m/s 未満で非表示、ブースト時に集中線が強まる、描画コスト 1 パス。
 - [ ] **3-8 （任意）スモーク・スキッドマーク**（SPEC 6.7） — 対象: `fx/Smoke.ts` `SkidMarks.ts`。完了条件: ドリフト中のみ発生、retry で消去。
 - [ ] **3-9 オーディオ基盤・エンジン・風・ターボ**（SPEC 7.1, 7.2） — 対象: `src/audio/AudioEngine.ts` `EngineSound.ts` `LoopSounds.ts`, `config/audio.ts`。完了条件: 初回キーで鳴り始め、仮想6速のシフト感、retry でループ音が 30 ms で消える。
@@ -191,12 +191,122 @@
 - [ ] **4-1 ゴースト記録・再生（ロジック）**（SPEC 5.5） — 対象: `src/gameplay/Ghost.ts`, `tests/ghost.test.ts`。完了条件: encode/decode 往復一致、補間（最短角）、`timeAt(sU)` が単調化済みデータで正しい。
 - [ ] **4-2 ゴースト表示・ライブ差分・保存**（SPEC 5.5, 9.2） — 対象: `src/render/GhostView.ts`, `Game.ts`, `SaveStore.ts`, `Hud.ts`。完了条件: PB 更新でゴースト保存、次走から半透明車が走り `GHOST ±x.xx` が出る、`G` / `?ghost=0` で切替。
 - [ ] **4-3 SaveStore 完全版**（SPEC 5.6） — 対象: `src/save/SaveStore.ts`, `tests/saveStore.test.ts`。完了条件: 設定・メダル・プレイ回数・理論ベスト用区間ベスト、courseVersion 不一致で PB/ゴースト破棄。
-- [ ] **4-4 ミッドタウン・ループ**（SPEC 8.3） — 対象: `src/courses/midtown.ts`, `tests/e2e.midtown.test.ts`。完了条件: courses テスト通過（閉合）、lap の L 跨ぎでゴール・トラフィック巡回、ボット完走 ≤ 60 s。
-- [ ] **4-5 スカイライン・ジャンクション**（SPEC 8.4） — 対象: `src/courses/skyline.ts`, `tests/e2e.skyline.test.ts`。完了条件: 4 車線・合流 2 箇所・起伏が正しく描画、ボット完走 ≤ 65 s。
+- [ ] **4-4 ミッドタウン・ループ（v2：ヘアピン×2）**（SPEC 8.3） — 対象: `src/courses/midtown.ts`, `tests/e2e.midtown.test.ts`。完了条件: courses テスト通過（閉合・MIN_RADIUS 50・2.8-9 のヘアピン規則。**5-1 が前提**）、lap の L 跨ぎでゴール・トラフィック巡回、ボット完走 ≤ 64 s（暫定。実測で SPEC 8.3 と合わせて更新）。`jumps` / `hazards` / `bosozoku` は 5-6 / 5-8 / 5-12 の完了後に 5-15 で投入（それまでは空）。
+- [ ] **4-5 スカイライン・ジャンクション（v2：JCT ヘアピン＋段差ジャンプ）**（SPEC 8.4） — 対象: `src/courses/skyline.ts`, `tests/e2e.skyline.test.ts`。完了条件: 4 車線・合流 2 箇所（右合流はヘアピン出口）・起伏が正しく描画、courses テスト通過（**5-1 が前提**）、ボット完走 ≤ 72 s（暫定）。`jumps` / `hazards` / `bosozoku` は 4-4 と同様に後から投入。
 - [ ] **4-6 タイトル・コース選択・ポーズ**（SPEC 1.2, 9.5） — 対象: `src/states/TitleState.ts` `CourseSelectState.ts` `PausedState.ts`, `src/ui/TitleScreen.ts` `CourseSelect.ts` `PauseMenu.ts`。完了条件: 背景デモ走行、PB・メダル表示、Esc でポーズ（timeScale 0）。
-- [ ] **4-7 リザルト詳細**（SPEC 9.4） — 対象: `src/ui/ResultScreen.ts`, `RunSession.ts`。完了条件: スプリット表・理論ベスト・メダル・統計（最高速/ドリフト/MT 段階別/ニアミス/ゲート/接触）。
-- [ ] **4-8 lil-gui チューニングパネル完全版**（SPEC 9.6） — 対象: `src/debug/DebugPanel.ts`。完了条件: 全グループ、s テレポート、一般車停止、接触無効、TUNING の JSON 出力。
+- [ ] **4-7 リザルト詳細**（SPEC 9.4） — 対象: `src/ui/ResultScreen.ts`, `RunSession.ts`。完了条件: スプリット表・理論ベスト・メダル・統計（最高速/ドリフト/MT 段階別/ニアミス/ゲート/接触）。Phase 5 実装済みなら v1.1 の統計行（ジャンプ・ニアピン・暴走族・残り HP）も表示。
+- [ ] **4-8 lil-gui チューニングパネル完全版**（SPEC 9.6） — 対象: `src/debug/DebugPanel.ts`。完了条件: 全グループ、s テレポート、一般車停止、接触無効、TUNING の JSON 出力。（v1.1 のグループ・ツールは Phase 5 の各タスクで追加する）
 - [ ] **4-9 設定**（SPEC 5.6） — 対象: `src/ui/`（設定画面）, `SaveStore.ts`, 各演出。完了条件: 音量・シェイク・FOV 演出・スピードラインの ON/OFF が保存・即時反映。
 - [ ] **4-10 （任意）追加要素** — ロケットスタート、同梱スタッフゴースト、ベイサイドの海辺景観・防音壁、夕景テーマ、一般車の合流、ゲームパッド。各々 1 タスクに分けてから着手。
 - [ ] **4-11 パフォーマンス**（SPEC 10.4） — 対象: `CourseBuilder.ts` `CityModels.ts` `TrafficView.ts` ほか。完了条件: 全コースで draw calls ≤ 250・三角形 ≤ 1.2M・60 fps、バンドル < 400 KB gzip。
 - [ ] **4-12 プレイテスト調整とメダル確定・デプロイ** — 対象: `src/config/*`, `src/courses/*`（medals）。完了条件: 各コースの想定タイム帯（SPEC 8.1）に収まる、メダル時間確定、`npm run build` の成果物を公開先にデプロイ（公開先はユーザー確認）。
+
+---
+
+## Phase 5: スリル拡張（v1.1：耐久・ジャンプ・コースアウト・暴走族・ヘアピン＆ニアピン）
+
+> 仕様は SPEC 11章（＋ 1.2〜1.5, 2.1, 2.8, 2.9, 3.7, 8.2〜8.4, 9.2〜9.6 の v1.1 追記）。Phase 2 完了が前提。演出系（5-5, 5-7, 5-9, 5-11, 5-13）はパーティクル基盤 3-3・オーディオ基盤 3-9 があればそれを使い、未完なら HUD・ポップアップ・カメラだけ先に入れて SE・粒子は Phase 3 側で追加してよい。
+> ロジック系タスクは必ず `RaceSim`（1.4 の処理順）経由で E2E・決定論テストが通ること。既存コース・既存テストの結果を変えない（暴走族は `RaceSimOptions.bosozoku` 既定 `'off'`）。
+
+### 5A 基盤
+
+- [ ] **5-1 コース型の拡張と妥当性ルール**（SPEC 2.1, 2.4, 2.8-1/7/8/9）
+  - 対象: `src/courses/CourseTypes.ts`, `src/config/track.ts`, `tests/courses.test.ts`
+  - 実装: `JumpDef` `HazardDef` `BosozokuDef` と `CourseDef.jumps / hazards / bosozoku`。`MIN_RADIUS` 60→50、`HAIRPIN_MAX_RADIUS` `HAIRPIN_MIN_ANGLE`。2.8-7〜9 の検証（データが空のコースでは自明に通る）。
+  - 完了条件: 既存 bayside がそのまま通る。違反データ（曲線上のジャンプ、インの危険区間、R50 のヘアピン、ヘアピン直前の急カーブ）を与えたテストで各ルールが落ちる。
+
+- [ ] **5-2 RunSession の終了理由と WRECKED 状態**（SPEC 1.2, 1.3, 1.4 末尾, 3.8, 5.2, 11.6）
+  - 対象: `src/gameplay/RunSession.ts` `RaceSim.ts`, `src/states/WreckedState.ts`（新規）, `src/core/Game.ts`
+  - 実装: `outcome` / `endTime`、outcome 確定ステップで計測停止して以降の処理を省略、PlayingState → WRECKED 遷移、WRECKED での R / Enter 即リトライ、記録を保存しない。この時点ではデバッグ用に `?debug=1` の「強制クラッシュ」ボタンで確認する。
+  - 完了条件: 単体テストで outcome 確定後に timing が進まない・`endTime` が確定ステップの t。目視で強制クラッシュ → WRECKED → R で 1 フレーム内に READY。
+
+- [ ] **5-3 タップでリトライ**（SPEC 3.8 WRECKED, 11.6）
+  - 対象: `src/core/TouchRouter.ts`, `src/ui/TouchControls.ts`, `src/states/WreckedState.ts`
+  - 実装: WRECKED 中はドライブ用パッドを隠し、WRECKED 入り後に押下した指の pointerup（`WRECK_TAP_GUARD` 経過後）で retry。マウスクリックも同様。
+  - 完了条件: スマホ実機 or `?touch=1` で、DRIFT を押したままクラッシュ → 指を離してもリトライしない → 改めてタップでリトライ。
+
+### 5B 耐久（HP）とクラッシュ
+
+- [ ] **5-4 ダメージ判定とクラッシュ後の滑走**（SPEC 11.1）
+  - 対象: `src/gameplay/Damage.ts` `Wreck.ts`（新規）, `src/config/damage.ts`（新規）, `tests/damage.test.ts` `wreck.test.ts`, `src/gameplay/RaceSim.ts`
+  - 実装: 本接触 BoxHit から dmg（DAMAGE_SEV・車種・i-frame）、HP 0 で `crash`、`Wreck.step`（減速・スピン・押し出し継続）、`damage` / `crash` イベント、`?nodamage=1`。
+  - 完了条件: SPEC 11.7 の damage / wreck の各ケース。既存 E2E（bayside）がダメージ 0 で完走し結果不変。
+
+- [ ] **5-5 被弾・クラッシュの演出**（SPEC 6.3, 6.10, 7.2, 9.2, 9.3, 11.1）
+  - 対象: `src/ui/Hud.ts` `Popups.ts` `styles.css`, `src/render/fx/DamageSmoke.ts` `WreckFx.ts`（新規）, `src/core/TimeFx.ts`, `src/audio/Sfx.ts`
+  - 実装: HP ゲージ・赤ビネット・`DAMAGE!`、白煙、クラッシュの火花・破片・フラッシュ・スロー・シェイク、`CRASH!` バナー＋`[R] / タップでリトライ`、ダメージ／クラッシュ SE。
+  - 完了条件: `?debug=1`（接触を起こしやすいよう一般車停止）で、普通車に追突 → HP 1 演出、もう一度 → CRASH!。トラック 1 回で CRASH!。横擦りではゲージが減らない。retry で煙・破片が消える。60 fps 維持。
+
+### 5C ジャンプ
+
+- [ ] **5-6 ジャンプ形状と空中ロジック**（SPEC 11.2）
+  - 対象: `src/physics/track/JumpProfile.ts`（新規）, `src/gameplay/Airborne.ts`（新規）, `src/physics/CarPhysics.ts`（空中モード）, `src/config/jump.ts`（新規）, `tests/jumpProfile.test.ts` `airborne.test.ts`
+  - 実装: rampHeight / deckOffset / lipCrossed、踏切（掃引）・放物線・着地（clean / rough / drifting）、`PhysicsMods.airborne`、空中のドリフト凍結と空中 release、`takeoff` / `land`、`boost` の `land` ソース（`config/boost.ts`）。RaceSim のステップ 5 と、壁（高さ条件）・一般車（車高）・ゲート（GATE_MAX_H）・MT チャージ停止の連携。
+  - 完了条件: SPEC 11.7 の jumpProfile / airborne の各ケース（飛距離表 ±3% を含む）。ジャンプ無しのコースでは全既存テストの結果が不変。
+
+- [ ] **5-7 ジャンプ台の表示と演出**（SPEC 11.2 演出, 6.2, 6.3, 7.2）
+  - 対象: `src/render/builders/JumpRampView.ts`（新規）, `src/render/CarView.ts`（y・ピッチ・サス）, `src/camera/CameraRig.ts`, `src/render/TrafficView.ts`（見た目の跳ね）
+  - 実装: 斜路（シェブロン・白リップ）・段差・`JUMP` ペイント・頭上看板（`NO FENCE`）・着地帯、車体の y/ピッチ、カメラの浮遊感と着地シェイク、着地火花・clean リング、踏切／着地 SE、一般車・ゴーストの見た目の跳ね。
+  - 完了条件: `?debug=1` の s テレポートで仮のジャンプ（デバッグ用に bayside 最終直線へ一時追加、コミットしない）を跳び、46 m/s で約 53 m 飛ぶ・真っすぐ着地で `NICE LANDING!`・斜め着地で減速。一般車が斜路で跳ねて見える。
+
+### 5D コースアウト
+
+- [ ] **5-8 壁の突破・危険区間・コースアウト判定**（SPEC 2.9 v1.1, 11.3）
+  - 対象: `src/physics/WallCollision.ts`, `src/physics/track/Track.ts`（`hasWall`）, `src/gameplay/CourseOut.ts`（新規）, `tests/wallCollision.test.ts` `courseOut.test.ts`
+  - 実装: `WallHit.breach / gap`、危険区間の側の壁無効、空中の壁無効、edge / jump / breach の判定と `courseOut` イベント、RaceSim ステップ 6〜7、lil-gui「コースアウト無効」用フラグ。
+  - 完了条件: SPEC 11.7 の courseOut のケース。既存の wallCollision テスト（50 m/s・10° で 42 m/s 等）が不変。bayside のボット E2E が breach 0。
+
+- [ ] **5-9 危険区間の表示とコースアウト演出**（SPEC 8.5 v1.1, 11.3）
+  - 対象: `src/render/builders/HazardView.ts`（新規）, `src/render/builders/HighwayDeck.ts`（パラペット欠損）, `src/render/fx/WreckFx.ts`, `src/camera/CameraRig.ts`
+  - 実装: パラペット撤去・赤白ポール・ゼブラ・点滅標識、落下（流れ・重力・ロール/ピッチ・砂煙）、breach の破片、カメラ停止＋注視、スロー、`COURSE OUT!` バナー、SE。
+  - 完了条件: 目視で 150 m 手前から危険区間が分かる。はみ出して落下 → `COURSE OUT!` → タップ / R で即リトライ。ガードレールに 60 m/s・35° で突っ込むと突破して落ちる。描画コスト +3 draw calls 以内。
+
+### 5E ヘアピン＆ウォール・ニアピン
+
+- [ ] **5-10 ウォール・ニアピン（ロジック）**（SPEC 11.5）
+  - 対象: `src/gameplay/WallPin.ts`（新規）, `src/gameplay/NearMiss.ts`（コンボ共有）, `src/config/boost.ts`（`WALL_PIN`・`pin` / `razor` ソース）, `tests/wallPin.test.ts`
+  - 実装: idle / active / cooldown、カーブのみ・危険区間の側を除外・空中で終了、接触で fail、award（tier・lenMult・コンボ共有・MT チャージ）、`wallPin` イベント、RaceSim ステップ 14。
+  - 完了条件: SPEC 11.7 の wallPin のケース。bayside のボット E2E の結果不変（ボットは壁から離れて走るので award 0 のはず）。
+
+- [ ] **5-11 ニアピンの HUD・音とヘアピン装飾**（SPEC 9.2, 9.3, 7.2, 11.5）
+  - 対象: `src/ui/Hud.ts` `Popups.ts` `styles.css`, `src/audio/LoopSounds.ts` `Sfx.ts`, `src/render/builders/HairpinSigns.ts`（新規）
+  - 実装: 壁側の余白ゲージと距離、`NEAR PIN!` / `RAZOR PIN!!`（IN/OUT 併記）、active 中のヒス音と award 音、ヘアピン予告看板（推奨速度）・ブレーキングボード・R<80 の矢印板 8 m・内側の縁石。
+  - 完了条件: bayside の R90〜105 コーナーでインベタ／アウトぎりぎりを走ると成立し、擦ると成立しない。midtown（4-4 後）でヘアピンの 200 m 手前に看板、150/100/50 m にボードが見える。
+
+### 5F 暴走族
+
+- [ ] **5-12 暴走族の抽選・動き・整合・判定**（SPEC 4.1, 11.4）
+  - 対象: `src/gameplay/Bosozoku.ts`（新規）, `src/gameplay/Traffic.ts`（weave・整合検証）, `src/gameplay/NearMiss.ts`（`'boso'` tier）, `src/config/bosozoku.ts`（新規）, `tests/bosozoku.test.ts`
+  - 実装: 別ストリームの抽選（mode・pattern）、snake / trio の配置と `d(t)` の蛇行、帯の一般車の削除と壁検証の再実行、即クラッシュ（Damage と連携）、`boso` ブースト、`bosozoku` イベント、`RaceSimOptions.bosozoku`（既定 `'off'`）、URL `?bosozoku=0|1|snake|trio`（`src/main.ts`）。
+  - 完了条件: SPEC 11.7 の bosozoku のケース。`'off'` で既存テストの結果が完全に不変。
+
+- [ ] **5-13 暴走族の見た目・音・警告**（SPEC 7.2, 9.2, 9.3, 11.4 演出）
+  - 対象: `src/render/car/proceduralBosozoku.ts`（新規）, `src/render/TrafficView.ts`, `src/ui/Hud.ts` `Popups.ts`, `src/audio/Sfx.ts` `LoopSounds.ts`
+  - 実装: 車体（ウイング・マフラー・塗装）・床下ネオン・ハザード点滅・パッシング、`⚠ BOSOZOKU!` 警告、`BOSOZOKU NEAR MISS!!` 特大ポップアップ、排気ループ・ホーン・警告チャイム、FOV キック。
+  - 完了条件: `?bosozoku=trio&seed=1` で毎回同じ位置に 3 台編隊が蛇行し、すり抜けると特大ポップアップ＋強いブースト、当たると CRASH!。`?bosozoku=0` で出ない。draw calls +4 以内・60 fps。
+
+### 5G 統合
+
+- [ ] **5-14 Autopilot と E2E・決定論の更新**（SPEC 5.8 v1.1, 10.5）
+  - 対象: `src/gameplay/Autopilot.ts`, `src/config/autopilot.ts`（`AP_JUMP_ALIGN_DIST`）, `tests/e2e.*.test.ts` `determinism.test.ts`
+  - 実装: 踏切前の直進、暴走族の帯の占有、`?bot=1` のクラッシュ／コースアウト時 2 s 後自動リトライ。
+  - 完了条件: 全コースでボット完走・ダメージ 0・コースアウト 0・`outcome === 'goal'`。暴走族 `'on'` で各コース 3 シード以上完走。暴走族 ON・ジャンプありで同一入力 2 回が完全一致。
+
+- [ ] **5-15 コースデータへの投入（midtown / skyline）**（SPEC 8.3, 8.4）
+  - 対象: `src/courses/midtown.ts` `skyline.ts`, `tests/e2e.midtown.test.ts` `e2e.skyline.test.ts`
+  - 前提: 4-4, 4-5, 5-6, 5-8, 5-12 完了。
+  - 実装: SPEC 8.3 / 8.4 の `jumps` / `hazards` / `bosozoku` を投入。
+  - 完了条件: courses テスト（2.8-7〜9）通過、E2E が 5-14 の条件で通る。目視で midtown のキッカー・危険区間、skyline のゲート → 段差ジャンプ → ゴールの流れが成立。
+
+- [ ] **5-16 デバッグパネル・統計**（SPEC 5.2 v1.1, 9.4, 9.6）
+  - 対象: `src/debug/DebugPanel.ts`, `src/gameplay/RunSession.ts`, `src/ui/ResultScreen.ts`
+  - 実装: lil-gui の 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン グループ、`ダメージ無効` `コースアウト無効` `暴走族を今すぐ出す`、デバッグ表示（HP・h・vy・ニアピン状態・暴走族）、RunSession の v1.1 統計とリザルト行。
+  - 完了条件: 各値の変更が即時反映。`暴走族を今すぐ出す` で 300 m 先に出現。リザルトに v1.1 の統計行が出る。
+
+- [ ] **5-17 （任意・要ユーザー確認）ベイサイド v3 調整**（SPEC 8.2 末尾）
+  - 対象: `src/courses/bayside.ts`（`version 3`）, `tests/e2e.bayside.test.ts`
+  - 完了条件: ユーザーが「採用／見送り」を決めた結果どおりになっている。採用時は高欄付きキッカーと危険区間を投入し、PB・ゴーストが破棄されること・E2E が通ることを確認。確認が取れるまで何もしない。
+
+- [ ] **5-18 プレイテスト調整**（SPEC 11 全般）
+  - 対象: `src/config/damage.ts` `jump.ts` `bosozoku.ts` `boost.ts` `tuning.ts`（WALL_BREACH_*）
+  - 完了条件: 「軽い擦りでダメージが入る」「通常の失敗で突破・転落する」「ニアピンが簡単すぎ／厳しすぎ」がないことを各コース 5 走以上で確認し、調整した値を SPEC の表へ反映。暴走族の出現率が 8〜10% に収まっている（10,000 シード）。

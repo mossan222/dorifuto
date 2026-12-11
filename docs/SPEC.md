@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）詳細仕様書（SPEC）
 
-> 版: v1.0（2026-12-11 全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
+> 版: v1.1（2026-12-11 スリル要素追加。v1.0 同日全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
 > 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、`?debug=1` の lil-gui パネルから実行時に調整できること。
 > コースの座標・配置データは `src/courses/`（旧 `src/stages/` と同じ「データ」扱い）に置く。
 
@@ -10,12 +10,14 @@
 |---|---|
 | v0.1 / v0.2 | 「限界ドリフト・ミリ単位パーキング」（旧仕様。git 履歴を参照） |
 | v1.0 | **ゲーム性を「高速道路ドリフト・タイムアタック」へ全面転換**。パーキング判定・停車確定・旧ステージを廃止し、スプライン高架コース／ボタン式ドリフト＋3段階ミニターボ／決定論的トラフィック＋ニアミス・ブースト／加速ゲート／チェックポイント差分／ゴースト／スピード演出／プロシージャルSE を新設 |
+| v1.1 | **スリル要素を追加（11章）**: 耐久 HP=2 とクラッシュ／コースジャンプ（空中状態）／コースアウト（危険区間・ジャンプ・ガードレール突破）／低確率の暴走族イベント／ヘアピン（R55〜75）とウォール・ニアピン。新状態 `WRECKED`、`MIN_RADIUS` 60→50 m、ミッドタウン・スカイラインのレイアウトを v2 に変更（8.3, 8.4） |
 
 ### 本書で確定した前提（変更したい場合はここを直してから実装する）
 1. ドリフトは **ボタン式（Space / Shift 長押し＋ステア）**。旧仕様の「スリップ角で自動突入」「サイドブレーキで90°旋回」は廃止。
-2. 物理は旧来どおり **XZ 平面の 2D**。標高・勾配・バンクは **見た目のみ**（速度・挙動に影響しない）。
-3. 一般車は **キネマティック**（`s(t) = s0 + v·t` の時間関数＋接触時の小さな押され量）。プレイヤーに反応して避けたりはしない。
+2. 物理は旧来どおり **XZ 平面の 2D**。標高・勾配・バンクは **見た目のみ**（速度・挙動に影響しない）。**例外**: ジャンプ中の空中高さ `h` は gameplay 側で 1 次元に積分する（11.2）。トラック標高とは結合せず、平面物理は「空中モード」に切り替わるだけ。
+3. 一般車は **キネマティック**（`s(t) = s0 + v·t` の時間関数＋接触時の小さな押され量）。プレイヤーに反応して避けたりはしない。暴走族（11.4）も同じく時間関数（蛇行は `d(t)` の正弦）。
 4. タイム比較は **自己ベスト（PB）走行のスプリット** と行う。ゴーストも PB 走行を再生する。
+5. 走行の終わり方は `goal` / `dnf` / `crash`（HP 0）/ `courseOut` の 4 種。`crash` と `courseOut` は **`WRECKED` 状態** に入り、記録は保存せず、`R`／タップで即リトライする（11章）。
 
 ---
 
@@ -26,6 +28,7 @@
 - 1プレイ **30〜50秒** の区間タイムアタック（スプリント：スタート→ゴール／ラップ：1周）。
 - 流れ: `READY`（3・2・1・GO、約1.35s）→ `PLAYING`（計測）→ ゴール通過で `FINISH`（自動走行で減速、約1.2s）→ `RESULT`。**どの状態でも `R` で1フレーム以内に READY へ戻る**。
 - 勝ち筋: カーブはドリフトでインを攻めてミニターボを溜め、出口で解放 → 加速ゲートへ繋ぐ → 一般車の横をすり抜けて NEAR MISS ブースト → チェックポイントで緑（PB比マイナス）を出し続ける。
+- リスク（v1.1、11章）: 一般車への強い衝突 2 回（トラック・暴走族は 1 回）で `CRASH!`、危険区間からのはみ出し・ジャンプでの高欄越え・ガードレール突破で `COURSE OUT!`。ガードレールすれすれ（ウォール・ニアピン）、ジャンプの綺麗な着地、まれに現れる暴走族のすり抜けが追加のブースト源。
 
 ### 0.2 技術スタック
 
@@ -118,7 +121,8 @@
 | `TITLE`（P4） | タイトル、背景で自動走行デモ | 任意キー（AudioContext.resume） | →`COURSE_SELECT` |
 | `COURSE_SELECT`（P4） | コース一覧・PB・メダル | ←→ / Enter | →`READY` |
 | `READY` | カウントダウン 3・2・1・GO（各 0.45 s）。車は停止、ステア・アクセルの空ぶかしのみ可。計測しない | ステア・アクセル | GO→`PLAYING` |
-| `PLAYING` | 固定ステップ処理（1.4）。タイマー加算 | 全操作 | ゴール通過→`FINISH` / `elapsed ≥ timeLimit`→`FINISH`（DNF）/ Esc→`PAUSED`（P4） |
+| `PLAYING` | 固定ステップ処理（1.4）。タイマー加算 | 全操作 | ゴール通過→`FINISH` / `elapsed ≥ timeLimit`→`FINISH`（DNF）/ HP 0・コースアウト→`WRECKED` / Esc→`PAUSED`（P4） |
+| `WRECKED`（v1.1） | タイマー停止。クラッシュ（スピン・スロー）またはコースアウト（落下）演出の後、`CRASH!` / `COURSE OUT!` と `[R] / タップでリトライ` を表示。記録は保存しない（11.1, 11.3） | R / Enter / 画面タップ（どこでも）: 即リトライ | → `READY`（1.3） |
 | `FINISH` | タイマー停止。入力を自動走行（Autopilot, 5.8）に切替えて減速。`FINISH!` とタイム・PB差を表示。NEW RECORD 時はスロー演出（6.10） | R / Enter（スキップ） | 1.2 s 後→`RESULT` |
 | `RESULT` | リザルト表示。PB 更新時は保存（5.6）。背後で自動走行を継続 | R:リトライ Enter:次コース G:ゴースト切替 Esc:タイトル(P4) | |
 | `PAUSED`（P4） | timeScale=0、メニュー | Esc:再開 R:リトライ Q:タイトル | |
@@ -127,11 +131,11 @@
 押下フレーム内で以下をすべて行い、同フレームで `READY` に入る（旧仕様の方式を流用）。
 1. `resetCarState`（コース開始位置 `startS`・`startLane`・向き=ψ(startS)、速度 0）、`prev/pose` も同値に。
 2. `TrackTracker.reset(startS)`、`RunSession.reset()`、`Timing.reset()`。
-3. `Boost.reset()`、`MiniTurbo.reset()`、`NearMiss.reset()`、`Gates.reset()`。
-4. 通常プレイ（`?seed` 指定なし）は新しいランダムシードで一般車スケジュールを再生成（`RaceSim.reseedTraffic`、4.2）。`?seed=N` 指定時は再生成しない。その後 `TrafficSim.reset()`（押され量・接触フラグ・ニアミス状態を初期化）。
+3. `Boost.reset()`、`MiniTurbo.reset()`、`NearMiss.reset()`、`Gates.reset()`、`Damage.reset()`（HP=2）、`Airborne.reset()`、`WallPin.reset()`、`run.outcome = 'running'`。
+4. 通常プレイ（`?seed` 指定なし）は新しいランダムシードで一般車スケジュールを再生成（`RaceSim.reseedTraffic`、4.2）。暴走族の出現抽選もこのシードから行う（11.4）。`?seed=N` 指定時は再生成しない。その後 `TrafficSim.reset()`（押され量・接触フラグ・ニアミス状態を初期化）。
 5. `GhostRecorder.clear()`、`GhostPlayer.seek(0)`。
 6. `timeFx.reset()`、シェイク trauma=0、FOV キック=0、カメラを補間なしスナップ。
-7. パーティクル・スキッドマーク・アフターファイアを全消去。
+7. パーティクル・スキッドマーク・アフターファイア・ダメージ煙・破片・落下演出を全消去（車体の表示・姿勢も戻す）。
 8. 入力アナログ値ゼロ化（押しっぱなしのキーは保持）、`acc = 0`。
 9. オーディオ: ループ音のゲインを 30 ms で 0 へ、ワンショットは停止。
 10. HUD・ポップアップ・リザルト非表示、EventBus に `retry` を発行。
@@ -139,21 +143,26 @@
 ### 1.4 PLAYING の固定ステップ処理順序（1 ステップ = 1/120 s）
 ```
  1. input.sample(dt)                              // アナログ化（流用）
- 2. boost.mods(out mods)                           // capBonus·env, accel·env（3.7）
- 3. stepCar(car, input.drive, dt, TUNING, mods)    // 3.3 / 3.4
+ 2. boost.mods(out mods); mods.airborne = air.airborne            // capBonus·env, accel·env（3.7）／空中モード（11.2）
+ 3. stepCar(car, input.drive, dt, TUNING, mods)    // 3.3 / 3.4（空中は 11.2 の空中モード）
  4. tracker.update(car.x, car.z)                   // s, d, ψ, sU（2.5）
- 5. collideWalls(car, frame, track, TUNING, wallHit)            // 2.9
- 6. traffic.step(t + dt, dt)                       // 押され量の積分（4.3）
- 7. collideTraffic(car, traffic.nearby(sU), TUNING, hits)       // 4.7（押され量を traffic へ書き戻す）
- 8. tracker.update(car.x, car.z)                   // 押し出し後に再射影
- 9. miniTurbo.update(car, dt, wallHit.scraping)    // 解放→ boost.apply(MT[level]) と addSpeed（3.6）
-10. nearMiss.update(player, traffic, hits)         // → boost.nearMiss / miniTurbo.addCharge（4.6）
-11. gates.update(sU_prev, sU, d)                   // → boost.apply(GATE)（5.1）
-12. boost.update(dt)
-13. t += dt; run.elapsed = t; timing.update(sU_prev, sU, t_prev, t)   // CP・ゴール（5.2）
-14. wrongWay / stats 更新、ghostRecorder.step（4 ステップごと = 30 Hz）
+ 5. air.update(sU_prev, sU, frame, car, dt)        // 踏切・放物線・着地（11.2）→ boost.apply('land') 等
+ 6. collideWalls(car, frame, track, TUNING, wallHit, air)       // 2.9。危険区間の側・高欄越え中は無効、突破判定（11.3）
+ 7. courseOut.check(frame, air, wallHit)           // 11.3 → 成立で run.outcome = 'courseOut'、以降 9〜14 を省略
+ 8. traffic.step(t + dt, dt)                       // 押され量の積分（4.3）。暴走族を含む（11.4）
+ 9. collideTraffic(car, traffic.nearby(sU), TUNING, hits, air)  // 4.5（空中で車高より上なら判定しない、11.2）
+10. damage.update(hits, cars, dt)                  // 11.1 → HP 0 で run.outcome = 'crash'、以降 11〜16 を省略
+11. tracker.update(car.x, car.z)                   // 押し出し後に再射影
+12. miniTurbo.update(car, dt, wallHit.scraping)    // 解放→ boost.apply(MT[level]) と addSpeed（3.6）。空中はチャージ停止
+13. nearMiss.update(player, traffic, hits)         // → boost.nearMiss / miniTurbo.addCharge（4.4、暴走族は 11.4）
+14. wallPin.update(frame, wallHit, air, dt)        // ウォール・ニアピン（11.5）
+15. gates.update(sU_prev, sU, d, air.h)            // → boost.apply(GATE)（5.1）。空中は不発
+16. boost.update(dt)
+17. t += dt; run.elapsed = t; timing.update(sU_prev, sU, t_prev, t)   // CP・ゴール（5.2）。outcome 確定ステップでは計測しない
+18. wrongWay / stats 更新、ghostRecorder.step（4 ステップごと = 30 Hz）
 ```
-- 2〜12 のイベントは EventBus へ即時発行（購読側は軽量処理のみ。重い処理は次の `update` で行う）。
+- 2〜16 のイベントは EventBus へ即時発行（購読側は軽量処理のみ。重い処理は次の `update` で行う）。
+- `run.outcome` が `'crash'` / `'courseOut'` になったステップで `run.endTime = t`（そのステップの dt は加算しない）とし、PlayingState は同フレームの終わりに `WRECKED` へ遷移する。`WRECKED` 中の固定ステップは 11.1（クラッシュ後の滑走）／11.3（落下は見た目のみ）に従う。
 
 ### 1.5 イベント（`core/EventBus.ts`）
 
@@ -163,8 +172,14 @@
 | `driftStart` | `dir: -1\|1` | Audio, FX（ホップ） |
 | `driftLevel` | `level: 1\|2\|3` | HUD, Audio, FX（バースト） |
 | `driftEnd` | `reason: 'release'\|'cancel', level` | Audio, FX |
-| `boost` | `source: 'mt1'\|'mt2'\|'mt3'\|'gate'\|'nearMiss', dv` | Camera(FOV), FX(アフターファイア/スピードライン), Audio, HUD |
-| `nearMiss` | `tier: 'near'\|'close', combo, side: -1\|1, carId` | HUD, Audio |
+| `boost` | `source: 'mt1'\|'mt2'\|'mt3'\|'gate'\|'nearMiss'\|'land'\|'pin'\|'razor'\|'boso', dv` | Camera(FOV), FX(アフターファイア/スピードライン), Audio, HUD |
+| `nearMiss` | `tier: 'near'\|'close'\|'boso', combo, side: -1\|1, carId` | HUD, Audio |
+| `damage`（v1.1） | `hp, amount: 1\|2, cause: 'sedan'\|'van'\|'truck'\|'bosozoku', x, y, z` | HUD, FX(煙・火花), Camera, Audio |
+| `crash`（v1.1） | `cause, side` | TimeFx, HUD, FX, Camera, Audio |
+| `courseOut`（v1.1） | `kind: 'edge'\|'jump'\|'breach', side: -1\|1` | TimeFx, HUD, FX(落下), Camera, Audio |
+| `takeoff` / `land`（v1.1） | `vy` / `sev, clean: boolean` | Camera, FX, Audio, HUD |
+| `wallPin`（v1.1） | `phase: 'start'\|'award'\|'fail', tier?: 'near'\|'razor', side, inOut?: 'in'\|'out', len?` | HUD, Audio |
+| `bosozoku`（v1.1） | `phase: 'spawn'\|'spotted', pattern: 'snake'\|'trio'` | HUD, Audio |
 | `contact` | `kind: 'traffic'\|'wall', sev, x, y, z, carId?` | Camera(シェイク), FX(火花), Audio |
 | `scrape` | `on: boolean, side` | Audio, FX |
 | `checkpoint` | `index, time, delta: number\|null` | HUD, Audio |
@@ -193,6 +208,17 @@ interface ExtraLaneDef {            // 合流部の加速車線（路肩の外�
 
 interface GateDef { s: number; lane: number; lanes?: 1 | 2 }   // lanes=2 は lane と lane+1 を覆う
 
+interface JumpDef {                 // ジャンプ台（11.2）。斜路は全幅を覆う
+  s: number;                        // 踏切（リップ）位置
+  rampLength?: number;              // 斜路長（既定 JUMP_RAMP_LENGTH）
+  lipHeight?: number;               // リップ高さ m（既定 JUMP_LIP_HEIGHT）
+  angle?: number;                   // 発射角 deg（既定 JUMP_ANGLE）
+  drop?: number;                    // 段差: 着地側デッキの下がり量 m（既定 0、≤ JUMP_DROP_MAX）
+  fence?: boolean;                  // true = 高欄付き（空中でも壁判定あり＝飛び出さない）。既定 false
+}
+interface HazardDef { sStart: number; sEnd: number; side: 'left' | 'right' }   // ガードレール欠損の危険区間（11.3）
+interface BosozokuDef { sRange: [number, number] }                             // 暴走族と出会う s の範囲（11.4）
+
 interface CourseDef {
   id: string; version: number;      // version を上げると PB・ゴーストは無効化（5.6）
   name: string; subtitle: string; difficulty: 1 | 2 | 3;
@@ -205,6 +231,9 @@ interface CourseDef {
   goalS?: number;                   // sprint のみ（lap はゴール = 1 周 = L）
   checkpoints: number[];            // s 昇順、ゴールを含まない（2〜3 個）
   gates: GateDef[];
+  jumps?: JumpDef[];                // v1.1
+  hazards?: HazardDef[];            // v1.1
+  bosozoku?: BosozokuDef | null;    // v1.1。省略/null のコースでは自然出現しない
   traffic: TrafficDef;              // 4.2
   timeLimit: number;                // DNF 判定（初期 90 s）
   medals: { gold: number; silver: number; bronze: number };   // s（暫定。TASKS 4-12 で確定）
@@ -252,7 +281,8 @@ interface CourseDef {
 | `BANK_GAIN` | 7.0 rad·m（≒ 400 deg·m） | R=100 で 4° |
 | `BANK_MAX` | 6° | |
 | `PROJECT_BACK` / `PROJECT_FWD` | 15 m / 40 m | 射影の探索窓 |
-| `MIN_RADIUS` | 60 m | 2.8 |
+| `MIN_RADIUS` | 50 m | 2.8（v1.1 で 60→50。ヘアピンはデータ上 R55 以上とし、スプライン化の曲率ピークに 10% の余裕を残す） |
+| `HAIRPIN_MAX_RADIUS` / `HAIRPIN_MIN_ANGLE` | 75 m / 150° | この条件を満たす arc を「ヘアピン」とみなす（2.8-9, 11.5） |
 | `MAX_GRADE` | 0.08 | 2.8 |
 | `MAX_EDGE_SLOPE` | 0.08 | 壁が内側へ寄る勾配上限（2.8） |
 | `DECK_DS` | 2.0 m | デッキメッシュのリング間隔（8.5） |
@@ -278,12 +308,15 @@ interface CourseDef {
 - デッキ下端から地面（y=0）までは橋脚（8.5）。デッキ高さは 11〜27 m（コースデータ）。
 
 ### 2.8 コース妥当性ルール（`tests/courses.test.ts` で全コース検証）
-1. 最小曲率半径 `min(1/abs(kappa)) ≥ MIN_RADIUS (60 m)`（射影の一意性 `R > 最大abs(d) ≈ 12.2 m` を十分に満たす）。
+1. 最小曲率半径 `min(1/abs(kappa)) ≥ MIN_RADIUS (50 m)`（射影の一意性 `R > 最大abs(d) ≈ 12.2 m` を十分に満たす。180° ヘアピンでも往路と復路は 2R ≥ 110 m 離れ、射影窓 15/40 m より十分広い）。
 2. 最大勾配 `abs(grade) ≤ MAX_GRADE (0.08)`（smoothstep のピークは平均の 1.5 倍になる点に注意）。
 3. 壁の内側への寄り: `abs(d wall / ds) ≤ MAX_EDGE_SLOPE`（外側への段差は可）。
 4. lap: 閉合誤差 < 0.01 m・累積ヨー ±360°。sprint: `goalS + 200 ≤ L`（ゴール後の減速区間）。
 5. コース上で **弧長差 550 m 以上離れた2点の水平距離 ≥ 100 m**（自己交差・射影取り違え防止、ビル配置スペース確保）。
 6. `checkpoints` は昇順で `startS < cp < goal`、ゲートの `lane` は有効車線、`s` はコース範囲内。
+7. **ジャンプ**（v1.1）: `[s − rampLength − 20, s + JUMP_CLEAR_AFTER (110 m)]` が直線（`abs(kappa) ≤ 1/1000`）。この範囲に extraLanes・危険区間・スタート（`startS ± 50`）が重ならない。ゲートは踏切の `JUMP_GATE_LEAD (40 m)` 以上手前、または着地域の後（`s + JUMP_CLEAR_AFTER` 以降）。`drop ≤ JUMP_DROP_MAX`、lap コースでは `drop = 0`。
+8. **危険区間**（v1.1）: 長さ 40〜120 m、1 コース 2 か所まで。`[sStart − 50, sEnd]` の曲率半径 ≥ 80 m。`[sStart, sEnd]` がカーブ中なら `side` は **アウト側**（右カーブ κ<0 なら `'left'`）。extraLanes・ジャンプ・ゲート・`startS`／`goalS` ±50 m と重ならない。直前のヘアピン終端から 100 m 以上離す。
+9. **ヘアピン**（v1.1）: `R ≤ HAIRPIN_MAX_RADIUS` かつ `abs(angle) ≥ HAIRPIN_MIN_ANGLE` の arc は `R ≥ 55`、直前 100 m が直線または R ≥ 150 の緩いカーブ（減速区間が見通せる）。PathSeg 単位で検証する。
 
 ### 2.9 ガードレール判定と応答（`physics/WallCollision.ts`）
 ```
@@ -305,6 +338,7 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 ```
 - 目安: 50 m/s・10°で擦ると `vn ≈ 8.7, sev ≈ 0.72` → 速度 約 −16%（42 m/s）、向きは壁と平行へ 43% 寄る。**完全停止しない**。
 - 端部（sprint のみ）: `s < 1` または `s > L − 1` は接線方向の壁として同じ式で押し戻す。
+- **v1.1 追加**（詳細は 11.3）: (1) 危険区間（`HazardDef`）の側は壁を判定しない（`Track.hasWall(s, side)`）。(2) 空中で高欄を越える高さにいる間は左右とも判定しない（11.2）。(3) 反射の前に **突破判定**: 地上で `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED` なら `out.breach = true` として反射・押し戻しを行わない（→ コースアウト）。`WallHit` に `breach: boolean` と `gap: number`（11.5 用、壁までの余白）を追加。
 
 | パラメータ（`config/tuning.ts`） | 値 |
 |---|---|
@@ -314,6 +348,8 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 | `WALL_FULL_IMPACT` | 12 m/s |
 | `WALL_DRIFT_CANCEL_SEV` | 0.5 |
 | `WALL_SCRAPE_MIN_SPEED` | 5 m/s |
+| `WALL_BREACH_IMPACT` / `WALL_BREACH_MIN_SPEED`（v1.1） | 30 m/s / 48 m/s |
+| `WALL_BREACH_ENABLED`（v1.1） | true（lil-gui「コースアウト無効」で false） |
 
 ### 2.10 逆走判定
 - `v_track = v·t(s)` が `−2 m/s` 未満の状態が 1.0 s 続いたら `wrongWay(on)`、`+2 m/s` を超えたら `wrongWay(off)`。タイマーは止めない。
@@ -501,6 +537,10 @@ driftEnd == 'cancel':                    C=0（driftEnd(cancel)、小さな煙�
 | `gate` | BOOST! | +6.0 m/s | 1.5 s | 0.28 | 24 m/s² |
 | `nearMiss`（near） | NEAR MISS! | +1.5 m/s | 0.6 s | 0.06 | 8 m/s² |
 | `nearMiss`（close） | CLOSE CALL!! | +2.5 m/s | 0.9 s | 0.10 | 10 m/s² |
+| `land`（v1.1） | NICE LANDING! | +3.0 m/s | 0.8 s | 0.10 | 14 m/s² |
+| `pin`（v1.1） | NEAR PIN! | +2.0 m/s | 0.8 s | 0.08 | 10 m/s² |
+| `razor`（v1.1） | RAZOR PIN!! | +3.5 m/s | 1.2 s | 0.12 | 14 m/s² |
+| `boso`（v1.1） | BOSOZOKU NEAR MISS!! | +7.0 m/s | 2.5 s | 0.30 | 26 m/s² |
 
 **合成ルール**（加算で青天井にならないこと）
 ```
@@ -541,6 +581,7 @@ mods: capBonus·env, accel·env
 - **マルチタッチ**: Pointer Events を `pointerId` ごとに `TouchRouter` で追跡（左手ステア＋右手 DRIFT の同時押し・DRIFT だけ離す、が独立に成立）。押下時に `setPointerCapture` し、ボタン外へ指がずれても離すまで押下扱い。
 - **押しっぱなし防止**: `pointerup` / `pointercancel` / `lostpointercapture`、window `blur`、`visibilitychange`（hidden）、リトライ、FINISH / RESULT への遷移で全タッチボタンを解放。
 - **オートアクセル**: タッチ UI 有効かつ設定 ON（既定 ON）のとき、**PLAYING 中のみ** throttle 目標を 1 とする。ブレーキ（タッチ／キーボード）押下中は解除。READY / FINISH / RESULT では無効。
+- **WRECKED（v1.1）**: ドライブ用パッドを隠し、**画面のどこをタップ／クリックしても即リトライ**（WRECKED に入った **後に** `pointerdown` した指の `pointerup` で発火。走行中から押しっぱなしの指を離しただけでは発火しない。さらに入ってから `WRECK_TAP_GUARD` = 0.25 s 以内の押下は無視）。↺ ボタンも有効。
 - **ドライブ用パッド**（ステア・DRIFT・BRAKE）は READY / PLAYING のみ表示。リザルトの「↺ リトライ [R]」「次のコース ▶ [Enter]」はタップ／クリック可能（キー操作も維持）。
 - **誤操作防止**: viewport `maximum-scale=1.0, user-scalable=no, viewport-fit=cover`。全体に `touch-action: none` / `user-select: none` / `-webkit-touch-callout: none`、`touchmove`・`gesturestart`・`dblclick`・ボタン上の `contextmenu` を preventDefault。
 - **縦画面**: タッチ UI 表示中に縦向きなら「横向きでのプレイがおすすめです」を 6 s 表示して消す（遊ぶことはできる）。MT ゲージをパッドの上へ逃がす。
@@ -556,6 +597,7 @@ mods: capBonus·env, accel·env
 | `sedan` | 4.4×1.8×1.4 m | `proceduralCar` の塗装違い | 既定 |
 | `van` | 4.8×1.95×1.9 m | `proceduralCar` を縦に伸ばした派生（屋根を高く） | 非トラックの 25% |
 | `truck` | 8.5×2.4×3.2 m | 新規 `proceduralTruck`（キャブ＋荷台箱） | 車線ごとの比率 |
+| `bosozoku`（v1.1） | 4.4×1.8×1.3 m | `proceduralBosozoku`（セダン派生・ネオン・ハザード） | レア遭遇のみ（11.4）。蛇行する時間関数、接触で即クラッシュ |
 - 塗装は `PALETTE.trafficPaints`（白・イエロー・スカイブルー・明るいオレンジ・ミント・ラベンダー）。暗いアスファルトに対し高コントラストな明色のみ（濃紺・黒・ダークグレーは使わない）。赤はプレイヤー専用で使わない。トラックの荷台は白、シャシー・バンパー類は濃色でメリハリを付ける。
 - 視認性（`TrafficView`、パラメータは `TRAFFIC_VIEW`）: 全車種のリアに大きめの非照明（`MeshBasicMaterial`）高輝度赤テールランプ（幅 = 車幅 × 0.3、高さ 0.24 m。トラックは荷台扉＋上端コーナーマーカー、バンはハイマウント付き）。ウインカーは 0.34×0.2 m の明るいオレンジ。車体直下にフットプリント＋0.35 m の濃い接地影板（不透明度 0.55）。いずれも車種ごとの InstancedMesh に含め、描画は合計 ~28 draw calls 固定。
 - 衝突箱 = L×W の OBB。
@@ -644,6 +686,7 @@ zone = (CAR_LENGTH + L_j)/2 + NEAR_MISS_LONG_MARGIN
 | `NEAR_MISS_DRIFT_CHARGE` | 0.4 |
 | `NEAR_MISS_REARM` | 8 m |
 - 2 台の間を同時に抜けると 2 回発生する（コンボ ×2）。SE の多重再生は 0.08 s 以内をまとめる（7章）。
+- v1.1: 暴走族は専用の閾値・報酬（tier `'boso'`、11.4）。ウォール・ニアピン（11.5）は同じ `combo` / `lastNearMiss` を共有する。空中で一般車の真上を未接触で飛び越えた場合は gap < 0 となり `close` として扱う（11.2）。
 - ドリフト角が大きいほど `e_d` が大きくなり、同じ横位置でもニアミスになりやすい（ドリフトですり抜けると気持ちいい）。
 
 ### 4.5 接触応答（`physics/Collision.ts: collideCarMoving`）
@@ -706,6 +749,7 @@ ignore_j > 0 または impact < CONTACT_SPEED:
 - ゴール: sprint は `goalS`、lap は `L`（`startS = 0`）を `sU` が超えた時刻。
 - 内部は ms 整数 `Math.round(t·1000)` で保存・比較（NEW RECORD は `time_ms < best_ms`）。
 - `RunSession`: `elapsed, splits_ms[], cpIndex, finished, dnf, maxSpeed, driftCount, mtCount[3], nearMissCount, maxCombo, gatesHit, contactsTraffic, contactsWall, wrongWayTime`。
+- v1.1 追加: `outcome: 'running'|'goal'|'dnf'|'crash'|'courseOut'`、`endTime`、`hp`、`damageTaken`、`jumps`、`cleanLandings`、`maxAirTime`、`wallPins`、`razorPins`、`bosozokuMet`、`bosozokuNearMiss`。`crash` / `courseOut` は PB・スプリット・ゴースト・メダルを保存しない（`plays` は加算する）。
 
 ### 5.3 区間差分
 - 比較対象: **PB 走行のスプリット** `best.splits_ms[i]`（ゴールを含む）。
@@ -718,7 +762,7 @@ ignore_j > 0 または impact < CONTACT_SPEED:
 - コースデータの `medals`（gold/silver/bronze、s）より速ければ獲得。初期値は 8章（暫定、TASKS 4-12 のプレイテストで確定）。
 
 ### 5.5 ゴースト（`gameplay/Ghost.ts`、Phase 4）
-- 記録: PLAYING 中、4 ステップごと（30 Hz、ゲーム時間）に `x, y, z, θ, sU`（Float32）＋ `flags`（Uint8: bit0 drifting, bit1 brake, bit2–3 MT段階, bit4 boost中）を追記。50 s で 1,500 サンプル ≈ 31.5 KB。
+- 記録: PLAYING 中、4 ステップごと（30 Hz、ゲーム時間）に `x, y, z, θ, sU`（Float32）＋ `flags`（Uint8: bit0 drifting, bit1 brake, bit2–3 MT段階, bit4 boost中, bit5 airborne（v1.1））を追記。`y` は斜路高さ・段差・空中高さ `h` を含めた描画用の値（11.2）なので、ゴーストもジャンプを再現する。50 s で 1,500 サンプル ≈ 31.5 KB。
 - 保存: PB 更新時のみ。バイナリ（ヘッダ: magic `'HDAG'`, version, courseId, courseVersion, sampleRate, count）→ base64 → localStorage。
 - 再生: `t_render` で隣接サンプルを線形補間（θ は最短角）。PLAYING 中のみ表示・ゴールした時点のサンプルで停止。半透明（opacity 0.35）・水色（`#7fd6ff`）の同型車体、衝突なし、自車と 3 m 以内では opacity を 0.15 に下げる。flags でブレーキランプとドリフト火花（簡易）を再現。
 - ライブ差分: `ghostDelta = t − ghost.timeAt(sU)`（ゴーストが `sU` に達した時刻。`sU` はサンプル内で単調化してから二分探索）。HUD に 10 Hz で更新。
@@ -750,7 +794,7 @@ look = s + max(25, v·AP_LOOKAHEAD_TIME)
 vT   = min(AP_CRUISE, sqrt(GRIP_LAT_ACCEL·AP_GRIP_MARGIN / max(κmax, 1e-4)))
 sprint: vT = min(vT, sqrt(2·AP_STOP_DECEL·max(0, L − AP_STOP_MARGIN − s)))   // 減速区間の端で止まる
 throttle = v < vT − 1 ? 1 : 0;  brake = v > vT + 2 ? clamp01((v − vT)/8) : 0
-targetLane: 既定 = 現在の車線。traffic 回避 ON のときは前方 AP_AVOID_DIST 以内に車がいる車線を避け、
+targetLane: 既定 = 現在の車線。traffic 回避 ON のときは前方 AP_AVOID_DIST 以内に車がいる車線を避け（暴走族は蛇行帯の 2 車線を占有とみなす、11.4）、
             空いている隣接車線のうち最も前方が空いている方（同点は左）。隣接車線は AP_SIDE_CLEAR 後方までの
             並走車を「空き 0」とみなし、前方の空きが AP_SWITCH_MIN_GAP 未満なら移らない。
             車線変更中（ウインカー点滅〜完了）の一般車は移動元・移動先の両車線に居るとみなす
@@ -773,6 +817,7 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | `AP_FOLLOW_LAT` / `AP_FOLLOW_GAP` / `AP_FOLLOW_K` | 2.4 m / 14 m / 0.6 1/s |
 | `AP_LAT_TAU` | 0.9 s |
 | `AP_STOP_MARGIN` / `AP_STOP_DECEL` | 15 m / 6 m/s² |
+- v1.1: ヘアピンは上の曲率先読みでそのまま減速する（R60 で vT ≈ 29 m/s）。ジャンプ踏切の `AP_JUMP_ALIGN_DIST (60 m)` 手前からは車線変更を禁止し `ψdes = 0`（真っすぐ踏み切る）。空中は入力が効かないので出力は不問。危険区間は車線中心走行で自然に回避される。ボットはウォール・ニアピンや暴走族のニアミスを狙わない（安全側）。E2E の合格条件に「ダメージ 0・コースアウト 0」を加える（10.5）。
 
 ---
 
@@ -805,6 +850,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 |---|---|
 | `FOV_BASE` / `FOV_SPEED` / `FOV_BOOST` / `FOV_DRIFT` / `FOV_MAX` | 62 / 14 / 9 / 3 / 92 |
 | `KICK`（mt1/mt2/mt3/gate/nearMiss） | 3 / 5 / 8 / 10 / 2 |
+| `KICK`（v1.1: land/pin/razor/boso） | 4 / 3 / 5 / 12（`FOV_MAX` は 92 のまま） |
 | `KICK_TAU` / `FOV_RATE` | 0.35 s / 6 1/s |
 | `DOLLY_BOOST` | 1.2 m |
 
@@ -818,6 +864,8 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | 壁擦り中 | `max(trauma, 0.15)` |
 | ゲート / mt3 / mt2 | +0.25 / +0.15 / +0.08 |
 | 高速微振動 | `max(trauma, 0.06·clamp01((v − 50)/15))` |
+| v1.1: ダメージ / クラッシュ / コースアウト / 突破 | +0.5 / +0.9 / +0.6 / +0.8 |
+| v1.1: 着地 | +0.15 + 0.35·landSev |
 | パラメータ | `SHAKE_MAX_OFFSET 0.25 m`、`SHAKE_MAX_ROT 1.5°`、`SHAKE_FREQ 25 Hz`、`SHAKE_DECAY 1.6 /s` |
 
 ### 6.4 スピードライン（`render/fx/SpeedLines.ts`）
@@ -861,8 +909,9 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - 照明・フォグ（`config/lighting.ts` 変更）: `fogNear 150` / `fogFar 650`、`skyRadius 1000`、影は車追従の固定範囲 `shadowHalf 45 m`（`fitStage` 廃止）。
 
 ### 6.10 TimeFx
-- PLAYING 中は常に timeScale = 1（タイムの公平性のため）。
+- PLAYING 中は常に timeScale = 1（タイムの公平性のため）。ジャンプ中もスローにしない。
 - FINISH で NEW RECORD のとき: 実時間 0.5 s だけ timeScale 0.4 → 0.3 s で 1.0 へ戻す。
+- WRECKED（v1.1、計測終了後なので公平性に影響しない）: crash は実時間 0.7 s だけ 0.3 → 0.3 s で 1.0、courseOut は 0.5 s だけ 0.5 → 0.3 s で 1.0。
 - PAUSED（P4）: 0。
 
 ---
@@ -895,6 +944,12 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | ドリフト消失 | ノイズ → highpass 1500 Hz / 0.12 s（0.1） | `driftEnd(cancel)` |
 | ゴール | triangle C5-E5-G5-C6（各 90 ms）→ 和音 0.8 s。NEW RECORD は 1 オクターブ上のアルペジオを追加 | `goal` |
 | 逆走 | square 110 Hz 200 ms ×2 | `wrongWay(on)` |
+| ダメージ（v1.1） | 一般車接触 SE ×1.3 ＋ 警告ビープ（square 880→660 Hz 各 90 ms, 0.1） | `damage` |
+| クラッシュ（v1.1） | ノイズ → lowpass 1200→200 Hz / 0.9 s（0.6）＋ 金属音 3 連（square 150/223/310 Hz, 0/60/140 ms）＋ ガラス（ノイズ highpass 5000 Hz / 0.25 s, 0.15）。エンジン・ループ音は 0.2 s で停止 | `crash` |
+| 踏切 / 着地（v1.1） | 踏切: 上昇ウーッシュ（ノイズ bandpass 500→1800 Hz / 0.3 s, 0.15）、空中はエンジン rpm を +0.15（空転感）／ 着地: sine サンプ 90→40 Hz / 0.2 s（`0.3 + 0.4·sev`）＋ ノイズ lowpass 600 Hz / 0.1 s。clean は「キラッ」（ゲートと同じ）を追加 | `takeoff` / `land` |
+| コースアウト（v1.1） | 下降ホイッスル（sine 1400→300 Hz / 1.0 s, 0.1）→ 遠い衝突（ノイズ lowpass 300 Hz / 0.4 s, 0.25、1.1 s 遅延）。breach は壁衝突 SE（sev=1）を先に鳴らす | `courseOut` |
+| ウォール・ニアピン（v1.1） | active 中: ノイズ → bandpass 4000 Hz Q 8、gain `0.08·(1 − g/PIN_GAP)`、壁側へパン ／ award: キン（sine 2637+3136 Hz / 0.15 s, 0.1）＋ ニアミスのディン（コンボ音程共有） | `wallPin` |
+| 暴走族（v1.1） | 排気ループ: sawtooth 70 Hz ＋ ノイズ lowpass 400 Hz（距離減衰 `1/(1 + Δs/30)`、パン）／ ホーン: square 5 音のメロディ（各 0.12 s, 0.08、半音階の上下）を 3〜5 s ごと（t から決定論的に）、200 m 以内のみ ／ 発見時: 警告チャイム（triangle 1319→1047 Hz ×2） | `bosozoku` / 常時 |
 - FINISH のスロー中は、エンジン周波数に `timeScale^0.5` を乗算し、master に lowpass（cutoff 2000 Hz）を一時挿入。
 
 ---
@@ -906,9 +961,10 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | # | id | 名称 | 種別 | 車線 | 全長 L | 計測距離 | 想定タイム（上手い〜初心者） | 解放 |
 |---|---|---|---|---|---|---|---|---|
 | 1 | `bayside` | ベイサイド・ハイウェイ（入門） | sprint | 3 | 2734 m | 2480 m（30→2510） | 50〜62 s | Phase 1 |
-| 2 | `midtown` | ミッドタウン・ループ（中級・カーブ連続） | lap | 3 | 1788 m | 1788 m | 40〜47 s | Phase 4 |
-| 3 | `skyline` | スカイライン・ジャンクション（上級） | sprint | 4 | 2236 m | 1956 m（30→1986） | 43〜51 s | Phase 4 |
-- 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。3 コースとも弧長差 550 m 以上の区間同士は約 300 m 以上離れている（bayside v2 は最小約 298 m。2.8-5 を満たす）。
+| 2 | `midtown` | ミッドタウン・ループ（中級・ヘアピン＆シケイン） | lap | 3 | 1763 m | 1763 m | 42〜50 s（暫定） | Phase 4 |
+| 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆ジャンプ） | sprint | 4 | 2483 m | 2240 m（30→2270） | 50〜60 s（暫定） | Phase 4 |
+- 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。弧長差 550 m 以上の区間同士の最小水平距離は bayside v2 ≈ 298 m、midtown v2 ≈ 132 m（2 つのヘアピンの往復路）、skyline v2 ≈ 150 m（JCT ヘアピン前後）で、いずれも 2.8-5（≥ 100 m）を満たす。
+- v1.1 の新要素の配置: midtown = ヘアピン ×2・シケイン・高欄付きジャンプ ×1・危険区間 ×1、skyline = JCT ヘアピン ×1・シケイン・段差ジャンプ（高欄なし、ゲート直後）×1・危険区間 ×1。bayside は形状を変えず（PB 維持）、耐久・突破・ニアピン・暴走族のみ適用（任意の v3 調整案は 8.2 末尾）。
 
 ### 8.2 ベイサイド・ハイウェイ（入門）
 - 狙い: R90〜125 の中速コーナー（90〜135°）と切り返しの S 字 2 か所でドリフトとミニターボを覚える。主要コーナーはすべて全開グリップの限界半径（50² / GRIP_LAT_ACCEL ≈ 156 m）より小さく、**グリップ全開ではアウトの壁に膨らみ、タイトドリフト（DRIFT_ALAT_TIGHT 26 m/s²）＋ MT でインを抜けると速い**曲率バランス。中盤の 135° 右で Lv3 を狙える。合流部で幅を使ったすり抜けを体験。
@@ -945,25 +1001,31 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   | 2 | 28 m/s | [200, 300] | 0 |
 - `medals`（暫定）: gold 52.00 / silver 57.00 / bronze 66.00（Autopilot ボット＝グリップのみ・ドリフト無しで 64.9 s、壁接触 0。グリップ全開（減速なし）では主要 5 コーナーで計 20 回壁接触）
 - `scenery`: seed 11、デッキ高 14〜18 m、前列ビル密度 0.9。海は自動配置（8.5。bayside はスタート直線の左＝+X 側）
+- v1.1: `bosozoku { sRange: [700, 2000] }`。`jumps` / `hazards` なし（形状・version 2 のまま）。
+- **v3 調整案（任意・要ユーザー確認。採用時は `version 3` で PB・ゴースト破棄）**: (a) 最終直線に高欄付きキッカー `{ s: 2340, fence: true }`（ゴール 2510 の手前で着地＝入門向けの見せ場）。(b) 最終キンク（#16 右 R170）のアウト＝左に危険区間 `{ sStart: 2200, sEnd: 2280, side: 'left' }`。(c) ヘアピンは入れない（入門コースの R90〜125 構成を維持）。
 
-### 8.3 ミッドタウン・ループ（中級・カーブ連続）
-- 狙い: R70〜90 のきついカーブとシケインが続き、ブレーキ・タイトドリフト・切り返しの判断が問われる。周回なので同じ区間を詰めていく楽しさ。
-- **点対称の半周を 2 回繰り返して閉合**（下表 ×2。後半は始点 s + 894）。`origin { x:0, y:16, z:0, heading:0 }`、`lanes 3`、`startS 0`、`startLane 1`、`timeLimit 90`
+### 8.3 ミッドタウン・ループ（中級・ヘアピン＆シケイン、v2）
+- 狙い: 都心環状線の **180° ヘアピン（R60）×2** と連続シケイン・S 字で、ブレーキ・タイトドリフト・切り返しの判断が問われる。ヘアピンは全開グリップ限界（R60 で約 31 m/s = 111 km/h、タイトドリフトで約 39.5 m/s）を大きく下回るため、手前の上り直線で減速＋ドリフト進入 → 出口の MT・ゲートで取り返す。周回なので同じ区間を詰めていく楽しさ。
+- **点対称の半周を 2 回繰り返して閉合**（下表 ×2。後半は始点 s + 881.4。半周の累積ヨーが −180° なので自動的に閉じる）。`origin { x:0, y:16, z:0, heading:0 }`、`lanes 3`、`startS 0`、`startLane 1`、`timeLimit 90`
+- v1 レイアウト（R70 最小・L 1788 m）は未実装のまま廃止（TASKS 4-4 は v2 で実装）。
 
 | # | セグメント | 始点 s（前半） | 備考 |
 |---|---|---|---|
-| 1 | straight 180 | 0 | スタート/フィニッシュ直線 |
-| 2 | arc R120 −30° | 180 | シケイン（左） |
-| 3 | arc R120 +30° | 243 | シケイン（右） |
-| 4 | straight 100, rise +5 | 306 | 上り |
-| 5 | arc R90 +90° | 406 | |
-| 6 | straight 80 | 547 | |
-| 7 | arc R70 +60° | 627 | 最もきつい（要減速 or タイト） |
-| 8 | arc R150 −30° | 700 | 切り返し |
-| 9 | arc R110 +60°, rise −5 | 779 | 下り |
-- 半周 894.1 m、L = 1788.1 m、累積ヨー −360°（右回り）、閉合誤差 0。
+| 1 | straight 160 | 0 | スタート/フィニッシュ直線（後半はジャンプ） |
+| 2 | arc R110 −35° | 160 | シケイン（左） |
+| 3 | arc R110 +35° | 227 | シケイン（右）切り返し |
+| 4 | straight 100, rise +5 | 294 | 上り・ヘアピン手前の減速区間（ブレーキングボード 150/100/50 m） |
+| 5 | arc R60 +180°（右） | 394 | **ヘアピン**（目玉） |
+| 6 | straight 70 | 583 | 立ち上がり → ゲート |
+| 7 | arc R90 −60° | 653 | S 字（左） |
+| 8 | arc R90 +60°, rise −5 | 747 | S 字（右）・下り。前半のみアウト（左）が危険区間 |
+| 9 | straight 40 | 841 | （次の半周の #1 と合わせて 200 m の直線） |
+- 半周 881.4 m、L = 1762.8 m、累積ヨー −360°（右回り）、閉合誤差 0。最大勾配 0.080（#8 の下り。上限ちょうどのため、スプライン検証で超える場合は rise を −4.8 にする）。
 - `checkpoints [600, 1200]`（ゴール = 1 周）
-- `gates`: `{ s:310, lane:2 }`（シケイン出口のイン）、`{ s:705, lane:2 }`（R70 出口のイン）、`{ s:1215, lane:0 }`（後半シケイン出口・遅い車線）、`{ s:1600, lane:1 }`
+- `gates`: `{ s:300, lane:1 }`（シケイン出口の直線中央・入門）、`{ s:590, lane:2 }`（ヘアピン 1 出口のイン）、`{ s:1182, lane:0 }`（後半シケイン出口・遅い車線）、`{ s:1470, lane:2 }`（ヘアピン 2 出口のイン）
+- `jumps`: `{ s:930, fence:true }`（後半の S/F 直線上の高欄付きキッカー。46 m/s で約 53 m 飛び、シケイン手前で着地）
+- `hazards`: `{ sStart:760, sEnd:840, side:'left' }`（前半 S 字・右カーブのアウト。工事区間の仮設）
+- `bosozoku`: `{ sRange: [250, 1500] }`
 - `traffic`: seed 202、`laneChangeProb 0.2`
 
   | lane | speed | meet | truckRatio |
@@ -971,12 +1033,13 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   | 0 | 19 m/s | [90, 150] | 0.25 |
   | 1 | 23 m/s | [110, 170] | 0.1 |
   | 2 | 27 m/s | [140, 220] | 0 |
-- `medals`（暫定）: gold 39.50 / silver 42.50 / bronze 47.00
+- `medals`（暫定）: gold 42.50 / silver 46.00 / bronze 51.00（ヘアピン追加で v1 比 +3 s 程度。TASKS 4-12 で確定）
 - `scenery`: seed 22、デッキ高 16〜21 m、ビル密度 1.0（高層多め＝最も「谷間」感が強い）
 
-### 8.4 スカイライン・ジャンクション（上級）
-- 狙い: 4 車線・高密度トラフィック・2 箇所の合流・大きな起伏。長い右スイーパーで Lv3 → ゲート、S 字の連続で切り返し。
-- `origin { x:0, y:14, z:0, heading:0 }`、`lanes 4`、`startS 30`、`startLane 1`、`goalS 1986`、`timeLimit 100`
+### 8.4 スカイライン・ジャンクション（上級、v2）
+- 狙い: 4 車線・高密度トラフィック・2 箇所の合流・大きな起伏。長い右スイーパーで Lv3 → ゲート → 下りで **JCT の 180° ヘアピン（R65、左）** へフルブレーキ進入 → 立ち上がりで右合流 → シケイン（アウトに危険区間）→ 最終右の出口ゲートから **段差ジャンプ（高欄なし）** でゴールへ飛び込む。
+- `origin { x:0, y:14, z:0, heading:0 }`、`lanes 4`、`startS 30`、`startLane 1`、`goalS 2270`、`timeLimit 110`
+- v1 レイアウト（L 2236 m）は未実装のまま廃止（TASKS 4-5 は v2 で実装）。#1〜#8 は v1 と同一。
 
 | # | セグメント | 始点 s | 備考 |
 |---|---|---|---|
@@ -988,16 +1051,21 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | 6 | arc R80 −70° | 633 | S 字（左）→ G2 |
 | 7 | straight 200, rise +6 | 731 | 左合流 |
 | 8 | arc R140 +100° | 931 | 長い右スイーパー（Lv3）→ G3・CP2 |
-| 9 | straight 160, rise −8 | 1175 | 下り |
-| 10 | arc R90 −50° | 1335 | |
-| 11 | arc R180 +25° | 1414 | |
-| 12 | straight 180, rise −8 | 1493 | 右合流・CP3 |
-| 13 | arc R110 −80° | 1673 | 最終左 → G4 |
-| 14 | straight 410 | 1826 | ゴール 1986、以降は減速区間 |
-- 標高: 14 → 21 → 27 → 19 → 11 m（ピーク勾配 7.5%）
-- `extraLanes`: `{ side:'left', sStart:760, sTaper:860, sEnd:940 }`、`{ side:'right', sStart:1500, sTaper:1580, sEnd:1660 }`
-- `checkpoints [530, 1180, 1660]`
-- `gates`: `{ s:400, lane:0 }`、`{ s:736, lane:0 }`、`{ s:1180, lane:3 }`、`{ s:1830, lane:0, lanes:2 }`
+| 9 | straight 180, rise −8 | 1175 | 下り・ヘアピン手前の減速区間（ブレーキングボード 150/100/50 m） |
+| 10 | arc R65 −180°（左） | 1355 | **JCT ヘアピン**（目玉。グリップ限界 約 32 m/s、タイトドリフト 約 41 m/s） |
+| 11 | straight 100 | 1560 | 立ち上がり → G4・右合流 |
+| 12 | arc R100 +40° | 1660 | シケイン（右） |
+| 13 | arc R100 −40° | 1730 | シケイン（左）切り返し。アウト（右）が危険区間 |
+| 14 | straight 120, rise −6 | 1799 | 下り・CP3 |
+| 15 | arc R110 +80° | 1919 | 最終右 → G5 |
+| 16 | straight 410 | 2073 | G5 → 段差ジャンプ（踏切 2170）→ ゴール 2270、以降は減速区間 |
+- L = 2482.9 m。標高: 14 → 21 → 27 → 19 → 13 m（ピーク勾配 7.5%）
+- `extraLanes`: `{ side:'left', sStart:760, sTaper:860, sEnd:940 }`、`{ side:'right', sStart:1565, sTaper:1610, sEnd:1658 }`（ヘアピン出口の JCT 合流）
+- `checkpoints [530, 1170, 1700]`
+- `gates`: `{ s:400, lane:0 }`、`{ s:736, lane:0 }`、`{ s:1180, lane:3 }`、`{ s:1566, lane:0, lanes:2 }`（ヘアピン出口のイン）、`{ s:2090, lane:2, lanes:2 }`（最終右出口のイン → ジャンプ）
+- `jumps`: `{ s:2170, drop:1.5 }`（高欄なし。ゲート直後 64 m/s なら約 105 m 飛んでゴールライン付近に着地。斜めに踏み切ると高欄を越えて COURSE OUT）
+- `hazards`: `{ sStart:1735, sEnd:1815, side:'right' }`
+- `bosozoku`: `{ sRange: [600, 1900] }`
 - `traffic`: seed 303、`laneChangeProb 0.25`
 
   | lane | speed | meet | truckRatio |
@@ -1006,7 +1074,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   | 1 | 22 m/s | [80, 130] | 0.15 |
   | 2 | 26 m/s | [100, 150] | 0.05 |
   | 3 | 30 m/s | [120, 180] | 0 |
-- `medals`（暫定）: gold 43.00 / silver 46.50 / bronze 51.00
+- `medals`（暫定）: gold 50.00 / silver 54.00 / bronze 60.00（計測距離 2240 m・ヘアピン込み。TASKS 4-12 で確定）
 - `scenery`: seed 33、デッキ高 11〜27 m、後列は超高層（skyscraper）中心
 
 ### 8.5 景観生成
@@ -1017,6 +1085,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - カーブ矢印板: R < 160 m の区間で外側パラペットに 12 m ごと（0.8×0.8 m、黄地に黒の山形、Canvas テクスチャ）。
 - スタート/ゴールライン: 市松模様の帯（幅 2 m）＋頭上ゲート（`START` / `GOAL` パネル）。チェックポイント: 頭上ガントリー（`CP1` パネル、通過時に 0.3 s 発光）。
 - 合流ランプ（装飾）: `sStart` の手前 120 m から外側斜め下に伸びるランプ道路（衝突なし）。
+- v1.1: ジャンプ台・段差（11.2）、危険区間（パラペット欠損・赤白ポール・点滅標識、11.3）、ヘアピン予告看板・ブレーキングボード・縁石（11.5）を同じチャンクに bake する（点滅・発光部のみ別メッシュ）。
 
 **沿道・地上（Kenney GLB を `config/cityAssets.ts` に追加）**
 
@@ -1086,6 +1155,10 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | 進行度バー | 左上 | 横バー、CP の目盛り、自車（赤）とゴースト（水色）のマーカー。`sU / goal` |
 | スピード | 右下 | km/h 整数の大きな数字＋円弧ゲージ（CSS conic-gradient、0〜270 km/h）。ブースト中はシアンに発光 |
 | ブーストゲージ | スピード下 | 残り時間 `remaining / BOOST_MAX_TIME` のバー。フェード中は点滅 |
+| 耐久 HP（v1.1） | スピード上 | `HP ▮▮`（2 セグメント）。被弾で該当セグメントが赤く点滅して消え、HP 1 の間は残り 1 本が赤橙で 1 Hz 脈動＋画面四隅に赤いビネット（不透明度 0.25 で脈動） |
+| ニアピン（v1.1） | 壁側の画面端 | ウォール・ニアピン active 中のみ、縦長ゲージ（余白 g: PIN_GAP=緑 → PIN_RAZOR_GAP=赤）と `PIN 23m`（距離カウンタ）。11.5 |
+| 暴走族警告（v1.1） | 中央上 | `⚠ BOSOZOKU!` マゼンタ点滅 2 s（11.4） |
+| WRECKED（v1.1） | 中央 | `CRASH!`（赤）/ `COURSE OUT!`（橙）を拡大→小刻みに揺れて定着、下段に `[R] / タップでリトライ`。タイム・PB 差は出さない |
 | ミニターボゲージ | 下中央 | 3 セグメント（青/橙/紫）。各セグメントは段階内の充填率で満ちる。ドリフト中のみ表示、段階アップ時にフラッシュ。右に段階名 `MINI` / `SUPER` / `ULTRA` |
 | カウントダウン | 中央 | `3` `2` `1` `GO!`（流用） |
 | 逆走 | 中央上 | `WRONG WAY` 赤点滅 |
@@ -1100,6 +1173,10 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `NEAR MISS!` / `CLOSE CALL!!`（コンボ 2 以上で `×n`） | 白 / 黄 | `nearMiss` |
 | `MINI TURBO` / `SUPER TURBO` / `ULTRA TURBO` | 青 / 橙 / 紫 | `boost(mt*)` |
 | `BOOST!` | シアン | `boost(gate)` |
+| `DAMAGE!`（v1.1） | 赤 | `damage`（HP 1 になったとき） |
+| `NICE LANDING!`（v1.1） | 黄緑 | `boost(land)` |
+| `NEAR PIN! 32m` / `RAZOR PIN!! 41m`（v1.1、IN/OUT を小さく併記） | 黄 / 橙 | `wallPin(award)` |
+| `BOSOZOKU NEAR MISS!!`（v1.1） | マゼンタ→シアンの虹色グラデーション、通常の 1.3 倍サイズ、表示 1.2 s | `nearMiss(boso)` |
 
 ### 9.4 リザルト
 ```
@@ -1114,6 +1191,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   ─ STATS ──────────────────────────────
   最高速 241 km/h ／ ドリフト 7 回 ／ ミニターボ 青2・橙3・紫1
   ニアミス 9（最大コンボ ×4）／ ゲート 3/3 ／ 接触 一般車 1・壁 2
+  ジャンプ 1（NICE LANDING 1）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1
   [R] リトライ   [Enter] 次のコース   [G] ゴースト ON/OFF   [Esc] タイトル
 ```
 - Phase 1 の MVP はタイム・PB差（メモリ内）・`[R]/[Enter]` のみ。スプリット表は Phase 2、メダル・理論ベスト・統計は Phase 4。
@@ -1134,7 +1212,9 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?bot=1` | 自動走行で走らせる（デバッグ・デモ） |
 | `?city=0` | ビル群なしでコースを構築（描画負荷の確認用） |
 | `?touch=1` / `?touch=0` | タッチ UI を強制表示 / 無効（省略時は自動判定、3.8） |
-- lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`TUNING を JSON 出力`。
+| `?bosozoku=1` / `?bosozoku=0` | 暴走族を確定出現 / 無効（省略時は抽選 `BOSO_CHANCE`、11.4）。`?bosozoku=snake` / `?bosozoku=trio` でパターンも固定して確定出現 |
+| `?nodamage=1` | ダメージ・クラッシュ無効（演出確認・コース走り込み用。コースアウトは有効） |
+- lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ / 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン（v1.1）。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`ダメージ無効`、`コースアウト無効`、`暴走族を今すぐ出す`（現在の sU + 300 m を出会い地点にして再生成）、`TUNING を JSON 出力`。デバッグ表示に HP・`h`・`vy`・ニアピン状態・暴走族の有無とパターンを追加。
 
 ---
 
@@ -1147,23 +1227,26 @@ src/
 ├─ core/        Game.ts  Input.ts  StateMachine.ts  TimeFx.ts  EventBus.ts
 ├─ config/      tuning.ts  track.ts  boost.ts  traffic.ts  camera.ts  fx.ts  audio.ts  hud.ts
 │               autopilot.ts  highwayCity.ts  lighting.ts  palette.ts  cityAssets.ts  race.ts
+│               damage.ts  jump.ts  bosozoku.ts（v1.1）
 ├─ physics/     ★Three非依存
 │  ├─ math2d.ts  CarPhysics.ts  Collision.ts  WallCollision.ts
-│  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts
+│  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts  JumpProfile.ts（v1.1）
 ├─ gameplay/    ★Three非依存
 │               RunSession.ts  MiniTurbo.ts  Boost.ts  Traffic.ts  NearMiss.ts  Gates.ts
 │               Timing.ts  Ghost.ts  Autopilot.ts  RaceSim.ts（1.4 の処理順。ゲームと E2E で共用）
+│               Damage.ts  Wreck.ts  Airborne.ts  CourseOut.ts  WallPin.ts  Bosozoku.ts（v1.1）
 ├─ courses/     CourseTypes.ts  bayside.ts  midtown.ts  skyline.ts  index.ts   ★データのみ
-├─ states/      ReadyState.ts  PlayingState.ts  FinishState.ts  ResultState.ts
+├─ states/      ReadyState.ts  PlayingState.ts  FinishState.ts  ResultState.ts  WreckedState.ts（v1.1）
 │               (P4) TitleState.ts  CourseSelectState.ts  PausedState.ts
 ├─ render/
 │  ├─ Renderer.ts  CarView.ts  GhostView.ts  TrafficView.ts  CourseBuilder.ts
 │  ├─ assetLoader.ts  geometry.ts  textures.ts
-│  ├─ car/      CarMesh.ts  proceduralCar.ts  proceduralTruck.ts
+│  ├─ car/      CarMesh.ts  proceduralCar.ts  proceduralTruck.ts  proceduralBosozoku.ts（v1.1）
 │  ├─ builders/ HighwayDeck.ts  HighwayProps.ts  HighwayCityLayout.ts  layoutUtils.ts
 │  │            CityModels.ts  Buildings.ts  Props.ts  GateView.ts
+│  │            JumpRampView.ts  HazardView.ts  HairpinSigns.ts（v1.1）
 │  └─ fx/       Particles.ts  DriftSparks.ts  ContactSparks.ts  Afterfire.ts  SpeedLines.ts
-│               Smoke.ts  SkidMarks.ts
+│               Smoke.ts  SkidMarks.ts  DamageSmoke.ts  WreckFx.ts（v1.1：破片・落下・着地火花）
 ├─ camera/      CameraRig.ts  Shake.ts
 ├─ audio/       AudioEngine.ts  EngineSound.ts  LoopSounds.ts  Sfx.ts
 ├─ ui/          Hud.ts  Popups.ts  ResultScreen.ts  format.ts  styles.css
@@ -1174,6 +1257,7 @@ tests/
    math2d  collision  carPhysics  drift  wallCollision  catmullRom  pathBuilder  track  tracker  courses
    miniTurbo  boost  traffic  trafficSim  trafficCollision  nearMiss  gates  timing  ghost  saveStore
    autopilot  highwayCityLayout  e2e.bayside  e2e.midtown  e2e.skyline  determinism
+   damage  wreck  jumpProfile  airborne  courseOut  wallPin  bosozoku（v1.1）
 ```
 
 ### 10.2 主要インターフェース
@@ -1229,6 +1313,21 @@ class Timing { update(sUPrev: number, sU: number, tPrev: number, t: number): Tim
 class GhostRecorder { step(t: number, sample: GhostSample): void; encode(meta: GhostMeta): string; clear(): void }
 class GhostPlayer { static decode(b64: string): GhostPlayer | null; sampleAt(t: number, out: GhostSample): GhostSample; timeAt(sU: number): number }
 function autopilot(car: CarState, f: TrackFrame, track: Track, cars: readonly TrafficCarState[] | null, cfg: AutopilotConfig, out: DriveInput): DriveInput;
+
+// v1.1（11章）
+// PhysicsMods に airborne: boolean を追加。WallHit に breach: boolean, gap: number を追加。
+// Track に hasWall(s, side: -1 | 1): boolean を追加（危険区間）。TrafficCarDef.type に 'bosozoku'、weave?: WeaveDef を追加。
+type RunOutcome = 'running' | 'goal' | 'dnf' | 'crash' | 'courseOut';
+class JumpProfile { constructor(jumps: readonly JumpDef[]); rampHeight(s: number): number; deckOffset(s: number): number;
+  lipCrossed(sUPrev: number, sU: number): number /* jump index or -1 */ }
+class Damage { hp: number; invuln: number; update(hits: readonly BoxHit[], n: number, cars: readonly TrafficCarState[], dt: number): DamageEvent | null; reset(): void }
+class Wreck { start(car: CarState, side: -1 | 1): void; step(car: CarState, dt: number): void }   // クラッシュ後の滑走・スピン
+class Airborne { airborne: boolean; h: number; vy: number; airTime: number;
+  update(sUPrev: number, sU: number, f: TrackFrame, car: CarState, dt: number, out: AirEvent): AirEvent; wallsActive(fence: boolean): boolean; reset(): void }
+function checkCourseOut(f: TrackFrame, track: Track, air: Airborne, wall: WallHit, p: Tuning): 'edge' | 'jump' | 'breach' | null;
+class WallPin { state: 'idle' | 'active' | 'cooldown'; update(f: TrackFrame, wall: WallHit, air: Airborne, v: number, dt: number, combo: ComboState): WallPinEvent | null; reset(): void }
+interface WeaveDef { dMid: number; amp: number; freq: number; phase: number }
+function rollBosozoku(course: CourseDef, track: Track, seed: number, mode: 'auto' | 'on' | 'off', pattern?: 'snake' | 'trio'): TrafficCarDef[];   // 0〜3 台
 ```
 
 ### 10.3 依存の向き
@@ -1243,4 +1342,272 @@ function autopilot(car: CarState, f: TrackFrame, track: Track, cars: readonly Tr
 ### 10.5 テスト方針
 - 純粋ロジック（physics / gameplay / track / HighwayCityLayout / SaveStore）は単体テスト必須。
 - E2E（Node 上で固定ステップを回す）: Autopilot ボットで各コースを完走できること、時間が想定範囲内であること、同一入力で 2 回走らせて全状態が一致すること（決定論）。
+- v1.1: E2E は「ダメージ 0・コースアウト 0・`outcome === 'goal'`」も確認する。暴走族は `RaceSimOptions.bosozoku`（既定 `'off'`＝既存テストの結果を変えない）で `'on'` を指定したケースを各コース 3 シード以上追加。決定論テストは暴走族 ON・ジャンプありのコースでも 2 回一致を確認する。クラッシュ・コースアウトは入力列を与えた単体テストで再現する（11.7）。
 - 描画・音は手動確認（`npm run dev`、`?debug=1`）。各タスクの完了条件に確認手順を書く。
+
+---
+
+## 11. スリル要素（v1.1：耐久・ジャンプ・コースアウト・暴走族・ヘアピン＆ウォール・ニアピン）
+
+既存設計を崩さないための共通ルール:
+- 新ロジックはすべて `src/gameplay/`（壁・トラック拡張は `src/physics/`）の Three.js 非依存の純粋 TS。乱数はシード付き `mulberry32` のみで、**同一入力列＋同一シード → 同一結果**（0.3）を維持する。
+- 縦方向は空中高さ `h` の 1 次元積分だけを追加する（前提 2）。平面物理は `PhysicsMods.airborne` で空中モードに切り替わるだけ。
+- ラン終了条件に `crash` / `courseOut` を追加（前提 5）。どちらも `WRECKED` 状態（1.2）へ入り、`R` / Enter / タップで 1.3 の即リトライ。PB・スプリット・ゴースト・メダルは保存しない。
+- 数値は新規 `config/damage.ts` `config/jump.ts` `config/bosozoku.ts`、既存 `config/tuning.ts`（壁）・`config/boost.ts`（ブースト源・ニアピン）・`config/track.ts`（ヘアピン）に置き、lil-gui から調整できる（9.6）。
+
+### 11.1 耐久（HP）とクラッシュ（`gameplay/Damage.ts` / `gameplay/Wreck.ts`、`config/damage.ts`）
+**ダメージ判定**（1.4 ステップ 10。入力は `collideCarMoving` の本接触 `BoxHit`、4.5）
+```
+invuln = max(0, invuln − dt)
+各 本接触 hit（impact < CONTACT_SPEED の罰なし接触・ignore 中は BoxHit にならない＝対象外）:
+  type = cars[hit.index].type
+  invuln > 0 なら スキップ                                      // 1 回の衝突の連鎖で二重に減らない
+  dmg = type == 'bosozoku' ? BOSO_DAMAGE                        // 11.4（即クラッシュ）
+      : hit.sev < DAMAGE_SEV ? 0                                 // 軽い横擦り・かすりはノーダメージ
+      : type == 'truck' ? DAMAGE_TRUCK : DAMAGE_CAR
+  dmg > 0: hp = max(0, hp − dmg); invuln = DAMAGE_IFRAME; damage(hp, dmg, type) 発行
+           hp == 0: crash(type, side = sign(d_player − d_j)、0 なら +1) 発行、run.outcome = 'crash'
+```
+- 目安（`sev = impact / TRAFFIC_FULL_IMPACT(15)`）: 50 vs 24 m/s の追突 → sev 1.0 → 普通車・バン 1／トラック 2（即クラッシュ）。横からの擦り（横 3 m/s）→ sev 0.2 → 0。車線変更してきた車に斜めに当たる（法線 6 m/s）→ 0.4 → 0、8 m/s → 0.53 → 1。**ニアミス狙いの軽い接触ではダメージにならない**。
+- 壁衝突・着地ではダメージを受けない（壁の危険は 11.3 のコースアウトで表現）。
+- HP は走行性能に影響しない（ペナルティは「次は無い」緊張感と演出のみ）。HP は 1 走行で回復しない。
+- `?nodamage=1` / lil-gui「ダメージ無効」で dmg を常に 0（イベントも出さない）。
+
+| パラメータ（`config/damage.ts`） | 値 |
+|---|---|
+| `HP_MAX` | 2 |
+| `DAMAGE_SEV` | 0.45（impact ≈ 6.75 m/s） |
+| `DAMAGE_CAR` / `DAMAGE_TRUCK` / `BOSO_DAMAGE` | 1 / 2 / 2 |
+| `DAMAGE_IFRAME` | 1.0 s |
+| `CRASH_SLIDE_TAU` / `CRASH_SPIN_RATE` / `CRASH_SPIN_TAU` | 0.9 s / 7 rad/s / 0.8 s |
+| `CRASH_BANNER_DELAY` / `COURSE_OUT_BANNER_DELAY` | 0.5 s / 0.9 s（実時間） |
+
+**クラッシュ（outcome = 'crash'）**
+- 発生ステップ: `run.endTime = t`（タイマー停止）、ドリフトは `cancel`（MT 消失）、ブースト残量 0、HUD は `WRECKED` 表示へ。
+- 以降の固定ステップ（`Wreck.step`、決定論のまま継続）: 入力無効。速度ベクトルは `v ← v·exp(−dt/CRASH_SLIDE_TAU)`、ヨーは `yawRate = side·CRASH_SPIN_RATE·exp(−t_w/CRASH_SPIN_TAU)`（`t_w` はクラッシュからの経過）で θ を回す。壁・一般車との押し出しは継続（ダメージ・接触イベント・ニアミスなし）。一般車は時間関数のまま走り続ける。
+- 演出: TimeFx のスロー（6.10）、接触点に火花 60 粒＋破片（濃色の小箱 16 個、重力・地面で停止）、シェイク +0.9（6.3）、画面フラッシュ白 80 ms、SE（7.2）。`CRASH_BANNER_DELAY` 後に `CRASH!`。
+- **被弾（HP 1）の演出**: ボンネット付近から白煙（`DamageSmoke`、`#e8e8e8` α0.45、12/s、寿命 0.8 s、上昇 1.2 m/s、ゲーム時間で更新、retry で消去）、`DAMAGE!` ポップアップ、HP ゲージ点滅と赤ビネット（9.2）、シェイク +0.5、SE。
+
+### 11.2 コースジャンプ（`physics/track/JumpProfile.ts` / `gameplay/Airborne.ts`、`config/jump.ts`）
+**形状（見た目と判定の共通関数、JumpProfile）**
+- 斜路: `[s − rampLength, s]` で路面高さ `rampHeight = lipHeight·(s' − (s − rampLength))/rampLength`（全幅、迂回不可）。プレイヤー・一般車・ゴーストの描画 y に加算する（平面物理は斜路を感じない）。
+- 段差（`drop > 0`）: `deckOffset(s') = −drop`（`s' ∈ [s, s + JUMP_DROP_FLAT]`）、その後 `drop / JUMP_DROP_RECOVER_GRADE` m かけて線形に 0 へ戻す（見た目の勾配 ≤ 5%）。デッキ・橋脚・一般車の y に反映。lap コースでは使わない（2.8-7）。
+
+**踏切**（1.4 ステップ 5）
+```
+地上 かつ JumpProfile.lipCrossed(sU_prev, sU) ≥ 0（掃引判定＝取りこぼしなし）:
+  vT = v·t(s)（進行方向成分）
+  vT ≥ JUMP_MIN_SPEED なら: airborne = true; h = lipHeight; vy = vT·sin(angle); airTime = 0; takeoff(vy) 発行
+  （未満なら斜路を下りるだけ。見た目のみ）
+```
+**空中（毎ステップ）**
+```
+vy −= JUMP_GRAVITY·dt;  h += vy·dt;  airTime += dt
+着地: h ≤ deckOffset(s) → 着地処理（下記）
+stepCar の空中モード（mods.airborne = true）:
+  速度ベクトルの向きは変えない（横グリップなし）。駆動・ブレーキ・ブースト加速なし。v −= AIR_DRAG·v²·dt のみ
+  ヨー: yawRate += (steer·AIR_YAW_MAX − yawRate)·(1 − exp(−AIR_YAW_RESPONSE·dt)); θ += yawRate·dt   // 姿勢をわずかに直せるだけ
+  ドリフト: 新規開始不可。継続中は φ を回さず driftTime も止める（MT チャージ停止、段階は保持）。空中でボタンを離すと
+            その場で release → MT 発動（加速は速度ベクトル方向）
+  gripBlend・後退ロジックは凍結
+```
+**着地**
+```
+landSev = clamp01(−vy / LAND_FULL_VY)
+β = wrapPi(atan2(vx, vz) − θ)（車体と進行方向のずれ）;  τ = wrapPi(atan2(vx, vz) − ψ(s))（進行方向とコースのずれ）
+clean = !drifting かつ abs(β) ≤ LAND_CLEAN_SLIP かつ abs(τ) ≤ LAND_CLEAN_TRACK
+clean            : boost.apply('land')（NICE LANDING!、3.7）
+!clean かつ !drifting: v ×= 1 − LAND_ROUGH_LOSS·clamp01((abs(β) − LAND_CLEAN_SLIP)/30°); gripBlend = 0（3.3 の復帰処理で速さを保って向きを揃える）
+drifting         : そのままドリフト継続（ボーナス・ペナルティなし）
+airborne = false; h = 0; vy = 0; land(landSev, clean) 発行
+```
+**飛距離の目安**（既定値 angle 12°・lipHeight 0.9 m・g 18 m/s²、drop 0）
+
+| 踏切速度 | 最高点 h | 滞空 | 飛距離 |
+|---|---|---|---|
+| 30 m/s | 2.0 m | 0.82 s | 24 m |
+| 46 m/s（V_REF） | 3.4 m | 1.15 s | 53 m |
+| 64 m/s（ゲート直後） | 5.8 m | 1.54 s | 99 m（drop 1.5 で 105 m） |
+
+**空中での他システムの扱い**
+
+| システム | 空中の扱い |
+|---|---|
+| 壁（2.9） | `fence` または `h ≤ PARAPET_CLEAR` なら通常判定。それ以外は判定しない（高欄の上を越える）→ 中心が壁線を越えたら `courseOut('jump')`（11.3） |
+| 一般車接触（4.5） | `h > TRAFFIC_HEIGHT[type]` の車とは判定しない（飛び越え）。低い位置なら平面のまま当たる |
+| ニアミス（4.4） | 平面のまま判定。未接触で真上を飛び越えると gap < 0 → `close` |
+| ゲート（5.1） | `h > GATE_MAX_H` では発動しない（ゲートは踏切の 40 m 以上手前に置く、2.8-7） |
+| ウォール・ニアピン（11.5） | 対象外（active は fail ではなく終了判定へ） |
+| CP・ゴール（5.2） | 平面の sU のまま（空中通過でも有効） |
+| ゴースト（5.5） | 描画 y（`h` 込み）を記録、flags bit5 |
+| Autopilot（5.8） | 踏切 60 m 手前から真っすぐ。空中は入力を無視 |
+
+**演出**
+- 車体: 描画 y に `rampHeight + deckOffset + h`。ピッチは踏切で `−angle`、空中は `−atan2(vy, v)·JUMP_PITCH_GAIN` へ追従（ノーズ上げ→下げ）。着地でサスを `landSev` に比例して沈める（0.15 s）。
+- カメラ: 空中のみ y 追従を `JUMP_CAM_Y_RATE` に下げて浮遊感を出し、FOV +3。着地でシェイク（6.3）、clean なら FOV キック `land`。
+- 火花: 着地で 4 輪接地点から `20 + 40·landSev` 粒（衝突火花色、6.6）。clean は足元に青いリング（ドリフト段階アップと同型）。
+- 一般車: 斜路区間では y に `rampHeight` を加え、リップ後は各車の速度で同じ放物線式を見た目だけ適用（判定は平面のまま）。
+- コース表示（`JumpRampView`）: 斜路は黄黒シェブロン、リップ縁に白ライン、踏切の 200 m / 100 m 手前に路面ペイント `JUMP` と頭上看板（`fence: false` は赤地 `NO FENCE`）。着地帯（V_REF での着地点 ±25 m）に緑の帯。段差は着地側デッキ側面に黄黒縞。
+
+| パラメータ（`config/jump.ts`） | 値 |
+|---|---|
+| `JUMP_RAMP_LENGTH` / `JUMP_LIP_HEIGHT` / `JUMP_ANGLE` | 24 m / 0.9 m / 12° |
+| `JUMP_GRAVITY` | 18 m/s²（アーケード向けに重め） |
+| `JUMP_MIN_SPEED` | 10 m/s |
+| `JUMP_DROP_MAX` / `JUMP_DROP_FLAT` / `JUMP_DROP_RECOVER_GRADE` | 3 m / 120 m / 0.05 |
+| `JUMP_CLEAR_AFTER` / `JUMP_GATE_LEAD` | 110 m / 40 m（2.8-7） |
+| `AIR_YAW_MAX` / `AIR_YAW_RESPONSE` | 0.35 rad/s / 4 1/s |
+| `PARAPET_CLEAR` | 1.15 m（パラペット天端＋レール） |
+| `TRAFFIC_HEIGHT`（sedan/van/truck/bosozoku） | 1.4 / 1.9 / 3.2 / 1.3 m |
+| `GATE_MAX_H` | 0.5 m |
+| `LAND_FULL_VY` | 16 m/s |
+| `LAND_CLEAN_SLIP` / `LAND_CLEAN_TRACK` | 8° / 10° |
+| `LAND_ROUGH_LOSS` | 0.15 |
+| `JUMP_PITCH_GAIN` / `JUMP_CAM_Y_RATE` | 0.7 / 4 1/s |
+
+### 11.3 コースアウト（`gameplay/CourseOut.ts`、`physics/WallCollision.ts` 改修）
+**3 種類**（1.4 ステップ 7 で判定。成立したら `run.outcome = 'courseOut'`、`run.endTime = t`）
+
+| kind | 条件 | 事前に分かる手がかり |
+|---|---|---|
+| `edge` 危険区間からの転落 | `HazardDef` の側で、地上かつ **車体中心** が路肩端（その側の壁線）を越えた | 赤白ポール・点滅標識・赤白ゼブラ（下記） |
+| `jump` 高欄越え | `fence: false` のジャンプで空中・壁無効（`h > PARAPET_CLEAR`）の間に中心が壁線を越えた | 踏切手前の `NO FENCE` 看板 |
+| `breach` ガードレール突破 | 地上で壁衝突 `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED`（2.9） | 全区間共通。極端な角度・速度のみ |
+
+- 危険区間で車体の一部がはみ出す（中心は路面上）のはセーフ。押し戻しは無い（壁が無い）ので、そのまま戻れば走行継続。
+- 突破の目安: 50 m/s なら壁に対し約 37°、60 m/s で約 30°、75 m/s で約 24° 以上の角度で突っ込んだとき。通常のライン取りの失敗（≤ 20°）やヘアピンのオーバーラン（減速済み）では起きない。
+- lil-gui「コースアウト無効」: `edge` / `jump` は壁があるものとして扱い、`breach` も無効。
+
+**危険区間（`HazardDef`）**
+- 意味づけ: 工事中でガードレールが撤去された仮設区間。配置ルールは 2.8-8（カーブのアウト側・見通しのある場所・1 コース 2 か所まで）。
+- 判定: `Track.hasWall(s, side)` が false の側は `collideWalls` しない。ウォール・ニアピンの対象外。一般車は通常どおり（車線内を走るので落ちない）。
+- 見た目（`HazardView`）: 区間のパラペットとレールを撤去しデッキ端を露出（端から下が見える）。端に高さ 1.0 m の赤白ポール（デリニエータ）を 5 m ごと（InstancedMesh、衝突なし）、路肩に赤白ゼブラ、区間の 150 m / 60 m 手前にアンバー点滅（2 Hz）の矢印付き標識（`⚠ ガードレールなし` / `DANGER`）、端に工事用コーン（任意）。
+
+**コースアウト演出（見た目のみ。WRECKED 中に再生）**
+- 落下: 発生時の平面速度で外へ流れ（τ 2 s で減衰）、`y` は重力 18 m/s² で落下、外側へ 120°/s のロールと 60°/s のノーズダウン。`y < 0` か 1.6 s で砂煙を出して車体を隠す。
+- breach: 壁衝突 SE（sev 1）＋火花 80 粒＋パラペットの破片 8 個を飛ばしてから落下。
+- カメラ: 発生位置で追従を止め、車を注視したまま 1.2 s。シェイク（6.3）。TimeFx のスロー（6.10）。
+- `COURSE_OUT_BANNER_DELAY` 後に `COURSE OUT!`。
+
+### 11.4 暴走族（レア遭遇イベント、`gameplay/Bosozoku.ts`、`config/bosozoku.ts`）
+**出現抽選と配置**（`generateTraffic` の直後に実行。結果は `TrafficCarDef[]` に追加される）
+```
+rng     = mulberry32((trafficSeed ^ BOSO_SALT) >>> 0)          // 一般車の配置とは別ストリーム
+mode    = URL ?bosozoku=1|snake|trio → 'on'、?bosozoku=0 → 'off'、省略 → 'auto'
+appear  = mode == 'on' || (mode == 'auto' && course.bosozoku != null && rng() < BOSO_CHANCE)
+pattern = URL で指定されていればそれ、なければ rng() < BOSO_TRIO_RATIO ? 'trio' : 'snake'
+band    = 隣接 2 車線 [k, k+1]、k = floor(rng()·(N − 1))（4 車線なら 0〜2）
+v       = U(BOSO_SPEED)、freq = U(BOSO_FREQ)、phase0 = U(0, 2π)
+sMeet   = U(course.bosozoku.sRange)（'on' でデータが無ければ [startS + 400, goal − 300]）
+t_meet  = (sMeet − startS) / V_REF;  s0 = sMeet − v·t_meet（lap は巡回）
+snake: 1 台。trio: 縦列 3 台、s0_k = s0 − k·BOSO_TRIO_SPACING、phase_k = phase0 − k·BOSO_TRIO_PHASE（k = 0..2）
+```
+- 乱数は appear の判定に関係なく常に同じ順で引く（出現有無で後続の値がずれない）。同じシード・同じコース・同じ mode → 同じ結果。通常プレイは `R` のたびに新シード（4.2）なので抽選もやり直し。`?seed=N` なら毎回同じ。
+- `RaceSimOptions.bosozoku` の既定は `'off'`（既存のテスト結果を変えない）。`Game` は URL に従って `'auto'` / `'on'` / `'off'` を渡す。
+
+**動き（キネマティック、前提 3）**
+```
+s_j(t) = s0_j + v·t（lap は mod L）
+d_j(t) = dMid + BOSO_AMP·sin(2π·freq·t + phase_j),  dMid = (laneCenter(k) + laneCenter(k+1)) / 2
+heading = ψ(s_j) + atan2(dd/dt, v)
+押され量は 4.3 と同じ（bump・自車線への復帰）
+```
+- 速さは一般車（18〜30 m/s）より速く、プレイヤーの巡航（≈ 46〜50 m/s）より遅い。スタート直後は前方で蛇行しながら遠ざかり、`t_meet` 前後に追いつく「追走→すり抜け」の流れになる。ヘアピン等でプレイヤーが遅くなると抜き返されることもある（NearMiss の状態機械が再アームする）。
+- 蛇行の振れ幅 `BOSO_AMP` は帯の 2 車線内に収まり、**帯の外の車線は常に空く**（回避ルートが必ずある）。横速度は最大 約 3.5 m/s（向きの振れ ≈ 5°）。
+
+**一般車との整合**（生成時検証、4.2 の後に決定論的に実施）
+1. 帯の 2 車線上（車線変更で出入りする車を含む）で、`t ∈ [0, t_meet + BOSO_CLEAR_AFTER]` のいずれかの時刻に暴走族と `abs(Δs) < BOSO_CLEAR` になる一般車を削除（「暴走族が一般車を蹴散らした後の空いた 2 車線」になる）。それ以降の重なりは許容（プレイヤーの後方で見えにくい）。
+2. 4.2 の検証 2（全車線の壁）を、暴走族を帯の 2 車線の占有として再実行。削除対象は一般車のみ。
+
+**接触・ニアミス**
+- 接触: 本接触（impact ≥ `CONTACT_SPEED`）で `BOSO_DAMAGE`（= 2、即クラッシュ。11.1）。押し出し・反発は 4.5 と同じ。
+- ニアミス: `NearMissTracker` で暴走族だけ閾値 `BOSO_NEAR_GAP` を使い、成立したら tier `'boso'`（`close` / `near` の区別なし）。`boost.apply('boso', mult)`（3.7、コンボ倍率あり）、ドリフト中なら `miniTurbo.addCharge(BOSO_DRIFT_CHARGE)`、`nearMiss(tier:'boso')` 発行。trio なら最大 3 回（連続でコンボが伸びる）。
+
+**演出**
+- 車体（`proceduralBosozoku`、セダン派生）: 車高を下げ、大型リアウイング・斜め上に伸びる 2 本出しマフラー・フロントスポイラー。塗装は深紫・黒メタリック・金（プレイヤーの赤は使わない）。床下に加算合成のネオン（車ごとにマゼンタ / シアン / ライム、5×2.4 m の板）。四隅のハザード（アンバー）を `BOSO_BLINK_HZ` で点滅、ヘッドライトはパッシング風に明滅。専用プール（最大 3 台、InstancedMesh、+4 draw calls 以内）。
+- HUD / 音: 初めて前方 `BOSO_WARN_DIST` 以内に入ったとき（GO 時点で範囲内なら GO の直後）`bosozoku(spotted)` → `⚠ BOSOZOKU!`（9.2）と警告チャイム。排気ループ・ホーンのメロディ（7.2）。ニアミス成立で特大ポップアップ（9.3）と FOV キック `boso`。
+- 統計: `run.bosozokuMet`（出現した）、`run.bosozokuNearMiss`。
+- Autopilot: 帯の 2 車線を、暴走族の `Δs ∈ [−AP_SIDE_CLEAR, AP_AVOID_DIST + 40]` の間は占有とみなす（5.8）→ 空いている車線で安全に抜く。
+
+| パラメータ（`config/bosozoku.ts`） | 値 |
+|---|---|
+| `BOSO_CHANCE` | 0.09（8〜10% の範囲で調整） |
+| `BOSO_SALT` | 0x6b05 |
+| `BOSO_TRIO_RATIO` | 0.4 |
+| `BOSO_SPEED` | [34, 38] m/s |
+| `BOSO_AMP` / `BOSO_FREQ` | 1.6 m / [0.25, 0.35] Hz |
+| `BOSO_TRIO_SPACING` / `BOSO_TRIO_PHASE` | 11 m / 0.9 rad |
+| `BOSO_CLEAR` / `BOSO_CLEAR_AFTER` | 40 m / 8 s |
+| `BOSO_NEAR_GAP` | 1.5 m（通常の 1.2 m より甘い） |
+| `BOSO_DRIFT_CHARGE` | 0.8 |
+| `BOSO_WARN_DIST` | 350 m |
+| `BOSO_BLINK_HZ` | 2.5 Hz |
+
+### 11.5 ヘアピン＆ウォール・ニアピン
+**ヘアピン・急コーナー**
+- 定義: `R ≤ HAIRPIN_MAX_RADIUS (75 m)` かつ `abs(angle) ≥ HAIRPIN_MIN_ANGLE (150°)` の arc。首都高 JCT の 180° ランプ相当。データ上は R55〜75（2.8-9）。
+- 速度の目安（グリップ 16 m/s² / タイトドリフト 26 m/s²）: R55 → 29.7 / 37.8 m/s、R60 → 31.0 / 39.5、R65 → 32.2 / 41.1、R75 → 34.6 / 44.2。巡航 50 m/s からは必ず減速が要る → **ブレーキ＋タイトドリフト進入 → 出口で MT 解放 → 出口のイン側ゲート** が見せ場。
+- シケイン: R80〜110・±35〜45° の逆向き arc を直線なしで連結（midtown #2-3、skyline #12-13）。
+- 配置: midtown に R60 ×2（8.3）、skyline に JCT R65 ×1（8.4）。bayside には入れない（入門）。
+- 見た目（`HairpinSigns`）: 200 m 手前に頭上看板 `HAIRPIN` ＋推奨速度（グリップ限界の km/h、`round(sqrt(GRIP_LAT_ACCEL·R)·3.6 / 5)·5`）。150 / 100 / 50 m 手前のアウト側にブレーキングボード（白地に黒数字）。R < 80 の区間は矢印板を 8 m ごと（通常 12 m）。ヘアピン内側の路肩に赤白縁石（見た目のみ）。バンクは `BANK_MAX` でクランプ。
+
+**ウォール・ニアピン（壁スレスレ通過、`gameplay/WallPin.ts`）**
+カーブのイン側・アウト側のガードレールに **接触せず** 一定距離ぎりぎりを走り抜けると報酬。
+```
+前提（毎ステップ、PLAYING・地上）:
+  有効区間: abs(kappa(s)) ≥ 1 / PIN_MAX_RADIUS（カーブのみ。直線の壁沿い張り付きは対象外）
+  各側の余白（壁がある側のみ。危険区間の側は対象外）:
+    gapR = wallRight(s) − (d + e_d);  gapL = (d − e_d) − wallLeft(s)       // e_d は 2.9 の車体半幅（ドリフト角を反映）
+  g = 小さい方、side = その側、inOut = その側がカーブのイン側なら 'in' / アウト側なら 'out'
+状態 idle:     有効区間 かつ g ≤ PIN_GAP かつ v ≥ PIN_MIN_SPEED → active（len = 0, minGap = g, side 固定）、wallPin(start)
+状態 active:   len += v_track·dt;  minGap = min(minGap, g)
+               その側の壁に接触（pen > 0 / scraping / wall contact）→ wallPin(fail)、cooldown へ（報酬なし）
+               g > PIN_GAP + PIN_HYST / 有効区間を出た / v < PIN_MIN_SPEED / 空中になった → 終了判定:
+                 len ≥ PIN_MIN_LEN なら award:
+                   tier    = minGap ≤ PIN_RAZOR_GAP ? 'razor' : 'near'
+                   lenMult = 1 + PIN_LEN_BONUS·clamp01((len − PIN_MIN_LEN) / PIN_LEN_FULL)
+                   combo   = ニアミスと共通（4.4 の combo / lastNearMiss を更新）
+                   mult    = min(NEAR_MISS_COMBO_MAX_MULT, comboMult·lenMult)
+                   boost.apply(tier == 'razor' ? 'razor' : 'pin', mult)
+                   drifting なら miniTurbo.addCharge(PIN_DRIFT_CHARGE·lenMult)
+                   wallPin(award, tier, side, inOut, len) 発行
+                 cooldown へ
+状態 cooldown: g > PIN_REARM_GAP になったら idle
+```
+- e_d にドリフト角が入るので、ドリフトでイン側のガードレールを舐める「インベタ」も、立ち上がりでアウトの壁ぎりぎりまで使うラインも対象。触れたら無効（擦り＝減速＋報酬なし）なのでリスクとリターンが釣り合う。
+- 目安: R100 のカーブで余白 0.4 m を 30 m（50 m/s で 0.6 s）維持 → `NEAR PIN!`（lenMult 1.13）。余白 0.15 m で 60 m → `RAZOR PIN!!`（lenMult 1.38）。
+- HUD: active 中は壁側の画面端に余白ゲージと距離（9.2）、award でポップアップ（9.3）。SE（7.2）。
+- Autopilot は狙わない（車線中心）。
+
+| パラメータ（`config/boost.ts` の `WALL_PIN`） | 値 |
+|---|---|
+| `PIN_GAP` / `PIN_HYST` / `PIN_RAZOR_GAP` | 0.6 m / 0.2 m / 0.2 m |
+| `PIN_REARM_GAP` | 1.5 m |
+| `PIN_MIN_SPEED` | 30 m/s |
+| `PIN_MAX_RADIUS` | 180 m |
+| `PIN_MIN_LEN` / `PIN_LEN_FULL` / `PIN_LEN_BONUS` | 15 m / 60 m / 0.5 |
+| `PIN_DRIFT_CHARGE` | 0.3 |
+
+### 11.6 状態遷移とリトライのまとめ
+```
+PLAYING ──HP 0──────────▶ WRECKED(crash) ──(R / Enter / タップ)──▶ READY（1.3 の即リトライ）
+        ──コースアウト──▶ WRECKED(courseOut) ──(R / Enter / タップ)──▶ READY
+        ──ゴール / DNF──▶ FINISH → RESULT（従来どおり）
+```
+- `WRECKED` に入る前後でも `R` は常に 1 フレーム以内に READY へ戻す（演出の途中でもスキップ）。
+- `WRECKED` 中の固定ステップ: crash は 11.1 の滑走（物理継続）、courseOut は物理を止めて見た目の落下のみ。一般車は時間関数で走り続ける。
+- `?bot=1`: ボットがクラッシュ／コースアウトした場合は 2.0 s 後に自動リトライ（デモが止まらないように）。
+
+### 11.7 テスト（Vitest、10.5 の追加分）
+
+| テスト | 主な確認内容 |
+|---|---|
+| `damage.test.ts` | sev 0.44 → 0 / 0.46 → 1、トラック 2・暴走族 2、i-frame 中は減らない、HP 0 で crash イベント 1 回、`nodamage` |
+| `wreck.test.ts` | クラッシュ後に速度が単調減少し停止、スピンが減衰、決定論 |
+| `jumpProfile.test.ts` | rampHeight・deckOffset の区分線形、`lipCrossed` の掃引（75 m/s でも取りこぼさない） |
+| `airborne.test.ts` | 11.2 の飛距離表 ±3%、空中で速度ベクトルの向き不変・ステアは ±AIR_YAW_MAX 以内、clean 着地で `land` ブースト、斜め着地で速度低下＋gripBlend=0、空中は MT チャージ停止・ゲート不発、h > 車高で一般車と非接触 |
+| `courseOut.test.ts`（＋ `wallCollision.test.ts` 更新） | 危険区間で中心が端を越えたら edge・越えなければ継続、fence なしジャンプで斜め踏切 → jump、fence ありなら壁で止まる、50 m/s・40° → breach、50 m/s・30° → 反射のみ |
+| `wallPin.test.ts` | 余白 0.5 m を 20 m → near、0.15 m → razor、接触したら報酬なし、直線では不成立、cooldown と再アーム、コンボ共有 |
+| `bosozoku.test.ts` | 同シード同結果、`BOSO_CHANCE` の出現率（固定の 10,000 シードで 9 ± 1%）、'on'/'off'/pattern 指定、蛇行が帯の 2 車線内・帯外が常に空く、整合検証で帯の一般車が消える、`'boso'` ニアミスでブースト、接触で即クラッシュ |
+| `courses.test.ts` 更新 | MIN_RADIUS 50、2.8-7〜9 |
+| E2E 更新 | 全コースでボット完走・ダメージ 0・コースアウト 0、暴走族 'on' でも完走（3 シード以上）、決定論 2 回一致 |

@@ -1,4 +1,4 @@
-// Chase camera parameters (SPEC 6.1 / 6.2).
+// Chase camera parameters (SPEC 6.1 / 6.2). Shake: config/fx.ts (SPEC 6.3).
 
 export const CAMERA = {
   chase: {
@@ -29,6 +29,14 @@ export const CAMERA = {
     drift: 3,
     max: 92,
     rate: 6, // 1/s
+    // FOV kick per boost event (+deg, decays kick·exp(−dt/kickTau)); fovT is still capped by max
+    kick: { mt1: 3, mt2: 5, mt3: 8, gate: 10, nearMiss: 2 } as Record<string, number>,
+    kickTau: 0.35, // s
+  },
+  // boost dolly: offset.z −= dollyBack·boostEnv, offset.y −= dollyDrop·boostEnv (lower, further back)
+  dolly: {
+    back: 1.2, // m (DOLLY_BOOST)
+    drop: 0.3, // m
   },
   near: 0.1,
   far: 1200,

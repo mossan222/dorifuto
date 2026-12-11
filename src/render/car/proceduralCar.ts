@@ -2,6 +2,7 @@
 // (tall boxy cabin, no wing) used by the traffic (SPEC 4.1).
 // Footprint exactly matches length × width so the collision box lines up with the visual.
 import * as THREE from 'three';
+import { AFTERFIRE } from '../../config/fx';
 import { PALETTE } from '../../config/palette';
 import { hexahedron, merge, place } from '../geometry';
 import type { CarLights, CarModel, CarModelOptions, CarStyle, CarWheel } from './CarMesh';
@@ -10,6 +11,15 @@ export const WHEEL_R = 0.34;
 const WHEEL_W = 0.26;
 /** Van: extra cabin height over the hatchback (m). */
 const VAN_ROOF_LIFT = 0.5;
+// exhaust pipes (sport style, SPEC 6.5)
+const EXHAUST_X = [0.35, -0.35];
+const EXHAUST_Y = 0.32;
+const EXHAUST_R = 0.055;
+const EXHAUST_LEN = 0.22;
+const EXHAUST_OUT = 0.1; // m the tips stick out past the rear bumper
+// tail lamp emissive intensity
+const TAIL_IDLE = 0.15;
+const TAIL_BRAKE = 1.6;
 
 export interface CarGeometries {
   paint: THREE.BufferGeometry;
@@ -217,6 +227,7 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   const reverseMat = new THREE.MeshBasicMaterial({ color: '#8a8f96' });
   const tireMat = new THREE.MeshLambertMaterial({ color: PALETTE.tire, flatShading: true });
   const rimMat = new THREE.MeshPhongMaterial({ color: PALETTE.rim, shininess: 50, flatShading: true });
+  const pipeMat = new THREE.MeshPhongMaterial({ color: PALETTE.exhaustPipe, shininess: 80, flatShading: true });
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -235,6 +246,28 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   add(geo.tail, tailMat, body, false);
   add(geo.reverse, reverseMat, body, false);
 
+  // exhaust pipes + afterfire anchors (SPEC 6.5: x = ±0.35, y = 0.32, z = −L/2)
+  const exhausts: THREE.Object3D[] = [];
+  if ((opts.style ?? 'sport') === 'sport') {
+    const zTip = -opts.length / 2 - EXHAUST_OUT;
+    const pipe = merge(
+      EXHAUST_X.map((x) =>
+        pn(
+          new THREE.CylinderGeometry(EXHAUST_R, EXHAUST_R, EXHAUST_LEN, 8)
+            .rotateX(Math.PI / 2)
+            .translate(x, EXHAUST_Y, zTip + EXHAUST_LEN / 2),
+        ),
+      ),
+    );
+    add(pipe, pipeMat, body, false);
+    for (const x of EXHAUST_X) {
+      const tip = new THREE.Object3D();
+      tip.position.set(x, EXHAUST_Y, zTip);
+      body.add(tip);
+      exhausts.push(tip);
+    }
+  }
+
   const wheels: CarWheel[] = [];
   for (const [x, y, z] of carWheelPositions(opts)) {
     const pivot = new THREE.Group();
@@ -247,16 +280,18 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
     wheels.push({ pivot, spin, front: z > 0, radius: WHEEL_R });
   }
 
-  let lastBrake = false;
+  let lastTail = TAIL_IDLE;
   let lastReverse = false;
   return {
     root,
     body,
     wheels,
+    exhausts,
     setLights(l: CarLights) {
-      if (l.brake !== lastBrake) {
-        tailMat.emissiveIntensity = l.brake ? 1.6 : 0.15;
-        lastBrake = l.brake;
+      const tail = l.brake ? TAIL_BRAKE : l.boost ? AFTERFIRE.TAIL_BOOST_EMISSIVE : TAIL_IDLE;
+      if (tail !== lastTail) {
+        tailMat.emissiveIntensity = tail;
+        lastTail = tail;
       }
       if (l.reverse !== lastReverse) {
         reverseMat.color.set(l.reverse ? PALETTE.reverseLight : '#8a8f96');

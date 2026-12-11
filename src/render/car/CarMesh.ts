@@ -18,6 +18,8 @@ export interface CarWheel {
 export interface CarLights {
   brake: boolean;
   reverse: boolean;
+  /** Boosting: tail lamps glow (SPEC 6.8; braking wins). */
+  boost?: boolean;
 }
 
 export interface CarModel {
@@ -27,6 +29,8 @@ export interface CarModel {
   readonly body: THREE.Object3D;
   /** FL, FR, RL, RR. */
   readonly wheels: CarWheel[];
+  /** Exhaust tips (children of body, facing −Z): afterfire anchors (SPEC 6.5). May be empty. */
+  readonly exhausts: THREE.Object3D[];
   setLights(lights: CarLights): void;
 }
 

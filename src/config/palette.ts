@@ -56,6 +56,7 @@ export const PALETTE = {
   taillight: '#9e1015',
   taillightOn: '#ff2a2a',
   reverseLight: '#f2f2f2',
+  exhaustPipe: '#aab2bc',
 
   // elevated highway (SPEC 8.5)
   deckParapet: '#c9c6bf',

@@ -1,0 +1,98 @@
+// Speed effects (SPEC 6.3 – 6.6): camera shake, particles, drift / contact sparks, afterfire.
+
+/** Camera shake (SPEC 6.3, trauma model). */
+export const SHAKE = {
+  MAX_OFFSET: 0.25, // m at trauma 1
+  MAX_ROT: 1.5, // deg at trauma 1
+  FREQ: 25, // Hz noise frequency
+  DECAY: 1.6, // trauma per real second
+  // trauma added per source
+  TRAFFIC_BASE: 0.25,
+  TRAFFIC_SEV: 0.4,
+  WALL_BASE: 0.1,
+  WALL_SEV: 0.35,
+  SCRAPE_FLOOR: 0.15, // trauma ≥ this while scraping
+  GATE: 0.25,
+  MT3: 0.15,
+  MT2: 0.08,
+  // high-speed rumble: trauma ≥ SPEED_FLOOR·clamp01((v − SPEED_FROM) / SPEED_RANGE)
+  SPEED_FLOOR: 0.06,
+  SPEED_FROM: 50, // m/s
+  SPEED_RANGE: 15, // m/s
+};
+
+/** Shared particle pool (SPEC 6.6). */
+export const PARTICLES = {
+  POOL: 768,
+  SIZE_X: 0.04, // m (box cross-section)
+  SIZE_Y: 0.04,
+  SIZE_Z: 0.25, // m (along the velocity)
+  WHITE_TIME: 0.25, // share of the life spent fading from white to the particle colour
+  FADE_TIME: 0.35, // share of the life spent fading out at the end
+  MIN_SPEED_ALIGN: 0.05, // m/s: slower particles keep their last direction
+};
+
+/** Drift sparks at the rear wheels (SPEC 6.6). Index = mini-turbo level 0..3. */
+export const DRIFT_SPARKS = {
+  RATE: [20, 70, 70, 90], // particles per second per wheel
+  INSET: 0.15, // m in from the body side (x = ±(W/2 − INSET))
+  Y: 0.06, // m above the road (contact patch)
+  CAR_VEL: 0.6, // × car velocity
+  SIDE_VEL: 1.5, // m/s random sideways (±)
+  UP_MIN: 2, // m/s
+  UP_MAX: 4,
+  BACK_VEL: 3, // m/s random backwards (0..)
+  GRAVITY: 12, // m/s²
+  LIFE_MIN: 0.18, // s
+  LIFE_MAX: 0.35,
+  DUST_UP_SCALE: 0.4, // Lv0 dust: lower and fatter
+  DUST_WIDTH: 2.5,
+  DUST_LENGTH: 0.6,
+  BURST: 40, // particles on a level up (both wheels together)
+  BURST_SPEED: 4, // m/s extra random spread of the burst
+  RING_RADIUS: 2.5, // m at the end of the ring flash
+  RING_TIME: 0.2, // s
+  RING_WIDTH: 0.18, // share of the radius
+  RING_OPACITY: 0.9,
+};
+
+/** Contact sparks (SPEC 6.6). */
+export const CONTACT_SPARKS = {
+  COLOR_START: '#ffd36b',
+  COLOR_END: '#ff7a1a',
+  TRAFFIC_BURST: 30, // particles per traffic contact
+  TRAFFIC_Y: 0.5, // m above the road
+  TRAFFIC_CAR_VEL: 0.4, // × player velocity
+  TRAFFIC_SPEED: 7, // m/s random spread
+  SCRAPE_RATE: 150, // particles per second while scraping (front + rear corner together)
+  SCRAPE_Y: 0.35, // m above the road
+  SCRAPE_TANGENT: 0.5, // × car velocity
+  SCRAPE_UP_MIN: 1.5, // m/s
+  SCRAPE_UP_MAX: 4,
+  SCRAPE_OUT: 1.5, // m/s random outward (toward the wall side, 0..)
+  SCRAPE_JITTER: 2, // m/s random spread
+  GRAVITY: 12,
+  LIFE_MIN: 0.18,
+  LIFE_MAX: 0.4,
+};
+
+/** Afterfire: blue exhaust flames while boosting (SPEC 6.5). */
+export const AFTERFIRE = {
+  OUTER_COLOR: '#2f7bff',
+  OUTER_OPACITY: 0.6,
+  OUTER_RADIUS: 0.11, // m (cone base)
+  CORE_COLOR: '#d6ecff',
+  CORE_RADIUS: 0.055,
+  CORE_LENGTH: 0.6, // × flame length
+  LEN_BASE: 0.5, // len = env·(LEN_BASE + LEN_PER_LEVEL·srcLevel)·(1 + NOISE·noise(t·NOISE_FREQ))
+  LEN_PER_LEVEL: 0.25,
+  NOISE: 0.25,
+  NOISE_FREQ: 40, // Hz
+  POP_TIMES: [0, 0.07, 0.14], // s after a boost (near miss: the first only)
+  POP_TIME: 0.04, // s each flash lasts
+  POP_SIZE: 0.6, // m
+  POP_COLOR: '#9fd0ff',
+  /** srcLevel per boost source (near misses count as 1). */
+  SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1 },
+  TAIL_BOOST_EMISSIVE: 0.8, // tail lamps while boosting (SPEC 6.8; braking 1.6 wins)
+};

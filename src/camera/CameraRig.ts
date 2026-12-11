@@ -1,11 +1,15 @@
 // Chase camera (SPEC 6.1 / 6.2): exponential follow in x/y/z, velocity-blended yaw that lags while
 // drifting, sideways shift and roll during slides, part of the road bank, speed / boost FOV and a
-// minimum clearance above the road surface under the camera. Snap on retry.
+// minimum clearance above the road surface under the camera, FOV kick on boosts, boost dolly and
+// trauma shake (SPEC 6.3). Snap on retry (also clears kick / dolly / shake).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
+import { SHAKE } from '../config/fx';
+import type { EventBus } from '../core/EventBus';
 import type { CarState } from '../physics/CarPhysics';
 import { clamp, clamp01, DEG, lerp, lerpAngle } from '../physics/math2d';
 import type { RenderPose } from '../render/CarView';
+import { Shake } from './Shake';
 
 const tmpTarget = new THREE.Vector3();
 const tmpLook = new THREE.Vector3();
@@ -15,6 +19,8 @@ export type SurfaceFn = (x: number, z: number) => number | null;
 
 export interface CameraFx {
   boostEnv: number;
+  /** Scraping a wall (shake floor). */
+  scraping?: boolean;
 }
 
 export class CameraRig {
@@ -27,15 +33,22 @@ export class CameraRig {
   private slide = 0;
   private travelYaw = 0;
   private lookAhead: number = CAMERA.chase.lookAheadBase;
+  /** FOV kick (deg) added by boost events, decays with kickTau. */
+  private kickFov = 0;
+  /** Boost envelope used for the dolly (0..1). */
+  private dolly = 0;
+  readonly shake = new Shake();
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
   private computeTarget(pose: RenderPose, out: THREE.Vector3): void {
     const o = CAMERA.chase.offset;
+    const dl = CAMERA.dolly;
     const s = Math.sin(this.yaw);
     const c = Math.cos(this.yaw);
     const x = o.x + this.lateral;
-    out.set(pose.x + x * c + o.z * s, pose.y + o.y, pose.z - x * s + o.z * c);
+    const z = o.z - dl.back * this.dolly;
+    out.set(pose.x + x * c + z * s, pose.y + o.y - dl.drop * this.dolly, pose.z - x * s + z * c);
   }
 
   private clearance(surface: SurfaceFn | null): void {
@@ -56,6 +69,11 @@ export class CameraRig {
     this.camera.position.copy(this.pos);
     this.camera.lookAt(tmpLook);
     if (this.roll !== 0) this.camera.rotateZ(this.roll);
+    const sh = this.shake;
+    if (sh.trauma > 0) {
+      this.camera.translateX(sh.offset.x).translateY(sh.offset.y).translateZ(sh.offset.z);
+      this.camera.rotateX(sh.rot.x).rotateY(sh.rot.y).rotateZ(sh.rot.z);
+    }
     if (Math.abs(this.camera.fov - this.fov) > 1e-3) {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
@@ -71,9 +89,41 @@ export class CameraRig {
     this.travelYaw = pose.heading;
     this.fov = CAMERA.fov.base;
     this.lookAhead = CAMERA.chase.lookAheadBase;
+    this.kickFov = 0;
+    this.dolly = 0;
+    this.shake.reset();
     this.computeTarget(pose, this.pos);
     this.clearance(surface);
     this.apply(pose);
+  }
+
+  /** React to game events: shake on contacts / boosts, FOV kick on boosts (SPEC 6.2 / 6.3). */
+  subscribe(bus: EventBus): void {
+    const sh = this.shake;
+    bus.on('contact', (e) => {
+      if (e.kind === 'traffic') sh.add(SHAKE.TRAFFIC_BASE + SHAKE.TRAFFIC_SEV * e.sev);
+      else sh.add(SHAKE.WALL_BASE + SHAKE.WALL_SEV * e.sev);
+    });
+    bus.on('boost', (e) => {
+      this.kick(e.source);
+      if (e.source === 'gate') sh.add(SHAKE.GATE);
+      else if (e.source === 'mt3') sh.add(SHAKE.MT3);
+      else if (e.source === 'mt2') sh.add(SHAKE.MT2);
+    });
+  }
+
+  /** FOV kick for a boost event (SPEC 6.2 KICK[source]). */
+  kick(source: string): void {
+    this.kickFov += CAMERA.fov.kick[source] ?? 0;
+  }
+
+  /** Current FOV (deg) and kick (deg), for the debug overlay / tests. */
+  get fovNow(): number {
+    return this.fov;
+  }
+
+  get fovKick(): number {
+    return this.kickFov;
   }
 
   update(pose: RenderPose, car: CarState, realDt: number, fx: CameraFx, surface: SurfaceFn | null = null): void {
@@ -105,19 +155,25 @@ export class CameraRig {
     const rollT = clamp(slip * ch.rollPerSlip, -ch.rollMax * DEG, ch.rollMax * DEG) - pose.bank * ch.bankFollow;
     this.roll += (rollT - this.roll) * k;
 
-    // FOV: speed, boost, drift (kick / dolly: Phase 3)
+    // FOV: speed, boost, drift, kick (SPEC 6.2); the dolly follows the boost envelope
     const f = CAMERA.fov;
+    this.kickFov *= Math.exp(-realDt / f.kickTau);
     const fovT =
       f.base +
       f.speed * clamp01((speed - f.speedFrom) / (f.speedTo - f.speedFrom)) +
       f.boost * fx.boostEnv +
-      (car.drifting ? f.drift : 0);
+      (car.drifting ? f.drift : 0) +
+      this.kickFov;
+    this.dolly = fx.boostEnv;
     this.fov += (Math.min(fovT, f.max) - this.fov) * (1 - Math.exp(-f.rate * realDt));
     this.lookAhead = ch.lookAheadBase + ch.lookAheadPerSpeed * speed;
 
     this.computeTarget(pose, tmpTarget);
     this.pos.lerp(tmpTarget, 1 - Math.exp(-ch.posRate * realDt));
     this.clearance(surface);
+    this.shake.floor(this.shake.speedFloor(speed));
+    if (fx.scraping) this.shake.floor(SHAKE.SCRAPE_FLOOR);
+    this.shake.update(realDt);
     this.apply(pose);
   }
 }
