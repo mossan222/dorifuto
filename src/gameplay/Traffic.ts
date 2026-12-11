@@ -23,11 +23,36 @@ interface ScheduleCtx {
   track: Track;
   closed: boolean;
   cfg: TrafficConfig;
+  startS: number;
+  /** Stream speed per lane (target speed of a lane change). */
+  laneSpeed: ReadonlyMap<number, number>;
+  /** Ids from here on are hand-placed (their lane changes are never re-sided). */
+  handPlacedFrom: number;
+}
+
+/** Scheduled speed at time t: v, blended (smoothstep) to change.toV during a lane change. */
+export function scheduleV(c: TrafficCarDef, t: number): number {
+  const ch = c.change;
+  if (!ch || ch.toV === undefined) return c.v;
+  const u = Math.min(Math.max((t - ch.t) / ch.dur, 0), 1);
+  return c.v + (ch.toV - c.v) * smoothstep01(u);
+}
+
+/** Scheduled (bump-free, unwrapped) s at time t: the integral of scheduleV. */
+export function scheduleS(c: TrafficCarDef, t: number): number {
+  const ch = c.change;
+  const s = c.s0 + c.v * t;
+  if (!ch || ch.toV === undefined || t <= ch.t) return s;
+  const dt = t - ch.t;
+  const u = dt / ch.dur;
+  // ∫ smoothstep = dur·(u³ − u⁴/2) during the change, then dt − dur/2
+  const f = u < 1 ? ch.dur * (u * u * u - (u * u * u * u) / 2) : dt - ch.dur / 2;
+  return s + (ch.toV - c.v) * f;
 }
 
 /** Nominal (bump-free) s at time t (closed: wrapped). */
 function sAt(x: ScheduleCtx, c: TrafficCarDef, t: number): number {
-  const s = c.s0 + c.v * t;
+  const s = scheduleS(c, t);
   return x.closed ? x.track.wrapS(s) : s;
 }
 
@@ -36,23 +61,47 @@ function activeAt(x: ScheduleCtx, s: number): boolean {
   return x.closed || (s >= 0 && s <= x.track.length - x.cfg.OPEN_END_CLEAR);
 }
 
+/**
+ * Pass zone (SPEC 4.2): could the player be near s at time t? The player runs between a slow
+ * (PASS_V_MIN after PASS_T_LAG of launch) and a fast (PASS_V_MAX) pace from startS; the zone is that
+ * span widened by PASS_BEHIND / PASS_AHEAD. Validation only cares about cars inside it.
+ */
+export function inPassZone(track: Track, cfg: TrafficConfig, startS: number, s: number, t: number): boolean {
+  const lo = startS + cfg.PASS_V_MIN * Math.max(0, t - cfg.PASS_T_LAG) - cfg.PASS_BEHIND;
+  const hi = startS + cfg.PASS_V_MAX * t + cfg.PASS_AHEAD;
+  if (!track.closed) return s >= lo && s <= hi;
+  if (hi - lo >= track.length) return true;
+  return track.wrapS(s - lo) <= hi - lo;
+}
+
+function inZone(x: ScheduleCtx, s: number, t: number): boolean {
+  return inPassZone(x.track, x.cfg, x.startS, s, t);
+}
+
 function dist(x: ScheduleCtx, a: number, b: number): number {
   return Math.abs(x.closed ? x.track.deltaS(a, b) : a - b);
 }
 
 /**
- * Deterministic traffic schedule for a course (same seed + course → same cars). Generated cars
+ * Deterministic traffic schedule for a course (same seed + course → same cars; seed defaults to
+ * course.traffic.seed, normal play passes a random one per run). Generated cars
  * get ids in s0 order (so "drop the max id" spreads over the lanes), hand-placed cars follow
  * (their own ids are replaced). The result is
  * validated (SPEC 4.2): conflicting lane changes are cancelled, cars that block every lane or
  * enter the start zone early are removed.
  */
-export function generateTraffic(course: CourseDef, track: Track, cfg: TrafficConfig = TRAFFIC): TrafficCarDef[] {
+export function generateTraffic(
+  course: CourseDef,
+  track: Track,
+  cfg: TrafficConfig = TRAFFIC,
+  seed: number = course.traffic.seed,
+): TrafficCarDef[] {
   const def = course.traffic;
-  const rnd = mulberry32(def.seed);
+  const rnd = mulberry32(seed);
   const closed = course.type === 'lap';
   const goal = closed ? track.length : (course.goalS ?? track.length);
   const cars: TrafficCarDef[] = [];
+  const laneSpeed = new Map(def.streams.map((st) => [st.lane, st.speed]));
 
   for (const st of def.streams) {
     const k = 1 - st.speed / cfg.V_REF;
@@ -78,7 +127,9 @@ export function generateTraffic(course: CourseDef, track: Track, cfg: TrafficCon
           const left = st.lane - 1 >= 0;
           const right = st.lane + 1 < track.lanes;
           const toLane = left && right ? (rSide < 0.5 ? st.lane - 1 : st.lane + 1) : left ? st.lane - 1 : st.lane + 1;
-          if (t >= 0 && (left || right)) car.change = { t, toLane, dur: cfg.LANE_CHANGE_DUR };
+          // the car settles into the target lane's flow (its speed), so it does not drift into its cars
+          const toV = laneSpeed.get(toLane) ?? st.speed;
+          if (t >= 0 && (left || right)) car.change = { t, toLane, dur: cfg.LANE_CHANGE_DUR, toV };
         }
         cars.push(car);
       }
@@ -88,75 +139,144 @@ export function generateTraffic(course: CourseDef, track: Track, cfg: TrafficCon
   cars.sort((a, b) => a.s0 - b.s0 || a.lane - b.lane);
   let id = 0;
   for (const c of cars) c.id = id++;
+  const handPlacedFrom = id;
   for (const h of def.handPlaced ?? []) {
     cars.push({ ...h, id: id++, change: h.change ? { ...h.change } : undefined });
   }
 
-  validateSchedule(cars, course, { track, closed, cfg });
+  validateSchedule(cars, course, { track, closed, cfg, startS: course.startS, laneSpeed, handPlacedFrom });
   return cars;
 }
 
-/** In-place validation (SPEC 4.2 rules 1–3), evaluated on t ∈ [0, timeLimit] every VALIDATE_DT. */
+/**
+ * In-place validation (SPEC 4.2 rules 1–3), evaluated on t ∈ [0, timeLimit] every VALIDATE_DT.
+ * Rules 1–2 only count moments where the car is inside the pass zone (inPassZone): what happens
+ * far ahead of / behind every plausible player position is never seen and must not thin the traffic.
+ */
 function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleCtx): void {
   const cfg = x.cfg;
   const steps = Math.floor(course.timeLimit / cfg.VALIDATE_DT + 1e-9);
   const lanes = x.track.lanes;
 
-  // 1. lane changes that bring two cars of one lane closer than MIN_GAP are cancelled. A cancel
-  //    keeps that car in its own lane longer, so repeat until no change is cancelled.
+  // Position, activity / pass zone and lane mask per (car, step), precomputed (a row is redone
+  // when rule 1 edits that car's lane change).
+  const n = cars.length;
+  const nk = steps + 1;
+  const pos = new Float64Array(n * nk);
+  const ok = new Uint8Array(n * nk); // bit0: active, bit1: inside the pass zone
+  const mask = new Uint8Array(n * nk); // occupied lanes (both while changing)
+  const fillRow = (i: number) => {
+    for (let k = 0; k < nk; k++) {
+      const t = k * cfg.VALIDATE_DT;
+      const q = i * nk + k;
+      const sc = sAt(x, cars[i], t);
+      pos[q] = sc;
+      ok[q] = activeAt(x, sc) ? (inZone(x, sc, t) ? 3 : 1) : 0;
+      let m = 0;
+      for (let l = 0; l < lanes; l++) if (occupies(cars[i], l, t)) m |= 1 << l;
+      mask[q] = m;
+    }
+  };
+  for (let i = 0; i < n; i++) fillRow(i);
+
+  // 1. a lane change that brings two cars of one lane closer than MIN_GAP (while the changing car
+  //    is in the pass zone) first tries the other side (generated cars with two neighbours), then
+  //    is cancelled. A cancel keeps that car in its own lane longer, so repeat until nothing changes.
+  const resided = new Uint8Array(n);
   for (let again = true; again; ) {
     again = false;
-    for (const c of cars) {
+    for (let i = 0; i < n; i++) {
+      const c = cars[i];
       const ch = c.change;
       if (!ch) continue;
+      const bit = 1 << ch.toLane;
       let bad = false;
-      for (let k = Math.max(0, Math.floor(ch.t / cfg.VALIDATE_DT)); k <= steps && !bad; k++) {
-        const t = k * cfg.VALIDATE_DT;
-        if (t < ch.t) continue;
-        const sc = sAt(x, c, t);
-        if (!activeAt(x, sc)) continue;
-        for (const o of cars) {
-          if (o === c || !occupies(o, ch.toLane, t)) continue;
-          const so = sAt(x, o, t);
-          if (activeAt(x, so) && dist(x, sc, so) < cfg.MIN_GAP) {
+      for (let k = Math.max(0, Math.ceil(ch.t / cfg.VALIDATE_DT - 1e-9)); k < nk && !bad; k++) {
+        const qi = i * nk + k;
+        if (ok[qi] !== 3) continue;
+        for (let j = 0; j < n; j++) {
+          const qj = j * nk + k;
+          if (j !== i && mask[qj] & bit && ok[qj] && dist(x, pos[qi], pos[qj]) < cfg.MIN_GAP) {
             bad = true;
             break;
           }
         }
       }
-      if (bad) {
+      if (!bad) continue;
+      const other = 2 * c.lane - ch.toLane;
+      if (!resided[i] && c.id < x.handPlacedFrom && other >= 0 && other < lanes) {
+        resided[i] = 1;
+        ch.toLane = other;
+        ch.toV = x.laneSpeed.get(other) ?? c.v;
+      } else {
         c.change = undefined;
-        again = true;
       }
+      fillRow(i);
+      again = true;
     }
   }
 
-  // 2. no moment where every base lane is occupied within ±WALL_WINDOW of a car (drop the max id)
-  const near: TrafficCarDef[] = [];
-  for (let k = 0; k <= steps; k++) {
-    const t = k * cfg.VALIDATE_DT;
-    for (let again = true; again; ) {
-      again = false;
-      for (const c of cars) {
-        const sc = sAt(x, c, t);
-        if (!activeAt(x, sc)) continue;
-        near.length = 0;
-        for (const o of cars) {
-          const so = sAt(x, o, t);
-          if (activeAt(x, so) && dist(x, sc, so) <= cfg.WALL_WINDOW) near.push(o);
+  // 2. no moment where every base lane is occupied within ±WALL_WINDOW of a car in the pass zone.
+  //    Greedy: count how often each car takes part in such a "wall", drop the most frequent (ties:
+  //    non-truck first, then the max id), repeat until no wall is left.
+  //    Every wall candidate (centre car + the cars within the window, with their lane masks) is
+  //    listed once; it stays a wall while its centre and members covering every lane are alive.
+  const full = (1 << lanes) - 1;
+  const alive = new Uint8Array(n).fill(1);
+  const hits = new Int32Array(n);
+  const evCentre: number[] = [];
+  const evStart: number[] = []; // member range of candidate e: [evStart[e], evStart[e + 1])
+  const evCar: number[] = [];
+  const evMask: number[] = [];
+  for (let k = 0; k < nk; k++) {
+    for (let i = 0; i < n; i++) {
+      const qi = i * nk + k;
+      if (ok[qi] !== 3) continue;
+      const from = evCar.length;
+      let m = 0;
+      for (let j = 0; j < n; j++) {
+        const qj = j * nk + k;
+        if (ok[qj] && dist(x, pos[qi], pos[qj]) <= cfg.WALL_WINDOW) {
+          evCar.push(j);
+          evMask.push(mask[qj]);
+          m |= mask[qj];
         }
-        let all = true;
-        for (let l = 0; l < lanes && all; l++) all = near.some((o) => occupies(o, l, t));
-        if (all) {
-          let worst = near[0];
-          for (const o of near) if (o.id > worst.id) worst = o;
-          cars.splice(cars.indexOf(worst), 1);
-          again = true;
-          break;
-        }
+      }
+      if (m === full) {
+        evCentre.push(i);
+        evStart.push(from);
+      } else {
+        evCar.length = evMask.length = from;
       }
     }
   }
+  evStart.push(evCar.length);
+  for (;;) {
+    hits.fill(0);
+    let any = false;
+    for (let e = 0; e < evCentre.length; e++) {
+      if (!alive[evCentre[e]]) continue;
+      let m = 0;
+      for (let q = evStart[e]; q < evStart[e + 1]; q++) if (alive[evCar[q]]) m |= evMask[q];
+      if (m !== full) continue;
+      any = true;
+      for (let q = evStart[e]; q < evStart[e + 1]; q++) if (alive[evCar[q]]) hits[evCar[q]]++;
+    }
+    if (!any) break;
+    let w = -1;
+    for (let i = 0; i < n; i++) {
+      if (!hits[i]) continue;
+      if (w < 0 || hits[i] > hits[w]) {
+        w = i;
+      } else if (hits[i] === hits[w]) {
+        const it = cars[i].type === 'truck';
+        const wt = cars[w].type === 'truck';
+        if (it !== wt ? wt : cars[i].id > cars[w].id) w = i;
+      }
+    }
+    alive[w] = 0;
+  }
+  for (let i = n - 1; i >= 0; i--) if (!alive[i]) cars.splice(i, 1);
 
   // 3. nothing within ±START_CLEAR_RANGE of the start during the first START_CLEAR_TIME seconds
   const startSteps = Math.floor(cfg.START_CLEAR_TIME / cfg.VALIDATE_DT + 1e-9);
@@ -318,7 +438,8 @@ export class TrafficSim {
   private evaluate(c: TrafficCarState, t: number, out: TrafficPose): TrafficPose {
     const def = this.defs[c.index];
     const tr = this.track;
-    let s = def.s0 + def.v * t + c.sb;
+    let s = scheduleS(def, t) + c.sb;
+    const v = scheduleV(def, t);
     if (tr.closed) s = tr.wrapS(s);
     const from = tr.laneCenter(def.lane);
     let dl = from;
@@ -344,13 +465,13 @@ export class TrafficSim {
     out.s = s;
     out.d = d;
     // moving right (d increasing) turns the nose right, i.e. heading decreases (SPEC 0.3)
-    out.heading = p.psi - Math.atan2(ddl, def.v);
+    out.heading = p.psi - Math.atan2(ddl, v);
     out.x = p.x - cs * d;
     out.z = p.z + sn * d;
     out.signal = signal;
     if (out === c) {
       c.lane = lane;
-      c.vLong = def.v + c.vbS;
+      c.vLong = v + c.vbS;
       c.vLat = ddl + c.vbD;
       c.vx = sn * c.vLong - cs * c.vLat;
       c.vz = cs * c.vLong + sn * c.vLat;

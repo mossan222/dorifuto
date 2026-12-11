@@ -1,5 +1,5 @@
 // Traffic drawing (SPEC 4.1 / 4.3): one InstancedMesh per vehicle type and part, so all traffic
-// costs a fixed ~25 draw calls. Each frame the cars within [sU − VIEW_BEHIND, sU + VIEW_AHEAD] are
+// costs a fixed ~28 draw calls (incl. drop shadow plates and large unlit tail lamps). Each frame the cars within [sU − VIEW_BEHIND, sU + VIEW_AHEAD] are
 // evaluated at t_render (time functions, no interpolation buffer), placed on the track surface
 // (y, grade pitch, bank roll like the player) and packed into the instance slots ("pool").
 // Blinkers flash at BLINK_HZ while a lane change is signalled.
@@ -12,7 +12,7 @@ import { carWheelPositions, getCarGeometries } from './car/proceduralCar';
 import { getTruckGeometries, truckBlinkerPositions } from './car/proceduralTruck';
 import { merge, place } from './geometry';
 
-type PartKind = 'paint' | 'cargo' | 'trim' | 'glass' | 'head' | 'tail' | 'tire' | 'rim';
+type PartKind = 'shadow' | 'paint' | 'cargo' | 'trim' | 'glass' | 'head' | 'tail' | 'tire' | 'rim';
 
 interface Batch {
   parts: { kind: PartKind; geo: THREE.BufferGeometry }[];
@@ -37,9 +37,42 @@ const ONE = new THREE.Vector3(1, 1, 1);
 const MIRROR_X = new THREE.Vector3(-1, 1, 1);
 const mat = new THREE.Matrix4();
 
-function lampBox(x: number, y: number, z: number): THREE.BufferGeometry {
-  const [w, h, d] = TRAFFIC_VIEW.blinkerSize;
+function lampBox(x: number, y: number, z: number, size: readonly [number, number, number] = TRAFFIC_VIEW.blinkerSize): THREE.BufferGeometry {
+  const [w, h, d] = size;
   const g = place(new THREE.BoxGeometry(w, h, d), x, y, z);
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/**
+ * Large unlit tail lamps (far visibility), replacing the model's small ones. Cars: a pair on the
+ * rear panel (+ the van's high-mount lamp); trucks: a pair on the cargo door + top corner markers.
+ */
+function tailLamps(type: TrafficType): THREE.BufferGeometry {
+  const { length, width: W, height: H } = TRAFFIC_TYPES[type];
+  const v = TRAFFIC_VIEW;
+  const z = -length / 2 - v.tailLampDepth / 2 + 0.02;
+  const w = W * v.tailLampWidthRatio;
+  const x = W / 2 - w / 2 - 0.06;
+  const size: [number, number, number] = [w, v.tailLampHeight, v.tailLampDepth];
+  const y = type === 'truck' ? 1.3 : 0.72;
+  const boxes = [lampBox(x, y, z, size), lampBox(-x, y, z, size)];
+  if (type === 'truck') {
+    const m: [number, number, number] = [0.3, 0.22, v.tailLampDepth];
+    boxes.push(lampBox(W / 2 - 0.2, H - 0.2, z, m), lampBox(-W / 2 + 0.2, H - 0.2, z, m));
+  } else if (type === 'van') {
+    // high-mount lamp on the sloped rear of the tall cabin (proceduralCar van: roof 1.86 m)
+    boxes.push(lampBox(0, 1.76, -length / 2 + 0.34, [0.6, 0.1, v.tailLampDepth]));
+  }
+  return merge(boxes);
+}
+
+/** Dark plate just above the road under the footprint (contact shadow / outline). */
+function dropShadow(type: TrafficType): THREE.BufferGeometry {
+  const { length, width } = TRAFFIC_TYPES[type];
+  const pad = TRAFFIC_VIEW.dropShadowPad;
+  const g = new THREE.PlaneGeometry(width + 2 * pad, length + 2 * pad).rotateX(-Math.PI / 2);
+  g.translate(0, TRAFFIC_VIEW.dropShadowY, 0);
   g.deleteAttribute('uv');
   return g;
 }
@@ -51,7 +84,7 @@ function buildBatch(type: TrafficType): Batch {
   let lamps: [number, number, number][];
   if (type === 'truck') {
     const g = getTruckGeometries(spec);
-    parts = (['paint', 'cargo', 'trim', 'glass', 'head', 'tail', 'tire', 'rim'] as const).map((kind) => ({ kind, geo: g[kind] }));
+    parts = (['paint', 'cargo', 'trim', 'glass', 'head', 'tire', 'rim'] as const).map((kind) => ({ kind, geo: g[kind] }));
     lamps = truckBlinkerPositions(spec);
   } else {
     const opts = {
@@ -69,20 +102,19 @@ function buildBatch(type: TrafficType): Batch {
       { kind: 'trim', geo: g.trim },
       { kind: 'glass', geo: g.glass },
       { kind: 'head', geo: g.head },
-      { kind: 'tail', geo: g.tail },
       { kind: 'tire', geo: tire },
       { kind: 'rim', geo: rim },
     ];
     const hl = spec.length / 2;
     const x = spec.width / 2 - 0.14;
-    // proud of the nose / tail, below the tail lamps
+    // proud of the nose / tail, below the (traffic) tail lamps
     lamps = [
       [x, 0.6, hl - 0.01],
-      [x, 0.56, -hl - 0.03],
+      [x, 0.48, -hl - 0.03],
     ];
   }
   return {
-    parts,
+    parts: [{ kind: 'shadow', geo: dropShadow(type) }, ...parts, { kind: 'tail', geo: tailLamps(type) }],
     blinkGeo: merge(lamps.map(([x, y, z]) => lampBox(x, y, z))),
     meshes: [],
     paint: null,
@@ -103,12 +135,21 @@ export class TrafficView {
   constructor() {
     this.root.name = 'traffic';
     this.materials = {
+      shadow: new THREE.MeshBasicMaterial({
+        color: PALETTE.trafficShadow,
+        transparent: true,
+        opacity: TRAFFIC_VIEW.dropShadowOpacity,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
       paint: new THREE.MeshPhongMaterial({ color: '#ffffff', shininess: 50, specular: '#444444', flatShading: true }),
       cargo: new THREE.MeshLambertMaterial({ color: PALETTE.truckCargo, flatShading: true }),
       trim: new THREE.MeshLambertMaterial({ color: PALETTE.truckChassis, flatShading: true }),
       glass: new THREE.MeshPhongMaterial({ color: PALETTE.glass, shininess: 120, specular: '#9fb8d6', flatShading: true }),
       head: new THREE.MeshBasicMaterial({ color: PALETTE.headlight }),
-      tail: new THREE.MeshLambertMaterial({ color: PALETTE.taillight, emissive: PALETTE.taillightOn, emissiveIntensity: 0.3 }),
+      tail: new THREE.MeshBasicMaterial({ color: PALETTE.trafficTail }),
       tire: new THREE.MeshLambertMaterial({ color: PALETTE.tire, flatShading: true }),
       rim: new THREE.MeshPhongMaterial({ color: PALETTE.rim, shininess: 50, flatShading: true }),
     };

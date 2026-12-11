@@ -29,6 +29,11 @@ export interface TrafficConfig {
   BLINK_LEAD: number;
   BLINK_HZ: number;
   VALIDATE_DT: number;
+  PASS_V_MIN: number;
+  PASS_V_MAX: number;
+  PASS_T_LAG: number;
+  PASS_AHEAD: number;
+  PASS_BEHIND: number;
   START_CLEAR_TIME: number;
   START_CLEAR_RANGE: number;
   OPEN_END_CLEAR: number;
@@ -51,6 +56,12 @@ export const TRAFFIC: TrafficConfig = {
   BLINK_LEAD: 1.0, // s of blinking before the lane change starts
   BLINK_HZ: 2,
   VALIDATE_DT: 0.1, // s: schedule validation step
+  // pass zone (SPEC 4.2): validation rules 1–2 only where the player can be at time t
+  PASS_V_MIN: 34, // m/s: slow player pace (after PASS_T_LAG; bronze ≈ 38 m/s average)
+  PASS_V_MAX: 58, // m/s: fast player pace (boosting; gold ≈ 48 m/s average)
+  PASS_T_LAG: 3, // s: launch allowance for the slow pace
+  PASS_AHEAD: 100, // m: margin ahead of the fast pace
+  PASS_BEHIND: 30, // m: margin behind the slow pace
   START_CLEAR_TIME: 5, // s: cars entering ±START_CLEAR_RANGE of startS in [0, this] are removed
   START_CLEAR_RANGE: 120, // m
   OPEN_END_CLEAR: 6, // m: sprint courses: cars disappear past L − this (before the end barrier)
@@ -63,7 +74,15 @@ export const TRAFFIC: TrafficConfig = {
 export const TRAFFIC_VIEW = {
   sedanWheelbase: 2.7, // m
   vanWheelbase: 2.95, // m
-  blinkerSize: [0.22, 0.12, 0.08] as [number, number, number], // m (x, y, z) per lamp
+  blinkerSize: [0.34, 0.2, 0.1] as [number, number, number], // m (x, y, z) per lamp (unlit, bright)
+  /** Tail lamps (unlit bright red, readable from far away): width = ratio × car width, height, depth (m). */
+  tailLampWidthRatio: 0.3,
+  tailLampHeight: 0.24,
+  tailLampDepth: 0.06,
+  /** Drop shadow plate under each car: margin beyond the footprint (m), height over the road (m), opacity. */
+  dropShadowPad: 0.35,
+  dropShadowY: 0.03,
+  dropShadowOpacity: 0.55,
   initialCapacity: 8, // instances per type, grown on demand
   castShadow: true,
 };

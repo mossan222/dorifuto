@@ -30,8 +30,12 @@ import type { TrafficCarDef } from '../courses/CourseTypes';
 const trackCache = new Map<string, Track>();
 const trafficCache = new Map<string, TrafficCarDef[]>();
 
-/** Traffic schedule of a course (generated once per course id + version). */
-export function courseTraffic(course: CourseDef, track: Track): TrafficCarDef[] {
+/**
+ * Traffic schedule of a course for a seed (default: the course's own seed). Schedules for the
+ * course seed are generated once per course id + version; other seeds (random runs) are not cached.
+ */
+export function courseTraffic(course: CourseDef, track: Track, seed: number = course.traffic.seed): TrafficCarDef[] {
+  if (seed !== course.traffic.seed) return generateTraffic(course, track, undefined, seed);
   const key = `${course.id}@${course.version}`;
   let t = trafficCache.get(key);
   if (!t) {
@@ -41,9 +45,16 @@ export function courseTraffic(course: CourseDef, track: Track): TrafficCarDef[] 
   return t;
 }
 
+/** A fresh random traffic seed (normal play: a new layout on every start / retry). */
+export function randomTrafficSeed(): number {
+  return Math.floor(Math.random() * 0x7fffffff) + 1;
+}
+
 export interface RaceSimOptions {
   /** Spawn the course traffic (default true; ?traffic=0 turns it off). */
   traffic?: boolean;
+  /** Traffic seed (default: the course's own seed, deterministic). */
+  trafficSeed?: number;
 }
 
 /** A real traffic contact of the last step (SPEC 4.5). */
@@ -78,7 +89,11 @@ export class RaceSim {
   readonly miniTurbo = new MiniTurbo();
   readonly boost: Boost;
   readonly timing: Timing;
-  readonly traffic: TrafficSim;
+  /** Replaced by reseedTraffic (a new schedule); the reference is not stable across runs. */
+  traffic: TrafficSim;
+  /** Seed of the current traffic schedule. */
+  trafficSeed: number;
+  private readonly trafficOn: boolean;
   readonly run = new RunSession();
   readonly goal: number;
   /** Game time of the run (s), advanced only while timed. */
@@ -120,11 +135,28 @@ export class RaceSim {
   ) {
     this.track = courseTrack(course);
     this.tracker = new TrackTracker(this.track);
-    this.traffic = new TrafficSim(opts.traffic === false ? [] : courseTraffic(course, this.track), this.track, tuning);
+    this.trafficOn = opts.traffic !== false;
+    this.trafficSeed = opts.trafficSeed ?? course.traffic.seed;
+    this.traffic = this.makeTraffic();
     this.boost = new Boost(undefined, undefined, tuning);
     this.goal = goalSU(course, this.track);
     this.timing = new Timing(course.checkpoints, this.goal);
     this.reset();
+  }
+
+  private makeTraffic(): TrafficSim {
+    const defs = this.trafficOn ? courseTraffic(this.course, this.track, this.trafficSeed) : [];
+    return new TrafficSim(defs, this.track, this.tuning);
+  }
+
+  /**
+   * Regenerate the traffic schedule from another seed (same validation, SPEC 4.2). Call before
+   * reset(); a no-op when the seed is unchanged.
+   */
+  reseedTraffic(seed: number): void {
+    if (seed === this.trafficSeed) return;
+    this.trafficSeed = seed;
+    this.traffic = this.makeTraffic();
   }
 
   /** Lateral centre of the start lane. */

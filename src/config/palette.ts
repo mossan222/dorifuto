@@ -40,11 +40,13 @@ export const PALETTE = {
   coneBase: '#2b2f36',
 
   carPaint: '#ff4d3d',
-  // traffic (SPEC 4.1): muted so the player's red stands out
-  trafficPaints: ['#f2f2ee', '#b9bec4', '#2d3e66', '#26282d', '#d6c6a5', '#6f8a6a'],
-  truckCargo: '#e4e3dc',
-  truckChassis: '#33363c',
-  blinker: '#ffa21a',
+  // traffic (SPEC 4.1): bright, high contrast on the dark asphalt; no red (the player's colour)
+  trafficPaints: ['#ffffff', '#ffd23f', '#5cc8ff', '#ff9f43', '#5fe3b0', '#c7a6ff'],
+  truckCargo: '#fbfaf4',
+  truckChassis: '#1e2126',
+  blinker: '#ffb31a',
+  trafficTail: '#ff2020',
+  trafficShadow: '#05070a',
   parkedPaints: ['#5c7cfa', '#f4f4f4', '#ffd166', '#4cc9a0', '#9aa3ad'],
   carTrim: '#2b2f36',
   glass: '#1c2736',

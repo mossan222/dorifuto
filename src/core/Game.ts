@@ -9,7 +9,7 @@ import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS } from '../config/tuning';
 import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot } from '../gameplay/Autopilot';
-import { RaceSim } from '../gameplay/RaceSim';
+import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import { toMs } from '../gameplay/Timing';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
 import { DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
@@ -40,6 +40,8 @@ export interface GameOptions {
   bot: boolean;
   /** Build the course without the city (?city=0, draw-call checks). */
   noCity: boolean;
+  /** Fixed traffic seed (?seed=N, reproducible layout); null = a random layout on every start / retry. */
+  trafficSeed: number | null;
   /** Spawn traffic (?traffic=0 turns it off). */
   traffic: boolean;
 }
@@ -80,6 +82,7 @@ export class Game {
   readonly bot: boolean;
   readonly noCity: boolean;
   readonly trafficOn: boolean;
+  readonly fixedTrafficSeed: number | null;
 
   courseIndex = 0;
   course: CourseDef = COURSES[0];
@@ -113,6 +116,7 @@ export class Game {
     this.bot = opts.bot;
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;
+    this.fixedTrafficSeed = opts.trafficSeed;
     this.renderer = new Renderer(container);
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.carView = new CarView(opts.debug);
@@ -140,11 +144,10 @@ export class Game {
     this.course = COURSES[this.courseIndex];
     let sim = this.sims.get(this.course.id);
     if (!sim) {
-      sim = new RaceSim(this.course, undefined, { traffic: this.trafficOn });
+      sim = new RaceSim(this.course, undefined, { traffic: this.trafficOn, trafficSeed: this.fixedTrafficSeed ?? undefined });
       this.sims.set(this.course.id, sim);
     }
     this.sim = sim;
-    this.trafficView.setSim(sim.traffic);
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -163,6 +166,9 @@ export class Game {
   /** Instant retry (SPEC 1.3): reset everything in place and enter READY within this frame. */
   retry(): void {
     const sim = this.sim;
+    // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
+    if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
+    this.trafficView.setSim(sim.traffic);
     sim.reset();
     const c = sim.car;
     const tr = sim.tracker;
@@ -402,7 +408,7 @@ export class Game {
         `v ${carSpeed(c).toFixed(2)} vF ${forwardSpeed(c).toFixed(2)} slip ${(c.slip / DEG).toFixed(1)}° drift ${c.drifting ? c.driftDir : 0}`,
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,
         `charge ${this.sim.miniTurbo.charge.toFixed(2)} Lv${this.sim.miniTurbo.level}  boost ${this.sim.boost.remaining.toFixed(2)}s env ${this.sim.boost.env.toFixed(2)}`,
-        `traffic ${this.sim.traffic.count} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
+        `traffic ${this.sim.traffic.count} seed ${this.sim.trafficSeed} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

@@ -25,7 +25,8 @@ export interface TrafficCarDef {
   lane: number;
   s0: number;
   v: number;
-  change?: { t: number; toLane: number; dur: number };
+  /** Lane change: the speed blends from v to toV (default v) with the lateral move (SPEC 4.2). */
+  change?: { t: number; toLane: number; dur: number; toV?: number };
 }
 
 export interface TrafficDef {

@@ -40,7 +40,7 @@ export const bayside: CourseDef = {
   gates: [],
   traffic: {
     seed: 101,
-    laneChangeProb: 0.1,
+    laneChangeProb: 0.35,
     streams: [
       { lane: 0, speed: 20, meet: [130, 200], truckRatio: 0.3 },
       { lane: 1, speed: 24, meet: [150, 230], truckRatio: 0.1 },

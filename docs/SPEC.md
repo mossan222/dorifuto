@@ -128,7 +128,7 @@
 1. `resetCarState`（コース開始位置 `startS`・`startLane`・向き=ψ(startS)、速度 0）、`prev/pose` も同値に。
 2. `TrackTracker.reset(startS)`、`RunSession.reset()`、`Timing.reset()`。
 3. `Boost.reset()`、`MiniTurbo.reset()`、`NearMiss.reset()`、`Gates.reset()`。
-4. `TrafficSim.reset()`（スケジュールは再生成しない。押され量・接触フラグ・ニアミス状態だけ初期化）。
+4. 通常プレイ（`?seed` 指定なし）は新しいランダムシードで一般車スケジュールを再生成（`RaceSim.reseedTraffic`、4.2）。`?seed=N` 指定時は再生成しない。その後 `TrafficSim.reset()`（押され量・接触フラグ・ニアミス状態を初期化）。
 5. `GhostRecorder.clear()`、`GhostPlayer.seek(0)`。
 6. `timeFx.reset()`、シェイク trauma=0、FOV キック=0、カメラを補間なしスナップ。
 7. パーティクル・スキッドマーク・アフターファイアを全消去。
@@ -534,7 +534,8 @@ mods: capBonus·env, accel·env
 | `sedan` | 4.4×1.8×1.4 m | `proceduralCar` の塗装違い | 既定 |
 | `van` | 4.8×1.95×1.9 m | `proceduralCar` を縦に伸ばした派生（屋根を高く） | 非トラックの 25% |
 | `truck` | 8.5×2.4×3.2 m | 新規 `proceduralTruck`（キャブ＋荷台箱） | 車線ごとの比率 |
-- 塗装は `PALETTE.trafficPaints`（白・銀・紺・黒・ベージュ・くすんだ緑）。プレイヤーの赤が最も目立つこと。
+- 塗装は `PALETTE.trafficPaints`（白・イエロー・スカイブルー・明るいオレンジ・ミント・ラベンダー）。暗いアスファルトに対し高コントラストな明色のみ（濃紺・黒・ダークグレーは使わない）。赤はプレイヤー専用で使わない。トラックの荷台は白、シャシー・バンパー類は濃色でメリハリを付ける。
+- 視認性（`TrafficView`、パラメータは `TRAFFIC_VIEW`）: 全車種のリアに大きめの非照明（`MeshBasicMaterial`）高輝度赤テールランプ（幅 = 車幅 × 0.3、高さ 0.24 m。トラックは荷台扉＋上端コーナーマーカー、バンはハイマウント付き）。ウインカーは 0.34×0.2 m の明るいオレンジ。車体直下にフットプリント＋0.35 m の濃い接地影板（不透明度 0.55）。いずれも車種ごとの InstancedMesh に含め、描画は合計 ~28 draw calls 固定。
 - 衝突箱 = L×W の OBB。
 
 ### 4.2 決定論的スケジュール生成（`gameplay/Traffic.ts: generateTraffic`）
@@ -548,18 +549,21 @@ interface TrafficDef {
   handPlaced?: TrafficCarDef[];        // 手置き（ゲート前に遅いトラックを置く等）
 }
 interface TrafficCarDef { id: number; type: 'sedan'|'van'|'truck'; lane: number; s0: number; v: number;
-  change?: { t: number; toLane: number; dur: number } }
+  change?: { t: number; toLane: number; dur: number; toV?: number } }   // toV 省略時は v のまま
 ```
 - **「出会い間隔」での指定**: 基準プレイヤー速度 `V_REF = 46 m/s` で走ったときに、その車線の車と `meet` m ごとに出会うように配置する。
   - 実車間 `gap = U(meet[0], meet[1])·(1 − v/V_REF)`（`U` はシード乱数）、ただし `gap ≥ TRAFFIC_MIN_GAP (28 m)`。
   - 配置範囲 `s0 ∈ [startS + SAFE_AHEAD, sEndRef]`、`sEndRef = goal·(1 − v/V_REF) + 60`（基準プレイヤーがゴールまでに出会う最後の車まで）。lap は `goal = L`、`s0` は巡回。
   - lap のみ、スタート直後に後ろから追突されないよう `s0 ∈ [L − SAFE_BEHIND, L)` には置かない。
-- **車線変更**: 各車 `laneChangeProb` の確率。基準遭遇時刻 `t_meet = (s0 − startS)/(V_REF − v)` に対し `t = t_meet − U(1.5, 3.0)`、`toLane` は隣接する基本車線、`dur = 2.5 s`。開始 1.0 s 前からウインカー点滅（表示のみ、2 Hz）。速度は変えない。
-- **生成時検証**（決定論的に修正）: `t ∈ [0, timeLimit]` を 0.1 s 刻みで評価し、
-  1. 同一車線（車線変更中は両車線を占有とみなす）で前後の車間が `TRAFFIC_MIN_GAP` 未満になる車線変更は **取り消す**。
-  2. ある時刻にある車の前後 `WALL_WINDOW (12 m)` 以内に **全車線が埋まる** なら、その中で `id` が最大の車を **削除**。
+- **車線変更**: 各車 `laneChangeProb` の確率。基準遭遇時刻 `t_meet = (s0 − startS)/(V_REF − v)` に対し `t = t_meet − U(1.5, 3.0)`、`toLane` は隣接する基本車線、`dur = 2.5 s`。開始 1.0 s 前からウインカー点滅（表示のみ、2 Hz）。速度は横移動と同じ smoothstep で移動先車線の流れの速度 `toV`（その車線の `LaneStream.speed`）へ移る（移動先の車列に追突・被追突し続けないため。位置は 4.3 の解析式）。
+- **通過想定ゾーン**（`inPassZone`）: 時刻 t にプレイヤーが居うる区間 `[startS + PASS_V_MIN·max(0, t − PASS_T_LAG) − PASS_BEHIND, startS + PASS_V_MAX·t + PASS_AHEAD]`（遅いペース〜速いペース＋マージン。lap は巡回し、区間長が L 以上なら全周）。プレイヤーから見えない場所・時刻の重なりで一般車を間引かないよう、検証 1・2 はこのゾーン内だけで行う。
+- **生成時検証**（決定論的に修正）: `t ∈ [0, timeLimit]` を 0.1 s 刻みで評価し（位置は事前計算）、
+  1. 車線変更する車が **通過想定ゾーン内** に居る時刻に、移動先車線（車線変更中は両車線を占有とみなす）の車との車間が `TRAFFIC_MIN_GAP` 未満になるなら、まず反対側の隣接車線へ振り替え（生成車で両側に車線がある場合のみ1回。手置き車は振り替えない）、それでも駄目なら **取り消す**。変化がなくなるまで繰り返す。
+  2. **通過想定ゾーン内** の車の前後 `WALL_WINDOW (12 m)` 以内に **全車線が埋まる** 時刻があれば、そのような「壁」に関与した回数が最多の車を **削除**（同数なら非トラック優先、さらに同数なら `id` 最大）。壁がなくなるまで繰り返す。
   3. `t ∈ [0, 5]` にスタート位置の前後 120 m に入る車は削除。
-- 同じ `seed` と同じコースなら完全に同じ配置（テストで検証）。
+- 目安（bayside、`laneChangeProb 0.35`、20 シード平均）: 生成約 36 台 → 検証後 約 26 台（トラック約 4.6・車線変更約 4、各車線に分散）。生成時間 約 10 ms（リトライ毎に実行可）。
+- 同じ `seed` と同じコースなら完全に同じ配置（テストで検証）。`generateTraffic(course, track, cfg?, seed?)` の `seed` 省略時は `TrafficDef.seed`。
+- **シードの選び方**: 通常プレイはコース開始時および `R` リトライのたびに **ランダムシード** を生成して再配置する（上記の生成時検証はそのまま適用）。URL `?seed=N` 指定時は全ランで固定シード N。単体テスト・E2E（`RaceSim` を直接使う）はシード省略で `TrafficDef.seed`、または `RaceSimOptions.trafficSeed` で明示指定し決定論的に生成する。デバッグ表示（`?debug=1`）に現在のシードを表示し、`?seed=` で再現できる。
 
 | パラメータ（`config/traffic.ts`） | 値 |
 |---|---|
@@ -567,15 +571,20 @@ interface TrafficCarDef { id: number; type: 'sedan'|'van'|'truck'; lane: number;
 | `TRAFFIC_MIN_GAP` | 28 m |
 | `SAFE_AHEAD` / `SAFE_BEHIND` | 120 m / 150 m |
 | `WALL_WINDOW` | 12 m |
+| `PASS_V_MIN` / `PASS_V_MAX` | 34 m/s / 58 m/s |
+| `PASS_T_LAG` | 3 s |
+| `PASS_AHEAD` / `PASS_BEHIND` | 100 m / 30 m |
 | `LANE_CHANGE_DUR` | 2.5 s |
 | `BLINK_LEAD` / `BLINK_HZ` | 1.0 s / 2 Hz |
 | `VIEW_AHEAD` / `VIEW_BEHIND` | 450 m / 80 m |
 
 ### 4.3 位置の計算（`TrafficSim`）
 ```
-s_j(t)  = s0 + v·t + sb_j                       // lap は mod L
-d_j(t)  = lerp(laneCenter(from), laneCenter(to), smoothstep((t − t_c)/dur)) + db_j
-heading = ψ(s_j) + atan2(dd/dt, v)
+u       = (t − t_c)/dur
+v_j(t)  = v + (toV − v)·smoothstep(clamp01(u))   // 車線変更なし・toV 省略時は v
+s_j(t)  = s0 + v·t + (toV − v)·F(t) + sb_j      // F = 0 (u≤0), dur·(u³ − u⁴/2) (0<u<1), (t − t_c) − dur/2 (u≥1)。lap は mod L
+d_j(t)  = lerp(laneCenter(from), laneCenter(to), smoothstep(u)) + db_j
+heading = ψ(s_j) + atan2(dd/dt, v_j(t))
 押され量（接触時のみ変化、固定ステップで積分）:
   vb_s ← vb_s·exp(−dt/TRAFFIC_BUMP_TAU);  sb += vb_s·dt
   vb_d ← vb_d·exp(−dt/TRAFFIC_BUMP_TAU);  db += vb_d·dt;  abs(db) ≤ TRAFFIC_BUMP_MAX_LAT（超えたら vb_d=0）
@@ -896,7 +905,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - `extraLanes`: `{ side:'left', sStart:1030, sTaper:1100, sEnd:1170 }`
 - `checkpoints [700, 1450, 2120]`
 - `gates`: `{ s:420, lane:1 }`（直線中央・入門）、`{ s:1395, lane:2 }`（右135°出口のイン）、`{ s:2068, lane:0 }`（90°左出口のイン＝遅い車線）
-- `traffic`: seed 101、`laneChangeProb 0.1`
+- `traffic`: seed 101、`laneChangeProb 0.35`
 
   | lane | speed | meet | truckRatio |
   |---|---|---|---|
@@ -1090,6 +1099,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?debug=1` | lil-gui パネル、FPS・draw calls、物理値（v, vF, slip, s, d, ψ_rel, charge, boost）、衝突箱・トラックサンプル・壁線の可視化 |
 | `?ghost=0` | ゴースト非表示 |
 | `?traffic=0` | 一般車なし（デバッグ） |
+| `?seed=N` | 一般車の配置シードを N に固定（再現デバッグ。省略時は開始・リトライごとにランダム） |
 | `?bot=1` | 自動走行で走らせる（デバッグ・デモ） |
 | `?city=0` | ビル群なしでコースを構築（描画負荷の確認用） |
 - lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`TUNING を JSON 出力`。
