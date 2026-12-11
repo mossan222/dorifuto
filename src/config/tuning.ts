@@ -1,4 +1,4 @@
-// Vehicle physics parameters (SPEC 3.2 / 2.9). Angles in degrees here, converted at use site.
+// Vehicle physics parameters (SPEC 3.2 / 2.9 / 4.5). Angles in degrees here, converted at use site.
 // Mutable object so the debug panel can tweak values at runtime.
 
 export interface Tuning {
@@ -49,9 +49,18 @@ export interface Tuning {
   WALL_DRIFT_CANCEL_SEV: number;
   WALL_SCRAPE_MIN_SPEED: number;
   CONTACT_SPEED: number;
-  /** Static-obstacle response of the old test ground (physics/Collision.ts). Replaced in TASKS 2-5. */
-  COLLISION_RESTITUTION: number;
-  COLLISION_FRICTION: number;
+  TRAFFIC_RESTITUTION: number;
+  TRAFFIC_SHARE: number;
+  TRAFFIC_BUMP_MAX_DV: number;
+  TRAFFIC_BUMP_TAU: number;
+  TRAFFIC_RETURN_TAU: number;
+  TRAFFIC_BUMP_MAX_LAT: number;
+  TRAFFIC_FRICTION: number;
+  TRAFFIC_FULL_IMPACT: number;
+  TRAFFIC_SIDE_KICK: number;
+  TRAFFIC_YAW_KICK: number;
+  TRAFFIC_IGNORE_TIME: number;
+  TRAFFIC_DRIFT_CANCEL_SEV: number;
 }
 
 export const TUNING: Tuning = {
@@ -102,8 +111,19 @@ export const TUNING: Tuning = {
   WALL_DRIFT_CANCEL_SEV: 0.5,
   WALL_SCRAPE_MIN_SPEED: 5, // m/s
   CONTACT_SPEED: 1.5, // m/s: impacts faster than this count as a contact
-  COLLISION_RESTITUTION: 0.2,
-  COLLISION_FRICTION: 0.85, // tangential speed kept per impact
+  // traffic contact (SPEC 4.5)
+  TRAFFIC_RESTITUTION: 0.1,
+  TRAFFIC_SHARE: 0.5, // share of the impulse taken by the traffic car
+  TRAFFIC_BUMP_MAX_DV: 14, // m/s: cap of the traffic car's bump velocity per contact
+  TRAFFIC_BUMP_TAU: 0.6, // s: bump velocity decay
+  TRAFFIC_RETURN_TAU: 2.0, // s: lateral bump offset returns to the lane
+  TRAFFIC_BUMP_MAX_LAT: 1.0, // m
+  TRAFFIC_FRICTION: 0.15, // tangential relative speed ×(1 − this·sev)
+  TRAFFIC_FULL_IMPACT: 15, // m/s: sev = 1
+  TRAFFIC_SIDE_KICK: 3, // m/s (×sev)
+  TRAFFIC_YAW_KICK: 0.8, // rad/s (×sev)
+  TRAFFIC_IGNORE_TIME: 0.4, // s: no second penalty from the same car
+  TRAFFIC_DRIFT_CANCEL_SEV: 0.35,
 };
 
 /** Fixed physics timestep (SPEC 1.1). */

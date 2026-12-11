@@ -1,14 +1,17 @@
-// Low-poly sporty hatchback built from primitives (no external assets).
+// Low-poly sporty hatchback built from primitives (no external assets), plus a van derivative
+// (tall boxy cabin, no wing) used by the traffic (SPEC 4.1).
 // Footprint exactly matches length × width so the collision box lines up with the visual.
 import * as THREE from 'three';
 import { PALETTE } from '../../config/palette';
 import { hexahedron, merge, place } from '../geometry';
-import type { CarLights, CarModel, CarModelOptions, CarWheel } from './CarMesh';
+import type { CarLights, CarModel, CarModelOptions, CarStyle, CarWheel } from './CarMesh';
 
-const WHEEL_R = 0.34;
+export const WHEEL_R = 0.34;
 const WHEEL_W = 0.26;
+/** Van: extra cabin height over the hatchback (m). */
+const VAN_ROOF_LIFT = 0.5;
 
-interface CarGeometries {
+export interface CarGeometries {
   paint: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
   glass: THREE.BufferGeometry;
@@ -22,7 +25,7 @@ interface CarGeometries {
 const geoCache = new Map<string, CarGeometries>();
 
 /** Strip to position+normal so every part can be merged together. */
-function pn(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function pn(g: THREE.BufferGeometry): THREE.BufferGeometry {
   const ng = g.index ? g.toNonIndexed() : g;
   for (const name of Object.keys(ng.attributes)) {
     if (name !== 'position' && name !== 'normal') ng.deleteAttribute(name);
@@ -35,7 +38,8 @@ function box(w: number, h: number, d: number, x: number, y: number, z: number, r
   return pn(place(new THREE.BoxGeometry(w, h, d), x, y, z, 0, rotX));
 }
 
-function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries {
+function buildGeometries(L: number, W: number, wheelbase: number, style: CarStyle): CarGeometries {
+  const van = style === 'van';
   const hl = L / 2;
   const axle = wheelbase / 2;
   const archR = WHEEL_R + 0.09;
@@ -74,11 +78,15 @@ function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries
 
   // ---- cabin (glass block) + roof + pillars via inset glass on a painted shell ----
   const hwB = W / 2 - 0.12;
-  const hwT = W / 2 - 0.27;
+  const hwT = W / 2 - (van ? 0.17 : 0.27);
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  // order: FL, RL, RR, FR  (L = +X)
-  const cb = [V(hwB, 0.9, 0.75), V(hwB, 0.92, -1.45), V(-hwB, 0.92, -1.45), V(-hwB, 0.9, 0.75)];
-  const ct = [V(hwT, 1.36, 0.0), V(hwT, 1.36, -1.02), V(-hwT, 1.36, -1.02), V(-hwT, 1.36, 0.0)];
+  // order: FL, RL, RR, FR  (L = +X). The van's cabin runs to the tail and stands VAN_ROOF_LIFT taller.
+  const cbRear = van ? -hl + 0.3 : -1.45;
+  const ctFront = van ? 0.2 : 0.0;
+  const ctRear = van ? -hl + 0.38 : -1.02;
+  const topY = van ? 1.36 + VAN_ROOF_LIFT : 1.36;
+  const cb = [V(hwB, 0.9, 0.75), V(hwB, 0.92, cbRear), V(-hwB, 0.92, cbRear), V(-hwB, 0.9, 0.75)];
+  const ct = [V(hwT, topY, ctFront), V(hwT, topY, ctRear), V(-hwT, topY, ctRear), V(-hwT, topY, ctFront)];
   const shell = pn(hexahedron(cb, ct));
   // glass panels slightly outside each side face, inset from the edges → pillars remain visible
   const glassParts: THREE.BufferGeometry[] = [];
@@ -107,10 +115,11 @@ function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries
     g.computeVertexNormals();
     glassParts.push(g);
   }
-  const roof = box(hwT * 2 + 0.06, 0.05, 1.12, 0, 1.38, -0.51);
+  const roofLen = ctFront - ctRear + 0.1;
+  const roof = box(hwT * 2 + 0.06, 0.05, roofLen, 0, topY + 0.02, (ctFront + ctRear) / 2);
 
-  // ---- spoiler, mirrors ----
-  const wing = box(W - 0.2, 0.05, 0.3, 0, 1.13, -hl + 0.2, -0.08);
+  // ---- spoiler (hatchback only), mirrors ----
+  const wing = van ? null : box(W - 0.2, 0.05, 0.3, 0, 1.13, -hl + 0.2, -0.08);
   const mirrors = [1, -1].map((sx) => box(0.2, 0.11, 0.13, sx * (W / 2 + 0.02), 1.0, 0.62));
 
   // ---- dark trim: bumpers, grille, skirts, diffuser, spoiler struts ----
@@ -121,15 +130,21 @@ function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries
     box(W * 0.6, 0.08, 0.1, 0, 0.27, -hl + 0.1), // diffuser
     box(0.06, 0.1, wheelbase - 2 * archR - 0.05, W / 2 - 0.02, 0.32, 0), // skirts
     box(0.06, 0.1, wheelbase - 2 * archR - 0.05, -W / 2 + 0.02, 0.32, 0),
-    box(0.06, 0.2, 0.1, 0.5, 1.01, -hl + 0.22), // spoiler struts
-    box(0.06, 0.2, 0.1, -0.5, 1.01, -hl + 0.22),
+    ...(van
+      ? []
+      : [
+          box(0.06, 0.2, 0.1, 0.5, 1.01, -hl + 0.22), // spoiler struts
+          box(0.06, 0.2, 0.1, -0.5, 1.01, -hl + 0.22),
+        ]),
   ]);
 
   // ---- lights ----
   const head = merge([1, -1].map((sx) => box(0.42, 0.11, 0.2, sx * (W / 2 - 0.33), 0.68, hl - 0.07, 0.75)));
   const tail = merge([
     ...[1, -1].map((sx) => box(0.44, 0.13, 0.06, sx * (W / 2 - 0.3), 0.74, -hl - 0.005)),
-    box(0.5, 0.04, 0.04, 0, 1.16, -hl + 0.08), // high-mount stop lamp on the wing
+    van
+      ? box(0.5, 0.05, 0.04, 0, topY - 0.08, ctRear - 0.03) // high-mount stop lamp under the roof
+      : box(0.5, 0.04, 0.04, 0, 1.16, -hl + 0.08), // high-mount stop lamp on the wing
   ]);
   const reverse = merge([1, -1].map((sx) => box(0.12, 0.08, 0.05, sx * 0.25, 0.48, -hl - 0.03)));
 
@@ -142,7 +157,7 @@ function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries
   const rim = merge([rimDisc, ...spokes]);
 
   return {
-    paint: merge([pn(body), shell, roof, wing, ...mirrors]),
+    paint: merge([pn(body), shell, roof, ...(wing ? [wing] : []), ...mirrors]),
     trim,
     glass: merge(glassParts),
     head,
@@ -153,13 +168,32 @@ function buildGeometries(L: number, W: number, wheelbase: number): CarGeometries
   };
 }
 
-export function createProceduralCar(opts: CarModelOptions): CarModel {
-  const key = `${opts.length}:${opts.width}:${opts.wheelbase}`;
+/** Shared (cached) part geometries of a car shape. Wheel parts are local to one wheel. */
+export function getCarGeometries(opts: CarModelOptions): CarGeometries {
+  const style = opts.style ?? 'sport';
+  const key = `${opts.length}:${opts.width}:${opts.wheelbase}:${style}`;
   let geo = geoCache.get(key);
   if (!geo) {
-    geo = buildGeometries(opts.length, opts.width, opts.wheelbase);
+    geo = buildGeometries(opts.length, opts.width, opts.wheelbase, style);
     geoCache.set(key, geo);
   }
+  return geo;
+}
+
+/** Wheel hub positions FL, FR, RL, RR (car local). */
+export function carWheelPositions(opts: CarModelOptions): [number, number, number][] {
+  const axle = opts.wheelbase / 2;
+  const wx = opts.width / 2 - WHEEL_W / 2 - 0.04;
+  return [
+    [wx, WHEEL_R, axle],
+    [-wx, WHEEL_R, axle],
+    [wx, WHEEL_R, -axle],
+    [-wx, WHEEL_R, -axle],
+  ];
+}
+
+export function createProceduralCar(opts: CarModelOptions): CarModel {
+  const geo = getCarGeometries(opts);
 
   const paintMat = new THREE.MeshPhongMaterial({
     color: opts.paint ?? PALETTE.carPaint,
@@ -202,22 +236,15 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   add(geo.reverse, reverseMat, body, false);
 
   const wheels: CarWheel[] = [];
-  const axle = opts.wheelbase / 2;
-  const wx = opts.width / 2 - WHEEL_W / 2 - 0.04;
-  for (const [sx, sz] of [
-    [1, 1],
-    [-1, 1],
-    [1, -1],
-    [-1, -1],
-  ]) {
+  for (const [x, y, z] of carWheelPositions(opts)) {
     const pivot = new THREE.Group();
-    pivot.position.set(sx * wx, WHEEL_R, sz * axle);
+    pivot.position.set(x, y, z);
     const spin = new THREE.Group();
     pivot.add(spin);
     add(geo.tire, tireMat, spin);
     add(geo.rim, rimMat, spin, false);
     root.add(pivot);
-    wheels.push({ pivot, spin, front: sz > 0, radius: WHEEL_R });
+    wheels.push({ pivot, spin, front: z > 0, radius: WHEEL_R });
   }
 
   let lastBrake = false;

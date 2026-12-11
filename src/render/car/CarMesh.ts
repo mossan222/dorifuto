@@ -30,7 +30,11 @@ export interface CarModel {
   setLights(lights: CarLights): void;
 }
 
+/** Body style of the procedural car: player hatchback or the taller traffic van. */
+export type CarStyle = 'sport' | 'van';
+
 export interface CarModelOptions {
+  style?: CarStyle;
   length: number;
   width: number;
   wheelbase: number;

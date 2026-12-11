@@ -22,6 +22,23 @@ export function clamp01(v: number): number {
   return clamp(v, 0, 1);
 }
 
+/** Deterministic PRNG (0 ≤ r < 1). */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function smoothstep01(u: number): number {
+  const t = clamp01(u);
+  return t * t * (3 - 2 * t);
+}
+
 export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }

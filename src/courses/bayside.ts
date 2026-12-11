@@ -1,4 +1,5 @@
-// Bayside Highway (beginner sprint, SPEC 8.2). Gates / traffic are filled in at TASKS 2-10.
+// Bayside Highway (beginner sprint, SPEC 8.2). Traffic streams per SPEC 8.2 (the bot's traffic
+// avoidance comes with TASKS 2-10); gates are filled in at TASKS 2-10.
 // Main corners (R90–125) sit below the full-speed grip radius (≈ 50² / GRIP_LAT_ACCEL ≈ 156 m):
 // flat-out grip runs wide, a tight drift (+ mini-turbo) holds the inside line.
 import type { CourseDef } from './CourseTypes';
@@ -37,7 +38,15 @@ export const bayside: CourseDef = {
   goalS: 2510,
   checkpoints: [700, 1450, 2120],
   gates: [],
-  traffic: { seed: 101, laneChangeProb: 0.1, streams: [] },
+  traffic: {
+    seed: 101,
+    laneChangeProb: 0.1,
+    streams: [
+      { lane: 0, speed: 20, meet: [130, 200], truckRatio: 0.3 },
+      { lane: 1, speed: 24, meet: [150, 230], truckRatio: 0.1 },
+      { lane: 2, speed: 28, meet: [200, 300], truckRatio: 0 },
+    ],
+  },
   timeLimit: 120,
   medals: { gold: 52.0, silver: 57.0, bronze: 66.0 },
   scenery: { seed: 11, frontDensity: 0.9 },

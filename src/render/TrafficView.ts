@@ -1,0 +1,202 @@
+// Traffic drawing (SPEC 4.1 / 4.3): one InstancedMesh per vehicle type and part, so all traffic
+// costs a fixed ~25 draw calls. Each frame the cars within [sU − VIEW_BEHIND, sU + VIEW_AHEAD] are
+// evaluated at t_render (time functions, no interpolation buffer), placed on the track surface
+// (y, grade pitch, bank roll like the player) and packed into the instance slots ("pool").
+// Blinkers flash at BLINK_HZ while a lane change is signalled.
+import * as THREE from 'three';
+import { PALETTE } from '../config/palette';
+import { TRAFFIC, TRAFFIC_TYPES, TRAFFIC_VIEW, type TrafficType } from '../config/traffic';
+import type { TrafficPose, TrafficSim } from '../gameplay/Traffic';
+import { createTrackPoint } from '../physics/track/Track';
+import { carWheelPositions, getCarGeometries } from './car/proceduralCar';
+import { getTruckGeometries, truckBlinkerPositions } from './car/proceduralTruck';
+import { merge, place } from './geometry';
+
+type PartKind = 'paint' | 'cargo' | 'trim' | 'glass' | 'head' | 'tail' | 'tire' | 'rim';
+
+interface Batch {
+  parts: { kind: PartKind; geo: THREE.BufferGeometry }[];
+  blinkGeo: THREE.BufferGeometry;
+  meshes: THREE.InstancedMesh[];
+  paint: THREE.InstancedMesh | null;
+  blink: THREE.InstancedMesh | null;
+  capacity: number;
+  count: number;
+  blinkCount: number;
+}
+
+const TYPES: TrafficType[] = ['sedan', 'van', 'truck'];
+const SHADOW_PARTS: ReadonlySet<PartKind> = new Set(['paint', 'cargo', 'trim', 'tire']);
+
+const tp = createTrackPoint();
+const pose: TrafficPose = { active: false, s: 0, d: 0, heading: 0, x: 0, z: 0, signal: 0 };
+const pos = new THREE.Vector3();
+const quat = new THREE.Quaternion();
+const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const ONE = new THREE.Vector3(1, 1, 1);
+const MIRROR_X = new THREE.Vector3(-1, 1, 1);
+const mat = new THREE.Matrix4();
+
+function lampBox(x: number, y: number, z: number): THREE.BufferGeometry {
+  const [w, h, d] = TRAFFIC_VIEW.blinkerSize;
+  const g = place(new THREE.BoxGeometry(w, h, d), x, y, z);
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** Static parts of a type (wheels merged at their hubs) and its left-side blinker lamps. */
+function buildBatch(type: TrafficType): Batch {
+  const spec = TRAFFIC_TYPES[type];
+  let parts: Batch['parts'];
+  let lamps: [number, number, number][];
+  if (type === 'truck') {
+    const g = getTruckGeometries(spec);
+    parts = (['paint', 'cargo', 'trim', 'glass', 'head', 'tail', 'tire', 'rim'] as const).map((kind) => ({ kind, geo: g[kind] }));
+    lamps = truckBlinkerPositions(spec);
+  } else {
+    const opts = {
+      style: type === 'van' ? ('van' as const) : ('sport' as const),
+      length: spec.length,
+      width: spec.width,
+      wheelbase: type === 'van' ? TRAFFIC_VIEW.vanWheelbase : TRAFFIC_VIEW.sedanWheelbase,
+    };
+    const g = getCarGeometries(opts);
+    const hubs = carWheelPositions(opts);
+    const tire = merge(hubs.map(([x, y, z]) => g.tire.clone().translate(x, y, z)));
+    const rim = merge(hubs.map(([x, y, z]) => g.rim.clone().translate(x, y, z)));
+    parts = [
+      { kind: 'paint', geo: g.paint },
+      { kind: 'trim', geo: g.trim },
+      { kind: 'glass', geo: g.glass },
+      { kind: 'head', geo: g.head },
+      { kind: 'tail', geo: g.tail },
+      { kind: 'tire', geo: tire },
+      { kind: 'rim', geo: rim },
+    ];
+    const hl = spec.length / 2;
+    const x = spec.width / 2 - 0.14;
+    // proud of the nose / tail, below the tail lamps
+    lamps = [
+      [x, 0.6, hl - 0.01],
+      [x, 0.56, -hl - 0.03],
+    ];
+  }
+  return {
+    parts,
+    blinkGeo: merge(lamps.map(([x, y, z]) => lampBox(x, y, z))),
+    meshes: [],
+    paint: null,
+    blink: null,
+    capacity: 0,
+    count: 0,
+    blinkCount: 0,
+  };
+}
+
+export class TrafficView {
+  readonly root = new THREE.Group();
+  private batches: Record<TrafficType, Batch>;
+  private materials: Record<PartKind, THREE.Material>;
+  private blinkMat: THREE.MeshBasicMaterial;
+  private paints: THREE.Color[];
+
+  constructor() {
+    this.root.name = 'traffic';
+    this.materials = {
+      paint: new THREE.MeshPhongMaterial({ color: '#ffffff', shininess: 50, specular: '#444444', flatShading: true }),
+      cargo: new THREE.MeshLambertMaterial({ color: PALETTE.truckCargo, flatShading: true }),
+      trim: new THREE.MeshLambertMaterial({ color: PALETTE.truckChassis, flatShading: true }),
+      glass: new THREE.MeshPhongMaterial({ color: PALETTE.glass, shininess: 120, specular: '#9fb8d6', flatShading: true }),
+      head: new THREE.MeshBasicMaterial({ color: PALETTE.headlight }),
+      tail: new THREE.MeshLambertMaterial({ color: PALETTE.taillight, emissive: PALETTE.taillightOn, emissiveIntensity: 0.3 }),
+      tire: new THREE.MeshLambertMaterial({ color: PALETTE.tire, flatShading: true }),
+      rim: new THREE.MeshPhongMaterial({ color: PALETTE.rim, shininess: 50, flatShading: true }),
+    };
+    this.blinkMat = new THREE.MeshBasicMaterial({ color: PALETTE.blinker, side: THREE.DoubleSide });
+    this.paints = PALETTE.trafficPaints.map((c) => new THREE.Color(c));
+    this.batches = { sedan: buildBatch('sedan'), van: buildBatch('van'), truck: buildBatch('truck') };
+    for (const t of TYPES) this.ensureCapacity(this.batches[t], TRAFFIC_VIEW.initialCapacity);
+  }
+
+  /** Make room for every car of a (new) course: instance slots never need to grow in the loop. */
+  setSim(sim: TrafficSim): void {
+    for (const t of TYPES) {
+      let n = 0;
+      for (const c of sim.cars) if (c.type === t) n++;
+      this.ensureCapacity(this.batches[t], n);
+    }
+  }
+
+  private ensureCapacity(b: Batch, n: number): void {
+    if (n <= b.capacity) return;
+    for (const m of b.meshes) {
+      this.root.remove(m);
+      m.dispose();
+    }
+    if (b.blink) {
+      this.root.remove(b.blink);
+      b.blink.dispose();
+    }
+    b.capacity = n;
+    b.meshes = b.parts.map(({ kind, geo }) => {
+      const m = new THREE.InstancedMesh(geo, this.materials[kind], n);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false; // instances move every frame; the bounding sphere would be stale
+      m.castShadow = TRAFFIC_VIEW.castShadow && SHADOW_PARTS.has(kind);
+      m.count = 0;
+      this.root.add(m);
+      return m;
+    });
+    b.paint = b.meshes[b.parts.findIndex((p) => p.kind === 'paint')];
+    for (let i = 0; i < n; i++) b.paint.setColorAt(i, this.paints[0]);
+    b.paint.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    b.blink = new THREE.InstancedMesh(b.blinkGeo, this.blinkMat, n);
+    b.blink.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    b.blink.frustumCulled = false;
+    b.blink.count = 0;
+    this.root.add(b.blink);
+  }
+
+  /**
+   * @param tRender world time to draw at (t_prev + alpha·dt)
+   * @param playerSU the player's progress (view window centre)
+   */
+  update(sim: TrafficSim, tRender: number, playerSU: number): void {
+    const batches = this.batches;
+    for (const t of TYPES) batches[t].count = batches[t].blinkCount = 0;
+    const blinkOn = Math.floor(tRender * TRAFFIC.BLINK_HZ * 2) % 2 === 0;
+    const track = sim.track;
+    for (let i = 0; i < sim.cars.length; i++) {
+      const c = sim.cars[i];
+      sim.poseAt(i, tRender, pose);
+      if (!pose.active) continue;
+      const ds = sim.deltaS(pose, playerSU);
+      if (ds < -TRAFFIC.VIEW_BEHIND || ds > TRAFFIC.VIEW_AHEAD) continue;
+      const b = batches[c.type];
+      if (b.count >= b.capacity) continue;
+      track.sampleAt(pose.s, tp);
+      pos.set(pose.x, tp.y - pose.d * Math.sin(tp.bank), pose.z);
+      euler.set(-Math.atan(tp.grade), pose.heading, tp.bank);
+      quat.setFromEuler(euler);
+      mat.compose(pos, quat, ONE);
+      const k = b.count++;
+      for (const m of b.meshes) m.setMatrixAt(k, mat);
+      b.paint!.setColorAt(k, this.paints[c.id % this.paints.length]);
+      if (pose.signal !== 0 && blinkOn) {
+        // lamps are modelled on the left (+X) side; mirror them for a right signal
+        if (pose.signal > 0) mat.compose(pos, quat, MIRROR_X);
+        b.blink!.setMatrixAt(b.blinkCount++, mat);
+      }
+    }
+    for (const t of TYPES) {
+      const b = batches[t];
+      for (const m of b.meshes) {
+        m.count = b.count;
+        m.instanceMatrix.needsUpdate = true;
+      }
+      b.paint!.instanceColor!.needsUpdate = true;
+      b.blink!.count = b.blinkCount;
+      b.blink!.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

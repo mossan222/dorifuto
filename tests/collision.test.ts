@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../src/config/tuning';
 import { createCarState, resetCarState, type CarState } from '../src/physics/CarPhysics';
-import { collideCar } from '../src/physics/Collision';
+import { collideCarMoving, type BoxHit, type MovingObb } from '../src/physics/Collision';
 import { obbContact, type Obb } from '../src/physics/math2d';
 
 const box = (x: number, z: number, heading = 0, length = 2, width = 2): Obb => ({ x, z, heading, length, width });
@@ -40,46 +40,49 @@ describe('obbContact (SAT)', () => {
   });
 });
 
-describe('collideCar', () => {
-  // wall across +Z in front of the car: z = 3 … 4
-  const wall: Obb = { x: 0, z: 3.5, heading: 0, length: 1, width: 20 };
-
-  it('pushes the car out, reflects the normal speed with restitution and reports the impact', () => {
-    const s = car(0, 3 - TUNING.CAR_LENGTH / 2 + 0.05, 0, 0, 10); // nose 5 cm into the wall
-    const impact = collideCar(s, [wall], TUNING);
-    expect(impact).toBeCloseTo(10, 9);
-    expect(s.z + TUNING.CAR_LENGTH / 2).toBeCloseTo(3, 9);
-    expect(s.vz).toBeCloseTo(-10 * TUNING.COLLISION_RESTITUTION, 9);
-    expect(impact).toBeGreaterThan(TUNING.CONTACT_SPEED);
+describe('collideCarMoving (basics)', () => {
+  const p = TUNING;
+  const pos = { d: 0, psi: 0 };
+  const never = () => false;
+  const moving = (x: number, z: number, vx: number, vz: number, d = 0): MovingObb => ({
+    x,
+    z,
+    heading: 0,
+    length: 4.4,
+    width: 1.8,
+    vx,
+    vz,
+    d,
   });
 
-  it('a hard glancing hit scrubs tangential speed; a gentle touch barely does', () => {
-    const hard = car(0, 3 - TUNING.CAR_LENGTH / 2 + 0.01, 0, 5, 3);
-    collideCar(hard, [wall], TUNING);
-    expect(hard.vx).toBeCloseTo(5 * TUNING.COLLISION_FRICTION, 9);
-    const soft = car(0, 3 - TUNING.CAR_LENGTH / 2 + 0.01, 0, 5, 0.1);
-    const impact = collideCar(soft, [wall], TUNING);
-    expect(impact).toBeLessThan(TUNING.CONTACT_SPEED);
-    expect(soft.vx).toBeGreaterThan(4.9);
-  });
-
-  it('does nothing when clear of every box, and does not pull a separating car back', () => {
-    const s = car(0, 0, 0, 0, 10);
-    expect(collideCar(s, [wall], TUNING)).toBe(0);
+  it('does nothing when clear of every box', () => {
+    const s = car(0, 0, 0, 0, 30);
+    const hits: BoxHit[] = [];
+    expect(collideCarMoving(s, pos, [moving(0, 20, 0, 20)], 1, never, p, hits)).toBe(0);
+    expect(s.vz).toBe(30);
     expect(s.z).toBe(0);
-    expect(s.vz).toBe(10);
-    const leaving = car(0, 3 - TUNING.CAR_LENGTH / 2 + 0.02, 0, 0, -2);
-    expect(collideCar(leaving, [wall], TUNING)).toBe(0);
-    expect(leaving.vz).toBe(-2);
-    expect(leaving.z + TUNING.CAR_LENGTH / 2).toBeCloseTo(3, 9);
   });
 
-  it('a sideways-sliding car stops against a parked car side-on', () => {
-    // car rotated 90° (nose −X) sliding +Z into a parked car lying along X
-    const parked: Obb = { x: 0, z: 3, heading: Math.PI / 2, length: 4.2, width: 1.8 };
-    const s = car(0, 3 - 1.8 + 0.05, -Math.PI / 2, 0, 4);
-    const impact = collideCar(s, [parked], TUNING);
-    expect(impact).toBeCloseTo(4, 9);
-    expect(s.z).toBeCloseTo(3 - 1.8, 9);
+  it('pushes the car out of the box and never leaves it approaching the bumped car', () => {
+    const s = car(0, -(p.CAR_LENGTH + 4.4) / 2 + 0.3, 0, 0, 30); // nose 30 cm into the box
+    const hits: BoxHit[] = [];
+    expect(collideCarMoving(s, pos, [moving(0, 0, 0, 20)], 1, never, p, hits)).toBe(1);
+    expect(s.z + p.CAR_LENGTH / 2).toBeCloseTo(-2.2, 9);
+    expect(s.vz).toBeLessThan(30);
+    expect(s.vz).toBeLessThanOrEqual(20 + hits[0].dT); // the traffic car leaves at 20 + dT
+  });
+
+  it('a separating car is pushed out but keeps its speed', () => {
+    const s = car(0, -(p.CAR_LENGTH + 4.4) / 2 + 0.1, 0, 0, 10);
+    const hits: BoxHit[] = [];
+    expect(collideCarMoving(s, pos, [moving(0, 0, 0, 20)], 1, never, p, hits)).toBe(0);
+    expect(s.vz).toBe(10);
+  });
+
+  it('a soft touch (below CONTACT_SPEED) only removes the closing speed, no contact', () => {
+    const s = car(0, -(p.CAR_LENGTH + 4.4) / 2 + 0.05, 0, 0, 21);
+    const hits: BoxHit[] = [];
+    expect(collideCarMoving(s, pos, [moving(0, 0, 0, 20)], 1, never, p, hits)).toBe(0);
+    expect(s.vz).toBeCloseTo(20, 9);
   });
 });

@@ -1,7 +1,9 @@
 // One race on one course: the fixed-step pipeline of SPEC 1.4 without rendering (pure TS).
-// Used by the game states and by the Node E2E / determinism tests. Traffic / near miss / gates are
-// added in Phase 2 at the marked steps.
+// Used by the game states and by the Node E2E / determinism tests. Near miss / gates are added in
+// Phase 2 at the marked steps. Per-step results (drift start / end, scrape, contacts …) are exposed
+// as fields so the game can turn them into EventBus events (gameplay does not depend on core).
 import { MT_SOURCES } from '../config/boost';
+import { TRAFFIC } from '../config/traffic';
 import { TUNING, type Tuning } from '../config/tuning';
 import type { CourseDef } from '../courses/CourseTypes';
 import {
@@ -14,6 +16,7 @@ import {
   type DriveInput,
   type PhysicsMods,
 } from '../physics/CarPhysics';
+import { collideCarMoving, type BoxHit, type MovingObb } from '../physics/Collision';
 import { createWallHit, collideWalls, type WallHit } from '../physics/WallCollision';
 import { Track } from '../physics/track/Track';
 import { TrackTracker } from '../physics/track/TrackTracker';
@@ -21,8 +24,35 @@ import { Boost } from './Boost';
 import { MiniTurbo, type MtLevel } from './MiniTurbo';
 import { RunSession } from './RunSession';
 import { Timing } from './Timing';
+import { generateTraffic, TrafficSim, type TrafficCarState } from './Traffic';
+import type { TrafficCarDef } from '../courses/CourseTypes';
 
 const trackCache = new Map<string, Track>();
+const trafficCache = new Map<string, TrafficCarDef[]>();
+
+/** Traffic schedule of a course (generated once per course id + version). */
+export function courseTraffic(course: CourseDef, track: Track): TrafficCarDef[] {
+  const key = `${course.id}@${course.version}`;
+  let t = trafficCache.get(key);
+  if (!t) {
+    t = generateTraffic(course, track);
+    trafficCache.set(key, t);
+  }
+  return t;
+}
+
+export interface RaceSimOptions {
+  /** Spawn the course traffic (default true; ?traffic=0 turns it off). */
+  traffic?: boolean;
+}
+
+/** A real traffic contact of the last step (SPEC 4.5). */
+export interface TrafficContact {
+  carId: number;
+  sev: number;
+  x: number;
+  z: number;
+}
 
 /** Track of a course (built once per course id + version). */
 export function courseTrack(course: CourseDef): Track {
@@ -48,6 +78,7 @@ export class RaceSim {
   readonly miniTurbo = new MiniTurbo();
   readonly boost: Boost;
   readonly timing: Timing;
+  readonly traffic: TrafficSim;
   readonly run = new RunSession();
   readonly goal: number;
   /** Game time of the run (s), advanced only while timed. */
@@ -55,10 +86,29 @@ export class RaceSim {
   /** Previous-step progress (for interpolation / timing). */
   sUPrev = 0;
   tPrev = 0;
+  /** World time (s): advances on every step (also after the goal), drives the traffic. */
+  tw = 0;
+  twPrev = 0;
   /** Per-step results (valid after step()). */
   firedLevel: MtLevel = 0;
   wallContact = false;
   wrongWayChanged = false;
+  /** Drift started on this step (direction), 0 otherwise. */
+  driftStarted: -1 | 0 | 1 = 0;
+  /** Drift ended on this step and the mini-turbo level it had. */
+  driftEnded: 'none' | 'release' | 'cancel' = 'none';
+  driftEndLevel: MtLevel = 0;
+  /** Wall scraping state and whether it changed on this step. */
+  scraping = false;
+  scrapeChanged = false;
+  /** Real traffic contacts of this step (valid up to trafficHitCount). */
+  readonly trafficHits: TrafficContact[] = [];
+  trafficHitCount = 0;
+  /** Traffic cars near the player (contact candidates of the last step). */
+  readonly nearCars: TrafficCarState[] = [];
+  private readonly boxes: MovingObb[] = [];
+  private readonly boxHits: BoxHit[] = [];
+  private readonly ignoreBox = (i: number) => this.nearCars[i].ignore > 0;
   private readonly mods: PhysicsMods = { ...NO_MODS };
   private wasTouching = false;
   private wasDrifting = false;
@@ -66,9 +116,11 @@ export class RaceSim {
   constructor(
     readonly course: CourseDef,
     readonly tuning: Tuning = TUNING,
+    opts: RaceSimOptions = {},
   ) {
     this.track = courseTrack(course);
     this.tracker = new TrackTracker(this.track);
+    this.traffic = new TrafficSim(opts.traffic === false ? [] : courseTraffic(course, this.track), this.track, tuning);
     this.boost = new Boost(undefined, undefined, tuning);
     this.goal = goalSU(course, this.track);
     this.timing = new Timing(course.checkpoints, this.goal);
@@ -94,13 +146,22 @@ export class RaceSim {
     this.timing.reset();
     this.boost.reset();
     this.miniTurbo.reset();
+    this.traffic.reset();
     this.t = this.tPrev = 0;
+    this.tw = this.twPrev = 0;
     this.sUPrev = this.tracker.sU;
     this.firedLevel = 0;
     this.wallContact = false;
     this.wrongWayChanged = false;
     this.wasTouching = false;
     this.wasDrifting = false;
+    this.driftStarted = 0;
+    this.driftEnded = 'none';
+    this.driftEndLevel = 0;
+    this.scraping = false;
+    this.scrapeChanged = false;
+    this.trafficHitCount = 0;
+    this.nearCars.length = 0;
   }
 
   /**
@@ -112,13 +173,17 @@ export class RaceSim {
     const tr = this.tracker;
     this.sUPrev = tr.sU;
     this.tPrev = this.t;
+    this.twPrev = this.tw;
     this.boost.beginStep();
     this.boost.mods(this.mods); // 2
     stepCar(car, inp, dt, this.tuning, this.mods); // 3
     tr.update(car.x, car.z); // 4
     collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit); // 5
-    // 6–7: traffic (Phase 2)
+    this.tw += dt;
+    this.traffic.step(this.tw, dt); // 6
+    this.collideTraffic(timed); // 7
     tr.update(car.x, car.z); // 8
+    this.driftEndLevel = this.miniTurbo.level;
     const lv = this.miniTurbo.update(car, dt, this.wallHit.scraping); // 9
     this.firedLevel = lv;
     if (lv) {
@@ -142,6 +207,10 @@ export class RaceSim {
     this.wallContact = this.wallHit.impact > this.tuning.CONTACT_SPEED && !this.wasTouching;
     this.wasTouching = touching;
     this.wrongWayChanged = false;
+    this.driftStarted = car.drifting && !this.wasDrifting ? car.driftDir : 0;
+    this.driftEnded = car.driftEnd;
+    this.scrapeChanged = this.wallHit.scraping !== this.scraping;
+    this.scraping = this.wallHit.scraping;
     if (timed) {
       run.maxSpeed = Math.max(run.maxSpeed, v);
       if (this.wallContact) run.contactsWall++;
@@ -154,5 +223,47 @@ export class RaceSim {
     }
     this.wasDrifting = car.drifting;
     return events;
+  }
+
+  /** Step 7 (SPEC 4.5): player vs nearby traffic; the traffic share goes back as a bump. */
+  private collideTraffic(timed: boolean): void {
+    this.trafficHitCount = 0;
+    const tr = this.tracker;
+    const n = this.traffic.nearby(tr.sU, TRAFFIC.CONTACT_RANGE, this.nearCars);
+    if (n === 0) return;
+    const boxes = this.boxes;
+    for (let i = 0; i < n; i++) {
+      const c = this.nearCars[i];
+      if (i >= boxes.length) boxes.push({ x: 0, z: 0, heading: 0, length: 0, width: 0, vx: 0, vz: 0, d: 0 });
+      const b = boxes[i];
+      b.x = c.x;
+      b.z = c.z;
+      b.heading = c.heading;
+      b.length = c.length;
+      b.width = c.width;
+      b.vx = c.vx;
+      b.vz = c.vz;
+      b.d = c.d;
+    }
+    const hits = collideCarMoving(this.car, tr.frame, boxes, n, this.ignoreBox, this.tuning, this.boxHits);
+    for (let k = 0; k < hits; k++) {
+      const h = this.boxHits[k];
+      const c = this.nearCars[h.index];
+      // the traffic car receives −n·dT, split into its own along / right axes
+      const fx = Math.sin(c.heading);
+      const fz = Math.cos(c.heading);
+      const dvx = -h.nx * h.dT;
+      const dvz = -h.nz * h.dT;
+      this.traffic.bump(c.index, dvx * fx + dvz * fz, -dvx * fz + dvz * fx);
+      c.ignore = this.tuning.TRAFFIC_IGNORE_TIME;
+      if (k >= this.trafficHits.length) this.trafficHits.push({ carId: 0, sev: 0, x: 0, z: 0 });
+      const e = this.trafficHits[k];
+      e.carId = c.id;
+      e.sev = h.sev;
+      e.x = h.px;
+      e.z = h.pz;
+      if (timed) this.run.contactsTraffic++;
+    }
+    this.trafficHitCount = hits;
   }
 }

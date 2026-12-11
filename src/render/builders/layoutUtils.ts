@@ -1,6 +1,9 @@
 // Generic layout helpers shared by the city generators (pure TS, no Three.js).
 import { obbPolygon, type Polygon, type Vec2 } from '../../physics/math2d';
 
+/** Deterministic PRNG, shared with gameplay (lives in physics/math2d). */
+export { mulberry32 } from '../../physics/math2d';
+
 /** Oriented rectangle: w across (local X), l along (local Z). */
 export interface Rect {
   x: number;
@@ -41,18 +44,6 @@ export interface CityCatalog {
   front: ModelFootprint[];
   back: ModelFootprint[];
   skyline: ModelFootprint[];
-}
-
-/** Deterministic PRNG (0 ≤ r < 1). */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function rectPolygon(r: Rect, grow = 0): Polygon {

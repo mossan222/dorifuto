@@ -1,5 +1,5 @@
 // ?debug=1 parameter panel (lil-gui, loaded on demand). Edits the live config objects in place,
-// so changes apply on the next physics step (SPEC 9.6, Phase 1 groups).
+// so changes apply on the next physics step (SPEC 9.6, Phase 1 groups + traffic contact).
 import { BOOST, BOOST_SOURCES, MINI_TURBO, type BoostSourceId } from '../config/boost';
 import { TUNING } from '../config/tuning';
 
@@ -85,7 +85,7 @@ const GROUPS: Group[] = [
     ],
   },
   {
-    title: '壁',
+    title: '壁・接触',
     target: TUNING,
     keys: [
       ['WALL_RESTITUTION', [0, 1, 0.01]],
@@ -95,6 +95,18 @@ const GROUPS: Group[] = [
       ['WALL_DRIFT_CANCEL_SEV', [0, 1, 0.01]],
       ['WALL_SCRAPE_MIN_SPEED', [0, 20, 0.5]],
       ['CONTACT_SPEED', [0, 10, 0.1]],
+      ['TRAFFIC_RESTITUTION', [0, 1, 0.01]],
+      ['TRAFFIC_SHARE', [0, 1, 0.01]],
+      ['TRAFFIC_BUMP_MAX_DV', [0, 30, 0.5]],
+      ['TRAFFIC_BUMP_TAU', [0.05, 3, 0.05]],
+      ['TRAFFIC_RETURN_TAU', [0.1, 6, 0.1]],
+      ['TRAFFIC_BUMP_MAX_LAT', [0, 3, 0.1]],
+      ['TRAFFIC_FRICTION', [0, 1, 0.01]],
+      ['TRAFFIC_FULL_IMPACT', [1, 40, 0.5]],
+      ['TRAFFIC_SIDE_KICK', [0, 10, 0.1]],
+      ['TRAFFIC_YAW_KICK', [0, 3, 0.05]],
+      ['TRAFFIC_IGNORE_TIME', [0, 2, 0.05]],
+      ['TRAFFIC_DRIFT_CANCEL_SEV', [0, 1, 0.01]],
     ],
   },
 ];

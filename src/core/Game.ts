@@ -2,7 +2,7 @@
 // course loading and the READY → PLAYING → FINISH → RESULT flow (SPEC 1.2).
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
-import { BOOST } from '../config/boost';
+import { BOOST, BOOST_SOURCES } from '../config/boost';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS } from '../config/tuning';
@@ -18,12 +18,14 @@ import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
 import { Renderer } from '../render/Renderer';
+import { TrafficView } from '../render/TrafficView';
 import { FinishState } from '../states/FinishState';
 import { PlayingState } from '../states/PlayingState';
 import { ReadyState } from '../states/ReadyState';
 import { ResultState } from '../states/ResultState';
 import { Hud } from '../ui/Hud';
 import { ResultScreen } from '../ui/ResultScreen';
+import { EventBus, type BoostEventSource } from './EventBus';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { TimeFx } from './TimeFx';
@@ -38,6 +40,8 @@ export interface GameOptions {
   bot: boolean;
   /** Build the course without the city (?city=0, draw-call checks). */
   noCity: boolean;
+  /** Spawn traffic (?traffic=0 turns it off). */
+  traffic: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -58,20 +62,24 @@ interface PrevPose {
 }
 
 const tmpPoint = createTrackPoint();
+const EVENT_LOG_LINES = 6;
 const camFrame = createTrackFrame();
 
 export class Game {
   readonly input = new Input();
   readonly timeFx = new TimeFx();
+  readonly events = new EventBus();
   readonly renderer: Renderer;
   readonly cameraRig: CameraRig;
   readonly carView: CarView;
+  readonly trafficView = new TrafficView();
   readonly hud: Hud;
   readonly resultScreen: ResultScreen;
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
   readonly bot: boolean;
   readonly noCity: boolean;
+  readonly trafficOn: boolean;
 
   courseIndex = 0;
   course: CourseDef = COURSES[0];
@@ -98,18 +106,22 @@ export class Game {
   private fpsTimer = 0;
   private fps = 0;
   private stepsPerSec = 0;
+  private eventLog: string[] = [];
 
   constructor(container: HTMLElement, ui: HTMLElement, opts: GameOptions) {
     this.debug = opts.debug;
     this.bot = opts.bot;
     this.noCity = opts.noCity;
+    this.trafficOn = opts.traffic;
     this.renderer = new Renderer(container);
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.carView = new CarView(opts.debug);
     this.renderer.scene.add(this.carView.root);
+    this.renderer.scene.add(this.trafficView.root);
     this.hud = new Hud(ui);
     this.resultScreen = new ResultScreen(ui);
     this.surface = (x, z) => this.surfaceY(x, z);
+    if (opts.debug) this.logEvents();
 
     this.fsm = new StateMachine<Game, StateName>(this).add(ReadyState).add(PlayingState).add(FinishState).add(ResultState);
     this.loadCourse(opts.courseNumber - 1);
@@ -128,10 +140,11 @@ export class Game {
     this.course = COURSES[this.courseIndex];
     let sim = this.sims.get(this.course.id);
     if (!sim) {
-      sim = new RaceSim(this.course);
+      sim = new RaceSim(this.course, undefined, { traffic: this.trafficOn });
       this.sims.set(this.course.id, sim);
     }
     this.sim = sim;
+    this.trafficView.setSim(sim.traffic);
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -166,12 +179,14 @@ export class Game {
     this.cameraRig.snap(this.pose, this.surface);
     this.carView.reset(0);
     this.carView.sync(this.pose, c, this.lights(), 0, { mtLevel: 0 });
+    this.trafficView.update(sim.traffic, 0, tr.sU);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.hud.showCenter(null);
     this.hud.hideFinish();
     this.hud.setWrongWay(false);
     this.resultScreen.hide();
     this.updateHud();
+    this.events.emit('retry', {});
     this.fsm.change('ready');
   }
 
@@ -180,6 +195,48 @@ export class Game {
     this.lastDrive = inp;
     this.sim.step(inp, FIXED_DT, timed);
     if (this.sim.wrongWayChanged) this.hud.setWrongWay(this.sim.run.wrongWay);
+    this.emitStepEvents();
+  }
+
+  /** Turn the per-step results of RaceSim into EventBus events (SPEC 1.5). */
+  private emitStepEvents(): void {
+    const sim = this.sim;
+    const bus = this.events;
+    const car = sim.car;
+    if (sim.driftStarted) bus.emit('driftStart', { dir: sim.driftStarted });
+    const up = sim.miniTurbo.levelUp;
+    if (up) bus.emit('driftLevel', { level: up });
+    if (sim.driftEnded !== 'none') bus.emit('driftEnd', { reason: sim.driftEnded, level: sim.driftEndLevel });
+    const b = sim.boost.fired;
+    if (b) {
+      const source: BoostEventSource = b === 'nearNear' || b === 'nearClose' ? 'nearMiss' : b;
+      bus.emit('boost', { source, dv: BOOST_SOURCES[b].dv });
+    }
+    if (sim.wallContact) {
+      bus.emit('contact', { kind: 'wall', sev: sim.wallHit.sev, x: car.x, y: sim.tracker.frame.y, z: car.z });
+    }
+    for (let i = 0; i < sim.trafficHitCount; i++) {
+      const h = sim.trafficHits[i];
+      bus.emit('contact', { kind: 'traffic', sev: h.sev, x: h.x, y: sim.tracker.frame.y, z: h.z, carId: h.carId });
+    }
+    if (sim.scrapeChanged) bus.emit('scrape', { on: sim.scraping, side: sim.wallHit.side });
+    if (sim.wrongWayChanged) bus.emit('wrongWay', { on: sim.run.wrongWay });
+    const tm = sim.timing;
+    for (let i = 0; i < tm.eventCount; i++) {
+      const e = tm.events[i];
+      if (e.kind === 'checkpoint') bus.emit('checkpoint', { index: e.index, time: e.time, delta: null });
+    }
+  }
+
+  /** ?debug=1: log every event to the console and the debug overlay. */
+  private logEvents(): void {
+    this.events.onAny((name, e) => {
+      const t = this.sim ? this.sim.t.toFixed(2) : '0.00';
+      const body = JSON.stringify(e, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+      console.debug(`[event] ${name}`, e);
+      this.eventLog.push(`${t} ${name} ${body === '{}' ? '' : body}`);
+      if (this.eventLog.length > EVENT_LOG_LINES) this.eventLog.shift();
+    });
   }
 
   /** Autopilot input for the current state (FINISH / RESULT cruise, or the ?bot=1 race pace). */
@@ -211,6 +268,7 @@ export class Game {
       deltaS: !dnf && prevBest !== undefined ? (ms - prevBest) / 1000 : null,
       bestS: best === undefined ? null : best / 1000,
     };
+    this.events.emit('goal', { time: timeS, delta: this.result.deltaS, newRecord, dnf });
     if (newRecord && prevBest !== undefined) {
       this.timeFx.slowMo(RACE.NEW_RECORD_SLOW_SCALE, RACE.NEW_RECORD_SLOW_TIME, RACE.NEW_RECORD_SLOW_EASE);
     }
@@ -262,7 +320,8 @@ export class Game {
   }
 
   private frame(now: number): void {
-    const realDt = Math.min((now - this.lastNow) / 1000, MAX_FRAME_DT);
+    // the first rAF timestamp can precede performance.now() taken in start(): never go negative
+    const realDt = Math.max(0, Math.min((now - this.lastNow) / 1000, MAX_FRAME_DT));
     this.lastNow = now;
 
     if (this.input.wasPressed('KeyR')) this.retry();
@@ -291,6 +350,8 @@ export class Game {
     this.computePose(alpha);
     const mt = this.sim.miniTurbo;
     this.carView.sync(this.pose, this.car, this.lights(), simDt, { mtLevel: mt.level });
+    const sim = this.sim;
+    this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU);
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: this.sim.boost.env }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.visualTime += realDt;
@@ -341,6 +402,9 @@ export class Game {
         `v ${carSpeed(c).toFixed(2)} vF ${forwardSpeed(c).toFixed(2)} slip ${(c.slip / DEG).toFixed(1)}° drift ${c.drifting ? c.driftDir : 0}`,
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,
         `charge ${this.sim.miniTurbo.charge.toFixed(2)} Lv${this.sim.miniTurbo.level}  boost ${this.sim.boost.remaining.toFixed(2)}s env ${this.sim.boost.env.toFixed(2)}`,
+        `traffic ${this.sim.traffic.count} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
+        '-- events --',
+        ...this.eventLog,
       ].join('\n'),
     );
   }

@@ -120,24 +120,24 @@
 
 ## Phase 2: コアの面白さ（一般車・ニアミス・ゲート・チェックポイント差分）
 
-- [ ] **2-1 EventBus**（SPEC 1.5）
+- [x] **2-1 EventBus**（SPEC 1.5）
   - 対象: `src/core/EventBus.ts`（新規）, `src/core/Game.ts` ほか発行元
   - 完了条件: countdown / driftStart / driftLevel / driftEnd / boost / contact(wall) / scrape / goal / wrongWay / retry が発行され、`?debug=1` でログ確認できる。
 
-- [ ] **2-2 トラフィック生成**（SPEC 4.2）
+- [x] **2-2 トラフィック生成**（SPEC 4.2）
   - 対象: `src/gameplay/Traffic.ts`（generateTraffic）, `src/config/traffic.ts`, `tests/traffic.test.ts`
   - 完了条件: 同シードで完全一致。t∈[0,timeLimit] で同一車線の車間 ≥ 28 m、全車線同時封鎖なし、スタート安全域に侵入なし、無効な車線変更が取り消される。
 
-- [ ] **2-3 TrafficSim（位置・車線変更・押され量）**（SPEC 4.3）
+- [x] **2-3 TrafficSim（位置・車線変更・押され量）**（SPEC 4.3）
   - 対象: `src/gameplay/Traffic.ts`（TrafficSim）, `tests/trafficSim.test.ts`
   - 完了条件: `s(t)=s0+v·t` を検証、lap で mod L、bump が τ 0.6 s で減衰し横は ±1.0 m 以内、`nearby` が範囲内の車だけ返す、reset で初期状態に戻る。
 
-- [ ] **2-4 一般車の表示**（SPEC 4.1）
+- [x] **2-4 一般車の表示**（SPEC 4.1）
   - 対象: `src/render/TrafficView.ts`（新規）, `src/render/car/proceduralCar.ts`（バン派生）, `proceduralTruck.ts`（新規）, `src/config/palette.ts`
   - 実装: プール割当て（表示範囲 −80〜+450 m）、y/バンク追従、ウインカー点滅。
   - 完了条件: 目視で 3 車種が車線上を走り、車線変更前にウインカーが光る。60 fps 維持。
 
-- [ ] **2-5 一般車との接触**（SPEC 4.5）
+- [x] **2-5 一般車との接触**（SPEC 4.5）
   - 対象: `src/physics/Collision.ts`, `src/states/PlayingState.ts`, `tests/trafficCollision.test.ts`, `tests/collision.test.ts`（更新）
   - 完了条件: 50 vs 24 m/s 追突でプレイヤー 35.4 ±1 m/s・相手 bump 14 m/s。分離が保証され、無視時間中に罰が重複しない。横擦りの前後速度損失 < 1.5 m/s。sev≥0.35 でドリフト cancel。
 
