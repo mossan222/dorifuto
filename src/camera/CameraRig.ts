@@ -38,6 +38,9 @@ export class CameraRig {
   /** Boost envelope used for the dolly (0..1). */
   private dolly = 0;
   readonly shake = new Shake();
+  /** User settings (SPEC 5.6): shake amount 0..1 and the speed / boost / drift FOV effects. */
+  shakeScale = 1;
+  fovFx = true;
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
@@ -70,9 +73,10 @@ export class CameraRig {
     this.camera.lookAt(tmpLook);
     if (this.roll !== 0) this.camera.rotateZ(this.roll);
     const sh = this.shake;
-    if (sh.trauma > 0) {
-      this.camera.translateX(sh.offset.x).translateY(sh.offset.y).translateZ(sh.offset.z);
-      this.camera.rotateX(sh.rot.x).rotateY(sh.rot.y).rotateZ(sh.rot.z);
+    const k = this.shakeScale;
+    if (sh.trauma > 0 && k > 0) {
+      this.camera.translateX(sh.offset.x * k).translateY(sh.offset.y * k).translateZ(sh.offset.z * k);
+      this.camera.rotateX(sh.rot.x * k).rotateY(sh.rot.y * k).rotateZ(sh.rot.z * k);
     }
     if (Math.abs(this.camera.fov - this.fov) > 1e-3) {
       this.camera.fov = this.fov;
@@ -158,8 +162,9 @@ export class CameraRig {
     // FOV: speed, boost, drift, kick (SPEC 6.2); the dolly follows the boost envelope
     const f = CAMERA.fov;
     this.kickFov *= Math.exp(-realDt / f.kickTau);
-    const fovT =
-      f.base +
+    const fovT = !this.fovFx
+      ? f.base
+      : f.base +
       f.speed * clamp01((speed - f.speedFrom) / (f.speedTo - f.speedFrom)) +
       f.boost * fx.boostEnv +
       (car.drifting ? f.drift : 0) +

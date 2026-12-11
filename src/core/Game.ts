@@ -1,10 +1,12 @@
 // Main loop: rAF + fixed timestep + interpolation (SPEC 1.1), instant retry (SPEC 1.3),
-// course loading and the READY → PLAYING → FINISH → RESULT flow (SPEC 1.2).
+// course loading and the TITLE → COURSE_SELECT → READY → PLAYING (⇄ PAUSED) → FINISH → RESULT flow
+// (SPEC 1.2), settings (SPEC 5.6).
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, MINI_TURBO } from '../config/boost';
 import { GHOST } from '../config/ghost';
+import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { DISPLAY, TOUCH } from '../config/touch';
@@ -13,9 +15,11 @@ import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
+import type { RunStats } from '../gameplay/RunSession';
 import { createGhostSample, GhostPlayer, GhostRecorder, ghostFlags, type GhostSample } from '../gameplay/Ghost';
 import { medalFor, splitDelta, toMs } from '../gameplay/Timing';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
+import { segLength } from '../physics/track/PathBuilder';
 import { DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
 import { createTrackFrame, createTrackPoint } from '../physics/track/Track';
 import type { CarLights } from '../render/car/CarMesh';
@@ -25,21 +29,28 @@ import { GhostView } from '../render/GhostView';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
-import { SaveStore, type CourseBest, type Medal } from '../save/SaveStore';
+import { SaveStore, type CourseBest, type Medal, type Settings } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
+import { CourseSelectState } from '../states/CourseSelectState';
 import { FinishState } from '../states/FinishState';
+import { PausedState } from '../states/PausedState';
 import { PlayingState } from '../states/PlayingState';
 import { ReadyState } from '../states/ReadyState';
 import { ResultState } from '../states/ResultState';
+import { TitleState } from '../states/TitleState';
+import { CourseSelect, type CourseCard } from '../ui/CourseSelect';
 import { Hud } from '../ui/Hud';
+import { PauseMenu } from '../ui/PauseMenu';
 import { ResultScreen, type ResultSplit } from '../ui/ResultScreen';
+import { SettingsMenu, type SettingsPatch } from '../ui/SettingsMenu';
+import { TitleScreen } from '../ui/TitleScreen';
 import { TouchControls } from '../ui/TouchControls';
 import { EventBus, type BoostEventSource } from './EventBus';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { TimeFx } from './TimeFx';
 
-export type StateName = 'ready' | 'playing' | 'finish' | 'result';
+export type StateName = 'title' | 'courseSelect' | 'ready' | 'playing' | 'paused' | 'finish' | 'result';
 
 export interface GameOptions {
   /** 1-based course number. */
@@ -59,6 +70,8 @@ export interface GameOptions {
   mobile: boolean;
   /** Ghost display allowed (?ghost=0 hides it; recording continues, SPEC 5.5). */
   ghost: boolean;
+  /** Start at the title screen (no ?course=N: SPEC 9.6). */
+  title: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -71,7 +84,10 @@ export interface RunResult {
   splits: ResultSplit[];
   /** Medal of this run (SPEC 5.4) and the theoretical best after it (SPEC 5.3), for the result screen. */
   medal: Medal | null;
+  newMedal: boolean;
   theoreticalBestS: number | null;
+  /** Statistics of the run (null for a DNF). */
+  stats: RunStats | null;
 }
 
 interface PrevPose {
@@ -100,6 +116,10 @@ export class Game {
   readonly audio: GameAudio | null;
   readonly hud: Hud;
   readonly resultScreen: ResultScreen;
+  readonly titleScreen: TitleScreen;
+  readonly courseSelect: CourseSelect;
+  readonly pauseMenu: PauseMenu;
+  readonly settingsMenu: SettingsMenu;
   readonly touchUi: TouchControls;
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
@@ -120,7 +140,18 @@ export class Game {
   private runBest: CourseBest = { bestMs: null, bestSplitsMs: null };
   /** Current PB of the course (updated on a new record, HUD). */
   private pbMs: number | null = null;
-  result: RunResult = { timeS: 0, dnf: false, newRecord: false, deltaS: null, bestS: null, splits: [], medal: null, theoreticalBestS: null };
+  result: RunResult = {
+    timeS: 0,
+    dnf: false,
+    newRecord: false,
+    deltaS: null,
+    bestS: null,
+    splits: [],
+    medal: null,
+    newMedal: false,
+    theoreticalBestS: null,
+    stats: null,
+  };
   /** Ghost (SPEC 5.5): recorder of the current run, PB ghost per course, the one this run races. */
   private readonly ghostRec = new GhostRecorder();
   private readonly ghosts = new Map<string, GhostPlayer | null>();
@@ -133,6 +164,9 @@ export class Game {
   private readonly botCars: AutopilotTrafficCar[] = [];
 
   private sims = new Map<string, RaceSim>();
+  private warmTimer = 0;
+  /** Debug tools (SPEC 9.6), applied to every course's sim. */
+  private readonly debugFlags = { trafficFrozen: false, contactsOff: false };
   private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0 };
   private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
   private lightState: CarLights = { brake: false, reverse: false, boost: false };
@@ -185,10 +219,24 @@ export class Game {
     this.audio = GameAudio.tryCreate(this.events);
     this.hud = new Hud(ui);
     // on-screen buttons go through Input, so the states see them exactly like R / Enter
+    const press = (code: string) => this.input.pressVirtual(code);
     this.resultScreen = new ResultScreen(ui, {
-      retry: () => this.input.pressVirtual('KeyR'),
-      next: () => this.input.pressVirtual('Enter'),
+      retry: () => press('KeyR'),
+      next: () => press('Enter'),
+      ghost: () => press('KeyG'),
+      title: () => press('Escape'),
     });
+    this.titleScreen = new TitleScreen(ui, () => press('Enter'));
+    this.courseSelect = new CourseSelect(ui, {
+      pick: (i) => {
+        if (i === this.courseSelect.selected) press('Enter');
+        else this.courseSelect.select(i);
+      },
+      back: () => press('Escape'),
+      settings: () => press('KeyO'),
+    });
+    this.pauseMenu = new PauseMenu(ui, press);
+    this.settingsMenu = new SettingsMenu(ui, (p) => this.changeSettings(p));
     this.touchUi = new TouchControls(ui, this.input, {
       forced: opts.touch,
       autoAccel: this.save.getAutoAccel(TOUCH.AUTO_ACCEL_DEFAULT),
@@ -198,8 +246,21 @@ export class Game {
     if (opts.debug) this.logEvents();
     this.subscribeHud();
 
-    this.fsm = new StateMachine<Game, StateName>(this).add(ReadyState).add(PlayingState).add(FinishState).add(ResultState);
-    this.loadCourse(opts.courseNumber - 1);
+    this.fsm = new StateMachine<Game, StateName>(this)
+      .add(TitleState)
+      .add(CourseSelectState)
+      .add(ReadyState)
+      .add(PlayingState)
+      .add(PausedState)
+      .add(FinishState)
+      .add(ResultState);
+    this.applySettings(this.save.getSettings());
+    // leaving the tab pauses a run (SPEC 1.2)
+    document.addEventListener('visibilitychange', () => {
+      const st = this.fsm.current;
+      if (document.hidden && (st === 'ready' || st === 'playing')) this.fsm.suspend('paused');
+    });
+    this.loadCourse(opts.courseNumber - 1, opts.title ? 'title' : 'ready');
   }
 
   get car() {
@@ -210,15 +271,13 @@ export class Game {
     return this.sim.track;
   }
 
-  loadCourse(index: number): void {
+  loadCourse(index: number, next: StateName = 'ready'): void {
     this.courseIndex = ((index % COURSES.length) + COURSES.length) % COURSES.length;
     this.course = COURSES[this.courseIndex];
-    let sim = this.sims.get(this.course.id);
-    if (!sim) {
-      sim = new RaceSim(this.course, undefined, { traffic: this.trafficOn, trafficSeed: this.fixedTrafficSeed ?? undefined });
-      this.sims.set(this.course.id, sim);
-    }
+    const sim = this.simFor(this.course);
     this.sim = sim;
+    sim.trafficFrozen = this.debugFlags.trafficFrozen;
+    sim.contactsOff = this.debugFlags.contactsOff;
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -227,15 +286,152 @@ export class Game {
       this.course.name,
       this.course.checkpoints.map((s) => (s - this.course.startS) / span),
     );
-    this.retry();
+    this.retry(next);
+  }
+
+  /** The course's RaceSim (built once, cached). */
+  private simFor(course: CourseDef): RaceSim {
+    let sim = this.sims.get(course.id);
+    if (!sim) {
+      sim = new RaceSim(course, undefined, { traffic: this.trafficOn, trafficSeed: this.fixedTrafficSeed ?? undefined });
+      this.sims.set(course.id, sim);
+    }
+    return sim;
+  }
+
+  /**
+   * Build the next unbuilt course (sim + view, both cached) while a menu is up, so starting any course
+   * later costs nothing (SPEC 10.4: the city bake takes several hundred ms). One course per
+   * PREWARM_DELAY, never during a run.
+   */
+  private prewarm(realDt: number): void {
+    const st = this.fsm.current;
+    if (st !== 'title' && st !== 'courseSelect' && st !== 'result') {
+      this.warmTimer = 0;
+      return;
+    }
+    this.warmTimer += realDt;
+    if (this.warmTimer < RACE.PREWARM_DELAY) return;
+    this.warmTimer = 0;
+    const c = COURSES.find((k) => !this.sims.has(k.id));
+    if (!c) return;
+    getCourseView(c, this.simFor(c).track, { noCity: this.noCity });
   }
 
   nextCourse(): void {
     this.loadCourse(this.courseIndex + 1);
   }
 
-  /** Instant retry (SPEC 1.3): reset everything in place and enter READY within this frame. */
-  retry(): void {
+  /** COURSE_SELECT → READY on course `index` (0-based). */
+  startCourse(index: number): void {
+    if (index === this.courseIndex) this.retry('ready');
+    else this.loadCourse(index, 'ready');
+  }
+
+  /** Back to the title (PAUSED Q / RESULT Esc): the run is dropped and the demo starts on this course. */
+  toTitle(): void {
+    this.retry('title');
+  }
+
+  /** TITLE / COURSE_SELECT hide the race HUD (the debug text stays). */
+  setMenuMode(on: boolean): void {
+    this.hud.setVisible(!on);
+  }
+
+  /** Esc / P (or the touch pause button) this frame. */
+  pauseRequested(): boolean {
+    return this.input.wasPressed('Escape') || this.input.wasPressed('KeyP');
+  }
+
+  /** One fixed step of the title demo: autopilot at race pace with traffic avoidance, untimed (SPEC 9.5). */
+  demoStep(): void {
+    this.stepRace(this.autoDrive(), false);
+    const t = this.track;
+    if (!t.closed && this.sim.tracker.s > t.length - RACE.DEMO_RESTART_MARGIN) {
+      this.resetRun();
+      this.events.emit('retry', {});
+    }
+  }
+
+  /** Course select cards from the course data and the saved records. */
+  courseCards(): CourseCard[] {
+    return COURSES.map((c) => {
+      const rec = this.save.getCourseRecord(c.id, c.version);
+      const pathLen = c.path.reduce((a, seg) => a + segLength(seg), 0);
+      const dist = c.type === 'lap' ? pathLen : (c.goalS ?? pathLen) - c.startS;
+      return {
+        name: c.name,
+        subtitle: c.subtitle,
+        difficulty: c.difficulty,
+        info: `${c.type === 'lap' ? 'LAP' : 'SPRINT'} ${(dist / 1000).toFixed(2)} km ・ ${c.lanes} 車線`,
+        bestS: rec.bestMs === null ? null : rec.bestMs / 1000,
+        medal: rec.medal,
+        plays: rec.plays,
+        medals: c.medals,
+      };
+    });
+  }
+
+  /** Debug: traffic stop / player ↔ traffic contacts off (SPEC 9.6). */
+  setDebugFlags(f: { trafficFrozen: boolean; contactsOff: boolean }): void {
+    this.debugFlags.trafficFrozen = f.trafficFrozen;
+    this.debugFlags.contactsOff = f.contactsOff;
+    this.sim.trafficFrozen = f.trafficFrozen;
+    this.sim.contactsOff = f.contactsOff;
+  }
+
+  /** Debug: move the car to s (clamped / wrapped to the course) and snap the camera (SPEC 9.6). */
+  debugTeleport(s: number): void {
+    const sim = this.sim;
+    sim.teleport(s);
+    const c = sim.car;
+    this.prev.x = c.x;
+    this.prev.z = c.z;
+    this.prev.heading = c.heading;
+    this.prev.s = sim.tracker.s;
+    this.prev.d = sim.tracker.d;
+    this.computePose(0);
+    this.cameraRig.snap(this.pose, this.surface);
+    this.fx.reset();
+  }
+
+  /** Open the settings modal (TITLE / COURSE_SELECT / PAUSED, SPEC 5.6). */
+  openSettings(): void {
+    this.settingsMenu.show(this.save.getSettings());
+  }
+
+  private changeSettings(p: SettingsPatch): void {
+    this.save.setSettings(p);
+    this.applySettings(this.save.getSettings());
+  }
+
+  /** Apply the saved settings at once (SPEC 5.6, TASKS 4-9). */
+  applySettings(s: Settings): void {
+    this.audio?.engine.setVolume(s.volume);
+    this.cameraRig.shakeScale = s.shake;
+    this.cameraRig.fovFx = s.fovFx;
+    this.fx.speedLines.enabled = s.speedLines;
+    if (this.showGhost !== s.showGhost) {
+      this.showGhost = s.showGhost;
+      if (!s.showGhost) this.hideGhost();
+    }
+  }
+
+  private hideGhost(): void {
+    this.ghostView.hide();
+    this.hud.setGhostDelta(null);
+    this.hud.setGhostProgress(null);
+  }
+
+  /** Instant retry (SPEC 1.3): reset everything in place and enter `next` (READY) within this frame. */
+  retry(next: StateName = 'ready'): void {
+    this.resetRun();
+    this.events.emit('retry', {});
+    this.fsm.change(next);
+  }
+
+  /** SPEC 1.3 items 1–10 without the state change (retry, title demo restart). */
+  private resetRun(): void {
     const sim = this.sim;
     // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
     if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
@@ -274,8 +470,6 @@ export class Game {
     this.hud.clearTransient();
     this.resultScreen.hide();
     this.updateHud();
-    this.events.emit('retry', {});
-    this.fsm.change('ready');
   }
 
   /** PB ghost of the current course (decoded once; null if none / stale / broken). */
@@ -437,6 +631,8 @@ export class Game {
             deltaS: splitDelta(t, prev.bestSplitsMs?.[i]),
           })),
       medal,
+      newMedal: saved.newMedal,
+      stats: dnf ? null : run.stats(this.sim.gates.count),
       theoreticalBestS: saved.theoreticalBestMs === null ? null : saved.theoreticalBestMs / 1000,
     };
     this.ghostView.hide();
@@ -513,8 +709,16 @@ export class Game {
     const realDt = Math.max(0, Math.min((now - this.lastNow) / 1000, MAX_FRAME_DT));
     this.lastNow = now;
 
-    if (this.input.wasPressed('KeyR')) this.retry();
-    if (this.input.wasPressed('KeyG')) this.toggleGhost();
+    // the settings modal takes the keys of this frame
+    if (this.settingsMenu.open) {
+      this.settingsMenu.handle(this.input);
+      this.input.clearPressed();
+    }
+    const st = this.fsm.current;
+    if (st !== 'title' && st !== 'courseSelect') {
+      if (this.input.wasPressed('KeyR')) this.retry();
+      if (this.input.wasPressed('KeyG')) this.toggleGhost();
+    }
     this.syncTouch();
 
     this.timeFx.update(realDt);
@@ -537,6 +741,7 @@ export class Game {
     const alpha = this.acc / FIXED_DT;
 
     this.fsm.update(realDt, simDt);
+    this.prewarm(realDt);
     this.hud.tick(realDt);
 
     this.computePose(alpha);
@@ -558,6 +763,8 @@ export class Game {
     this.updateGhost(alpha, realDt);
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
+    this.renderer.camera.updateMatrixWorld();
+    this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
     this.updateAudio();
     this.visualTime += realDt;
     this.courseView?.update(this.visualTime);
@@ -573,18 +780,15 @@ export class Game {
     this.showGhost = !this.showGhost;
     this.save.setSettings({ showGhost: this.showGhost });
     this.hud.popup(this.showGhost ? 'GHOST ON' : 'GHOST OFF', 'gate');
-    if (!this.showGhost) {
-      this.ghostView.hide();
-      this.hud.setGhostDelta(null);
-      this.hud.setGhostProgress(null);
-    }
+    if (!this.showGhost) this.hideGhost();
   }
 
   /** Ghost car + live difference (PLAYING only, SPEC 5.5 / 9.2). */
   private updateGhost(alpha: number, realDt: number): void {
     const g = this.runGhost;
     const sim = this.sim;
-    if (!g || !this.showGhost || !this.ghostAllowed || this.fsm.current !== 'playing') {
+    const racing = this.fsm.current === 'playing' || this.fsm.underneath === 'playing';
+    if (!g || !this.showGhost || !this.ghostAllowed || !racing) {
       this.ghostView.hide();
       return;
     }

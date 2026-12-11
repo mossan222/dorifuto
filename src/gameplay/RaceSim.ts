@@ -128,6 +128,9 @@ export class RaceSim {
   readonly nearCars: TrafficCarState[] = [];
   /** Gate fired on this step (index), −1 if none. */
   gateFired = -1;
+  /** Debug tools (SPEC 9.6): traffic stands still / player ↔ traffic contacts are ignored. */
+  trafficFrozen = false;
+  contactsOff = false;
   private readonly nmCands: TrafficCarState[] = [];
   private readonly nmCars: NearMissCar[] = [];
   private readonly touchBox = (i: number) => this.nearMiss.markTouched(this.nearCars[i].index);
@@ -211,6 +214,27 @@ export class RaceSim {
   }
 
   /**
+   * Debug teleport (SPEC 9.6): put the car at s (current lateral offset, clamped inside the outer
+   * lanes) facing along the track, keeping its speed. Drift / MT charge are dropped; the race clock,
+   * stats and gates are not touched, and no checkpoint fires for the jump.
+   */
+  teleport(s: number): void {
+    const t = this.track;
+    const s0 = t.closed ? t.wrapS(s) : Math.min(Math.max(s, 0), t.length);
+    const half = t.laneCenter(t.lanes - 1);
+    const d0 = Math.min(Math.max(this.tracker.d, -half), half);
+    const p = t.toWorld(s0, d0, { x: 0, y: 0, z: 0 });
+    const f = t.sampleAt(s0, this.tracker.frame);
+    resetCarState(this.car, p.x, p.z, f.psi, carSpeed(this.car));
+    this.miniTurbo.reset();
+    this.tracker.reset(s0, d0);
+    this.tracker.update(p.x, p.z);
+    this.tracker.sU = s0;
+    this.sUPrev = s0;
+    this.wasDrifting = false;
+  }
+
+  /**
    * One fixed step (SPEC 1.4). `timed` advances the race clock and checks checkpoints / goal
    * (PLAYING); FINISH / RESULT keep simulating without it. Returns the number of timing events.
    */
@@ -225,7 +249,7 @@ export class RaceSim {
     stepCar(car, inp, dt, this.tuning, this.mods); // 3
     tr.update(car.x, car.z); // 4
     collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit); // 5
-    this.tw += dt;
+    if (!this.trafficFrozen) this.tw += dt;
     this.traffic.step(this.tw, dt); // 6
     this.collideTraffic(timed); // 7
     tr.update(car.x, car.z); // 8
@@ -284,6 +308,7 @@ export class RaceSim {
   /** Step 7 (SPEC 4.5): player vs nearby traffic; the traffic share goes back as a bump. */
   private collideTraffic(timed: boolean): void {
     this.trafficHitCount = 0;
+    if (this.contactsOff) return;
     const tr = this.tracker;
     const n = this.traffic.nearby(tr.sU, TRAFFIC.CONTACT_RANGE, this.nearCars);
     if (n === 0) return;

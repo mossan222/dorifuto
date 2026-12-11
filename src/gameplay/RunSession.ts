@@ -2,6 +2,23 @@
 // Pure TS, reset in place on retry.
 import { RACE } from '../config/race';
 
+/** Statistics of one run for the result screen (SPEC 9.4), a copy that survives the next retry. */
+export interface RunStats {
+  /** m/s */
+  maxSpeed: number;
+  driftCount: number;
+  /** s */
+  driftTime: number;
+  /** Mini turbos fired per level (Lv1, Lv2, Lv3). */
+  mtCount: [number, number, number];
+  nearMissCount: number;
+  maxCombo: number;
+  gatesHit: number;
+  gatesTotal: number;
+  contactsTraffic: number;
+  contactsWall: number;
+}
+
 export class RunSession {
   elapsed = 0;
   finished = false;
@@ -39,6 +56,22 @@ export class RunSession {
       return true;
     }
     return false;
+  }
+
+  /** Copy of the statistics (gatesTotal: the course's gate count). */
+  stats(gatesTotal: number): RunStats {
+    return {
+      maxSpeed: this.maxSpeed,
+      driftCount: this.driftCount,
+      driftTime: this.driftTime,
+      mtCount: [this.mtCount[0], this.mtCount[1], this.mtCount[2]],
+      nearMissCount: this.nearMissCount,
+      maxCombo: this.maxCombo,
+      gatesHit: this.gatesHit,
+      gatesTotal,
+      contactsTraffic: this.contactsTraffic,
+      contactsWall: this.contactsWall,
+    };
   }
 
   reset(): void {

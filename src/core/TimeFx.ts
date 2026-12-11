@@ -1,8 +1,11 @@
 // Time scale control (SPEC 6.10). PLAYING is always 1.0; FINISH with a new record plays a short
-// slow-mo (hold at a low scale, then ease back to 1.0), driven in real time.
+// slow-mo (hold at a low scale, then ease back to 1.0), driven in real time. PAUSED (SPEC 1.2) holds
+// the scale at 0 without touching a running slow-mo.
 
 export class TimeFx {
   timeScale = 1;
+  /** PAUSED: timeScale 0 until cleared (the slow-mo resumes where it was). */
+  paused = false;
   private slowScale = 1;
   private hold = 0;
   private ease = 0;
@@ -19,6 +22,10 @@ export class TimeFx {
 
   /** Advance effects in real time. */
   update(realDt: number): void {
+    if (this.paused) {
+      this.timeScale = 0;
+      return;
+    }
     if (this.hold > 0) {
       this.hold -= realDt;
       this.timeScale = this.slowScale;
@@ -35,6 +42,7 @@ export class TimeFx {
 
   reset(): void {
     this.timeScale = 1;
+    this.paused = false;
     this.hold = this.ease = 0;
   }
 }

@@ -1,7 +1,9 @@
-// Result panel (SPEC 9.4, Phase 2 scope): time, NEW RECORD / difference to the previous PB, the split
-// table (CP1…, GOAL with PB differences) and the RETRY [R] / NEXT [Enter] buttons (also tappable,
-// SPEC 3.8). Medals, theoretical best and stats are Phase 4.
-import { deltaClass, fmtDelta, fmtTime } from './format';
+// Result panel (SPEC 9.4): time, NEW RECORD / difference to the previous PB, medal, the split table
+// (CP1…, GOAL with PB differences), theoretical best, run statistics and the RETRY [R] / NEXT [Enter] /
+// GHOST [G] / TITLE [Esc] buttons (also tappable, SPEC 3.8).
+import type { RunStats } from '../gameplay/RunSession';
+import { actionButton, medalBadge } from './dom';
+import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 
 export interface ResultSplit {
   label: string; // CP1 … / GOAL
@@ -20,23 +22,28 @@ export interface ResultView {
   bestS: number | null;
   /** Splits of this run (empty for a DNF). */
   splits: readonly ResultSplit[];
+  /** Medal of this run (null = none / DNF) and whether it beats the saved one. */
+  medal: 'gold' | 'silver' | 'bronze' | null;
+  newMedal?: boolean;
+  /** Sum of the best sectors (null until every sector has a time). */
+  theoreticalBestS: number | null;
+  stats: RunStats | null;
 }
 
 export interface ResultActions {
   retry(): void;
   next(): void;
+  ghost(): void;
+  title(): void;
 }
 
-function actionButton(parent: HTMLElement, html: string, onTap: () => void): void {
-  const b = document.createElement('div'); // not a <button>: no focus, so Space / Enter never "click" it
-  b.className = 'result-btn';
-  b.setAttribute('role', 'button');
-  b.innerHTML = html;
-  b.addEventListener('click', (e) => {
-    e.preventDefault();
-    onTap();
-  });
-  parent.appendChild(b);
+/** The two statistics lines of SPEC 9.4 (plain text, unit-tested). */
+export function statsLines(s: RunStats): [string, string] {
+  const [b, o, p] = s.mtCount;
+  return [
+    `最高速 ${fmtKmh(s.maxSpeed)} km/h ／ ドリフト ${s.driftCount} 回 ／ ミニターボ 青${b}・橙${o}・紫${p}`,
+    `ニアミス ${s.nearMissCount}（最大コンボ ×${s.maxCombo}）／ ゲート ${s.gatesHit}/${s.gatesTotal} ／ 接触 一般車 ${s.contactsTraffic}・壁 ${s.contactsWall}`,
+  ];
 }
 
 export class ResultScreen {
@@ -52,6 +59,8 @@ export class ResultScreen {
     bar.className = 'result-actions';
     actionButton(bar, '↺ リトライ <small>[R]</small>', actions.retry);
     actionButton(bar, '次のコース ▶ <small>[Enter]</small>', actions.next);
+    actionButton(bar, 'ゴースト <small>[G]</small>', actions.ghost);
+    actionButton(bar, 'タイトル <small>[Esc]</small>', actions.title);
     this.root.appendChild(bar);
     ui.appendChild(this.root);
   }
@@ -61,7 +70,12 @@ export class ResultScreen {
     const delta =
       r.deltaS === null ? '' : `<span class="result-delta ${deltaClass(r.deltaS)}">(${fmtDelta(r.deltaS)})</span>`;
     const rec = r.newRecord ? '<span class="result-rec">NEW RECORD!</span>' : '';
-    const best = r.bestS === null ? '' : `<div class="result-best mono">BEST ${fmtTime(r.bestS)}</div>`;
+    const medal = r.medal
+      ? `<div class="result-medal">${medalBadge(r.medal)}${r.newMedal ? ' <small>NEW</small>' : ''}</div>`
+      : '';
+    const best = r.bestS === null ? '' : `<span>BEST ${fmtTime(r.bestS)}</span>`;
+    const theo = r.theoreticalBestS === null ? '' : `<span>理論ベスト ${fmtTime(r.theoreticalBestS)}</span>`;
+    const bestLine = best || theo ? `<div class="result-best mono">${best}${theo}</div>` : '';
     const rows = r.splits
       .map((s) => {
         const d = s.deltaS === null ? '' : `<span class="${deltaClass(s.deltaS)}">${fmtDelta(s.deltaS)}</span>`;
@@ -71,12 +85,19 @@ export class ResultScreen {
     const table = rows
       ? `<table class="result-splits"><tr><th>SPLITS</th><th>TIME</th><th>PB差</th></tr>${rows}</table>`
       : '';
+    const stats = r.stats
+      ? `<div class="result-stats">${statsLines(r.stats)
+          .map((l) => `<div>${l}</div>`)
+          .join('')}</div>`
+      : '';
     this.body.innerHTML = `
       <div class="result-course">${r.courseName}</div>
       <div class="result-time mono">${time}</div>
       <div class="result-line">${rec}${delta}</div>
-      ${best}
-      ${table}`;
+      ${medal}
+      ${bestLine}
+      ${table}
+      ${stats}`;
     this.root.classList.remove('hidden');
   }
 

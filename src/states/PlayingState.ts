@@ -1,4 +1,4 @@
-// PLAYING: the timed race (SPEC 1.2 / 1.4). Goal → FINISH, time limit → FINISH (DNF).
+// PLAYING: the timed race (SPEC 1.2 / 1.4). Goal → FINISH, time limit → FINISH (DNF), Esc → PAUSED.
 import { RACE } from '../config/race';
 import type { Game, StateName } from '../core/Game';
 import type { State } from '../core/StateMachine';
@@ -18,6 +18,10 @@ export const PlayingState: State<Game, StateName> = {
     else if (g.sim.run.elapsed >= g.course.timeLimit) g.finishRun(true);
   },
   update(g, realDt) {
+    if (g.pauseRequested()) {
+      g.fsm.suspend('paused');
+      return;
+    }
     if (goTimer < RACE.COUNT_STEP) {
       goTimer += realDt;
       if (goTimer >= RACE.COUNT_STEP) g.hud.showCenter(null);

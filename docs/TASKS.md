@@ -193,12 +193,13 @@
 - [x] **4-3 SaveStore 完全版**（SPEC 5.6） — 対象: `src/save/SaveStore.ts`, `tests/saveStore.test.ts`。完了条件: 設定・メダル・プレイ回数・理論ベスト用区間ベスト、courseVersion 不一致で PB/ゴースト破棄。
 - [x] **4-4 ミッドタウン・ループ（v2：ヘアピン×2）**（SPEC 8.3） — 対象: `src/courses/midtown.ts`, `tests/e2e.midtown.test.ts`。完了条件: courses テスト通過（閉合・MIN_RADIUS 50・2.8-9 のヘアピン規則。**5-1 が前提**）、lap の L 跨ぎでゴール・トラフィック巡回、ボット完走 ≤ 64 s（暫定。実測で SPEC 8.3 と合わせて更新）。`jumps` / `hazards` / `bosozoku` は 5-6 / 5-8 / 5-12 の完了後に 5-15 で投入（それまでは空）。
 - [x] **4-5 スカイライン・ジャンクション（v2：JCT ヘアピン＋段差ジャンプ）**（SPEC 8.4） — 対象: `src/courses/skyline.ts`, `tests/e2e.skyline.test.ts`。完了条件: 4 車線・合流 2 箇所（右合流はヘアピン出口）・起伏が正しく描画、courses テスト通過（**5-1 が前提**）、ボット完走 ≤ 72 s（暫定）。`jumps` / `hazards` / `bosozoku` は 4-4 と同様に後から投入。
-- [ ] **4-6 タイトル・コース選択・ポーズ**（SPEC 1.2, 9.5） — 対象: `src/states/TitleState.ts` `CourseSelectState.ts` `PausedState.ts`, `src/ui/TitleScreen.ts` `CourseSelect.ts` `PauseMenu.ts`。完了条件: 背景デモ走行、PB・メダル表示、Esc でポーズ（timeScale 0）。
-- [ ] **4-7 リザルト詳細**（SPEC 9.4） — 対象: `src/ui/ResultScreen.ts`, `RunSession.ts`。完了条件: スプリット表・理論ベスト・メダル・統計（最高速/ドリフト/MT 段階別/ニアミス/ゲート/接触）。Phase 5 実装済みなら v1.1 の統計行（ジャンプ・ニアピン・暴走族・残り HP）も表示。
-- [ ] **4-8 lil-gui チューニングパネル完全版**（SPEC 9.6） — 対象: `src/debug/DebugPanel.ts`。完了条件: 全グループ、s テレポート、一般車停止、接触無効、TUNING の JSON 出力。（v1.1 のグループ・ツールは Phase 5 の各タスクで追加する）
-- [ ] **4-9 設定**（SPEC 5.6） — 対象: `src/ui/`（設定画面）, `SaveStore.ts`, 各演出。完了条件: 音量・シェイク・FOV 演出・スピードラインの ON/OFF が保存・即時反映。
+- [x] **4-6 タイトル・コース選択・ポーズ**（SPEC 1.2, 9.5） — 対象: `src/states/TitleState.ts` `CourseSelectState.ts` `PausedState.ts`, `src/ui/TitleScreen.ts` `CourseSelect.ts` `PauseMenu.ts`。完了条件: 背景デモ走行、PB・メダル表示、Esc でポーズ（timeScale 0）。
+- [x] **4-7 リザルト詳細**（SPEC 9.4） — 対象: `src/ui/ResultScreen.ts`, `RunSession.ts`。完了条件: スプリット表・理論ベスト・メダル・統計（最高速/ドリフト/MT 段階別/ニアミス/ゲート/接触）。Phase 5 実装済みなら v1.1 の統計行（ジャンプ・ニアピン・暴走族・残り HP）も表示。
+- [x] **4-8 lil-gui チューニングパネル完全版**（SPEC 9.6） — 対象: `src/debug/DebugPanel.ts`。完了条件: 全グループ、s テレポート、一般車停止、接触無効、TUNING の JSON 出力。（v1.1 のグループ・ツールは Phase 5 の各タスクで追加する）
+- [x] **4-9 設定**（SPEC 5.6） — 対象: `src/ui/`（設定画面）, `SaveStore.ts`, 各演出。完了条件: 音量・シェイク・FOV 演出・スピードラインの ON/OFF が保存・即時反映。
 - [ ] **4-10 （任意）追加要素** — ロケットスタート、同梱スタッフゴースト、ベイサイドの海辺景観・防音壁、夕景テーマ、一般車の合流、ゲームパッド。各々 1 タスクに分けてから着手。
 - [ ] **4-11 パフォーマンス**（SPEC 10.4） — 対象: `CourseBuilder.ts` `CityModels.ts` `TrafficView.ts` ほか。完了条件: 全コースで draw calls ≤ 250・三角形 ≤ 1.2M・60 fps、バンドル < 400 KB gzip。
+  - 進捗（2026-12-12）: フォグカリング・メニュー中のコース先読みを実装。実測（1920×1080、各コース 6 地点、影パス込み）: draw calls 最大 209 ✓、バンドル 234 KB gzip ✓、三角形 最大 約 2.0M ✗（bayside 序盤・skyline 序盤。ほぼ全量が近景のビル GLB＝1 棟 1〜5k 三角形）、60 fps は実 GPU で未計測。残り: ビルの LOD（遠景を low-detail モデルへ）か中距離列の間引き・影なし化のどちらで詰めるか要判断。
 - [ ] **4-12 プレイテスト調整とメダル確定・デプロイ** — 対象: `src/config/*`, `src/courses/*`（medals）。完了条件: 各コースの想定タイム帯（SPEC 8.1）に収まる、メダル時間確定、`npm run build` の成果物を公開先にデプロイ（公開先はユーザー確認）。
 
 ---

@@ -101,6 +101,11 @@ export class Hud {
     e.style[prop] = v;
   }
 
+  /** Race HUD on / off (TITLE / COURSE_SELECT hide it; the debug text stays). */
+  setVisible(on: boolean): void {
+    this.root.classList.toggle('hud-off', !on);
+  }
+
   /** Course name and checkpoint ticks (fractions of the goal distance). */
   setCourse(name: string, cpFractions: readonly number[]): void {
     this.set(this.course, name);

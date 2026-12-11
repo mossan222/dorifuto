@@ -45,6 +45,7 @@ export class TouchControls {
     this.root = div(ui, 'touch hidden');
     const top = div(this.root, 'touch-top');
     this.auto = div(top, 'touch-btn touch-auto');
+    const pause = div(top, 'touch-btn touch-pause', '❚❚');
     const retry = div(top, 'touch-btn touch-retry', '↺');
     this.pads = div(this.root, 'touch-pads');
     this.steer = div(this.pads, 'touch-steer');
@@ -58,6 +59,10 @@ export class TouchControls {
     this.bindHold(this.steer, 'steer');
     this.bindHold(this.drift, 'drift');
     this.bindHold(this.brake, 'brake');
+    pause.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.pressVirtual('Escape');
+    });
     retry.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.input.pressVirtual('KeyR');

@@ -20,6 +20,10 @@ export const ReadyState: State<Game, StateName> = {
     g.car.steer = g.input.drive.steer;
   },
   update(g, realDt) {
+    if (g.pauseRequested()) {
+      g.fsm.suspend('paused');
+      return;
+    }
     t += realDt;
     const n = Math.floor(t / RACE.COUNT_STEP);
     if (n >= 3) {

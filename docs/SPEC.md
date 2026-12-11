@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）詳細仕様書（SPEC）
 
-> 版: v1.1（2026-12-11 スリル要素追加。v1.0 同日全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
+> 版: v1.2（2026-12-12 立体交差・スカイライン v3。v1.1 2026-12-11 スリル要素追加、v1.0 同日全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
 > 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、`?debug=1` の lil-gui パネルから実行時に調整できること。
 > コースの座標・配置データは `src/courses/`（旧 `src/stages/` と同じ「データ」扱い）に置く。
 
@@ -11,6 +11,7 @@
 | v0.1 / v0.2 | 「限界ドリフト・ミリ単位パーキング」（旧仕様。git 履歴を参照） |
 | v1.0 | **ゲーム性を「高速道路ドリフト・タイムアタック」へ全面転換**。パーキング判定・停車確定・旧ステージを廃止し、スプライン高架コース／ボタン式ドリフト＋3段階ミニターボ／決定論的トラフィック＋ニアミス・ブースト／加速ゲート／チェックポイント差分／ゴースト／スピード演出／プロシージャルSE を新設 |
 | v1.1 | **スリル要素を追加（11章）**: 耐久 HP=2 とクラッシュ／コースジャンプ（空中状態）／コースアウト（危険区間・ジャンプ・ガードレール突破）／低確率の暴走族イベント／ヘアピン（R55〜75）とウォール・ニアピン。新状態 `WRECKED`、`MIN_RADIUS` 60→50 m、ミッドタウン・スカイラインのレイアウトを v2 に変更（8.3, 8.4） |
+| v1.2 | **立体交差とスカイライン v3**: スプラインをタートルの正確な接線による 3 次 Hermite に変更（2.3）。ヘアピンを「同方向 arc の連続」で判定（2.8-9）。2.8-5 を分離（5a）・立体交差（5b）・ガントリー（5c）に分割。スカイラインを 360° JCT ループ（自分の進入路の上を越える）入りの v3 に変更（8.4）。ボットの `AP_GRIP_MARGIN` 0.9→0.8（5.8） |
 
 ### 本書で確定した前提（変更したい場合はここを直してから実装する）
 1. ドリフトは **ボタン式（Space / Shift 長押し＋ステア）**。旧仕様の「スリップ角で自動突入」「サイドブレーキで90°旋回」は廃止。
@@ -125,7 +126,7 @@
 | `WRECKED`（v1.1） | タイマー停止。クラッシュ（スピン・スロー）またはコースアウト（落下）演出の後、`CRASH!` / `COURSE OUT!` と `[R] / タップでリトライ` を表示。記録は保存しない（11.1, 11.3） | R / Enter / 画面タップ（どこでも）: 即リトライ | → `READY`（1.3） |
 | `FINISH` | タイマー停止。入力を自動走行（Autopilot, 5.8）に切替えて減速。`FINISH!` とタイム・PB差を表示。NEW RECORD 時はスロー演出（6.10） | R / Enter（スキップ） | 1.2 s 後→`RESULT` |
 | `RESULT` | リザルト表示。PB 更新時は保存（5.6）。背後で自動走行を継続 | R:リトライ Enter:次コース G:ゴースト切替 Esc:タイトル(P4) | |
-| `PAUSED`（P4） | timeScale=0、メニュー | Esc:再開 R:リトライ Q:タイトル | |
+| `PAUSED`（P4） | READY / PLAYING の上に重ねる（`StateMachine.suspend`。下の状態は exit も再 enter もしない）。timeScale=0、音はミュート、メニュー。タブが非表示になったら自動でポーズ | Esc / P:再開 R:リトライ O:設定 Q:タイトル（タッチは ❚❚ ボタン） | |
 
 ### 1.3 即リトライ（`R`、TITLE / COURSE_SELECT 以外の全状態で受付）
 押下フレーム内で以下をすべて行い、同フレームで `READY` に入る（旧仕様の方式を流用）。
@@ -247,7 +248,7 @@ interface CourseDef {
 - 円弧（半径 R、角度 a rad、右なら sgn=+1・左なら −1）:
   `P' = P + R·( forward(ψ)·sin a + sgn·right(ψ)·(1 − cos a) )`、`ψ' = ψ − sgn·a`。
 - 標高: セグメント内の局所進行率 `u∈[0,1]` で `y = y0 + rise·smoothstep(u)`。
-- 戻り値: 制御点列、各セグメント境界の「タートル s」（デバッグ・データ作成用）、終端姿勢。
+- 戻り値: 制御点列、**各制御点の正確な接線**（`tangents.dirs`: XZ 単位ベクトル `(sin ψ, ·, cos ψ)`、y 成分は `dy/ds = rise·6u(1−u)/len`）と**各スパンの接線の大きさ**（`tangents.spans`: 直線 `len/n`、円弧 `4R·tan(φ/4)`（φ = スパンの中心角）＝円を再現する Hermite の値）、各セグメント境界の「タートル s」（デバッグ・データ作成用）、終端姿勢。v1.2
 - `type: 'lap'` の場合は終端が始点に一致すること（位置誤差 < 0.01 m、累積ヨー ±360°）をビルダーで検証し、重複する最終点を除いて **closed** スプラインにする。
 - タートル s とスプライン弧長の差は制御点密度から 0.1% 未満。**データ中の s 値（CP・ゲート・合流・ゴール）はスプライン弧長として扱う**（±2 m の誤差はゲームプレイ上問題ない）。
 
@@ -258,6 +259,7 @@ interface CourseDef {
   - 3次 Hermite: `C(u) = (2u³−3u²+1)P1 + (u³−2u²+u)T1 + (−2u³+3u²)P2 + (u³−u²)T2`、`u∈[0,1]`。
   - 端点: open は `P_{-1} = 2P0 − P1`、`P_n = 2P_{n−1} − P_{n−2}` で外挿。closed は巡回インデックス。
 - x, y, z を同じ式で補間する（y は標高）。
+- **v1.2: タートル接線モード（コースは常にこちら）**: `new CatmullRom(points, closed, tangents)` に 2.2 の接線を渡すと、各区間を `C(u) = h00·P1 + h10·T1 + h01·P2 + h11·T2` の 3 次 Hermite とし、`T1 = dirs[i]·spans[i]`、`T2 = dirs[i+1]·spans[i]` とする（制御点は同じ、接線だけ正確）。近傍点から接線を推定する centripetal 式は arc と straight の境目で曲率が約 1.5 倍にオーバーシュートする（R60 のヘアピンが局所 R40 になり 2.8-1 に抵触する）ため。正確な接線ならスプラインの曲率はデータ半径に一致する（誤差 0.25% 未満）。接線なしの centripetal 式は Three.js 一致のテスト用に残す。
 
 ### 2.4 弧長テーブル（`physics/track/Track.ts`）
 1. 各区間を `SPLINE_SUBDIV = 32` 分割して XZ 平面の弦長を累積 → 全長 `L`（**弧長は水平距離**。最大勾配 8% での誤差 0.3% は無視）。
@@ -282,7 +284,12 @@ interface CourseDef {
 | `BANK_MAX` | 6° | |
 | `PROJECT_BACK` / `PROJECT_FWD` | 15 m / 40 m | 射影の探索窓 |
 | `MIN_RADIUS` | 50 m | 2.8（v1.1 で 60→50。ヘアピンはデータ上 R55 以上とし、スプライン化の曲率ピークに 10% の余裕を残す） |
-| `HAIRPIN_MAX_RADIUS` / `HAIRPIN_MIN_ANGLE` | 75 m / 150° | この条件を満たす arc を「ヘアピン」とみなす（2.8-9, 11.5） |
+| `HAIRPIN_MAX_RADIUS` / `HAIRPIN_MIN_ANGLE` | 75 m / 150° | 同方向 arc の連続（間に直線なし）で最小 R ≤ 75 m・合計 ≥ 150° を「ヘアピン」とみなす（2.8-9, 11.5） |
+| `HAIRPIN_MIN_DATA_RADIUS` | 55 m | ヘアピンのデータ上の最小 R（2.8-9） |
+| `HAIRPIN_LEAD` / `HAIRPIN_LEAD_MIN_RADIUS` | 100 m / 150 m | ヘアピン手前の見通し区間（2.8-9） |
+| `SEPARATION_ARC` / `SEPARATION_DIST` | 550 m / 100 m | 2.8-5a |
+| `CROSS_MIN_ARC` / `CROSS_CLEARANCE` | 100 m / 10 m | 2.8-5b（これより弧長が近い部分は同じデッキ扱い）／ 立体交差の路面間クリアランス（中心線の y 差） |
+| `CROSS_LATERAL_MARGIN` / `CROSS_GANTRY_CLEAR` | 3 m / 30 m | フットプリント半幅 = 壁線 + 3 m ／ 2.8-5c |
 | `MAX_GRADE` | 0.08 | 2.8 |
 | `MAX_EDGE_SLOPE` | 0.08 | 壁が内側へ寄る勾配上限（2.8） |
 | `DECK_DS` | 2.0 m | デッキメッシュのリング間隔（8.5） |
@@ -291,7 +298,7 @@ interface CourseDef {
 ### 2.5 射影 (x, z) → (s, d) と進行度（`TrackTracker`）
 - 入力: 車の `(x, z)` と前回の `s_hint`。`[s_hint − PROJECT_BACK, s_hint + PROJECT_FWD]` のサンプル区間（closed は巡回、open はクランプ）について、点から線分 `P_k→P_{k+1}` への最近点を求め、距離最小の `(k, f)` を採用。
 - `s = (k + f)·ds`、`d = (P − C(s))·n(s)`、`ψ = psi(s)`、`ψ_rel = wrapPi(θ − ψ)`。
-- 窓探索なので、コースが XZ 上で自分に近づく箇所があっても取り違えない（さらに 2.8 で 300 m 以上離す）。1 ステップの移動は最大 75/120 ≈ 0.63 m ≪ 窓。
+- 窓探索なので、コースが XZ 上で自分に近づく・**立体交差で真上／真下を通る**箇所があっても取り違えない（交差する 2 部分は弧長で 100 m 以上離れている＝2.8-5b。物理は 2D のまま、別デッキは見ない）。1 ステップの移動は最大 75/120 ≈ 0.63 m ≪ 窓。
 - アンラップ進行度: `sU += deltaS(s_new, s_old)`（closed: `wrapPi` と同様に `(−L/2, L/2]` へ折り返した差、open: 単純差）。
 - `reset(s0)`: `s = sU = s0`。
 
@@ -312,11 +319,15 @@ interface CourseDef {
 2. 最大勾配 `abs(grade) ≤ MAX_GRADE (0.08)`（smoothstep のピークは平均の 1.5 倍になる点に注意）。
 3. 壁の内側への寄り: `abs(d wall / ds) ≤ MAX_EDGE_SLOPE`（外側への段差は可）。
 4. lap: 閉合誤差 < 0.01 m・累積ヨー ±360°。sprint: `goalS + 200 ≤ L`（ゴール後の減速区間）。
-5. コース上で **弧長差 550 m 以上離れた2点の水平距離 ≥ 100 m**（自己交差・射影取り違え防止、ビル配置スペース確保）。
+5. 離れた部分同士の関係（v1.2 で 3 項に分割。`gameplay/CourseRules.ts: validateCourse`、フットプリント・別デッキ探索は `physics/track/Stacking.ts`）:
+   - **5a 分離**: 弧長差 `SEPARATION_ARC (550 m)` 以上の 2 点は、水平距離 ≥ `SEPARATION_DIST (100 m)` か、y 差 ≥ `CROSS_CLEARANCE (10 m)`（立体交差）のどちらか（自己交差・射影取り違え防止、ビル配置スペース確保）。
+   - **5b 立体交差**: 弧長差 `CROSS_MIN_ARC (100 m)` 以上の 2 点で、平面上のデッキのフットプリント（中心線 ± `max(wallRight, −wallLeft) + CROSS_LATERAL_MARGIN (3 m)`）が重なるなら、中心線の y 差 ≥ `CROSS_CLEARANCE (10 m)`（デッキ厚 1.4 m＋車高＋余裕）。
+   - **5c ガントリー**: START / CP / GOAL の頭上ゲートの平面位置から `CROSS_GANTRY_CLEAR (30 m)` ＋相手のフットプリント半幅以内に、より高い別デッキ（弧長差 100 m 以上）が来ない（ゲートが上のデッキを突き抜けない・見えなくならない）。
+   - 描画側の対応（8.5）: 上のデッキの橋脚は下のデッキ上に立てない（その径間を延ばす）、下のデッキの街灯は上のデッキの下に置かない、地上の側道はチャンクごとの `polygonOffset` で z-fighting を防ぐ。
 6. `checkpoints` は昇順で `startS < cp < goal`、ゲートの `lane` は有効車線、`s` はコース範囲内。
 7. **ジャンプ**（v1.1）: `[s − rampLength − 20, s + JUMP_CLEAR_AFTER (110 m)]` が直線（`abs(kappa) ≤ 1/1000`）。この範囲に extraLanes・危険区間・スタート（`startS ± 50`）が重ならない。ゲートは踏切の `JUMP_GATE_LEAD (40 m)` 以上手前、または着地域の後（`s + JUMP_CLEAR_AFTER` 以降）。`drop ≤ JUMP_DROP_MAX`、lap コースでは `drop = 0`。
 8. **危険区間**（v1.1）: 長さ 40〜120 m、1 コース 2 か所まで。`[sStart − 50, sEnd]` の曲率半径 ≥ 80 m。`[sStart, sEnd]` がカーブ中なら `side` は **アウト側**（右カーブ κ<0 なら `'left'`）。extraLanes・ジャンプ・ゲート・`startS`／`goalS` ±50 m と重ならない。直前のヘアピン終端から 100 m 以上離す。
-9. **ヘアピン**（v1.1）: `R ≤ HAIRPIN_MAX_RADIUS` かつ `abs(angle) ≥ HAIRPIN_MIN_ANGLE` の arc は `R ≥ 55`、直前 100 m が直線または R ≥ 150 の緩いカーブ（減速区間が見通せる）。PathSeg 単位で検証する。
+9. **ヘアピン**（v1.1、v1.2 で連続 arc 対応）: **同方向の arc の連続（間に直線・逆向き arc を挟まない）を 1 つのカーブ**とみなし、その最小 R ≤ `HAIRPIN_MAX_RADIUS` かつ合計角 `abs ≥ HAIRPIN_MIN_ANGLE` ならヘアピン（`findHairpins`。例: スカイラインの 360° ループ = R65→70→80→85 の右 90°×4）。ヘアピンは最小 R ≥ `HAIRPIN_MIN_DATA_RADIUS (55 m)`、直前 `HAIRPIN_LEAD (100 m)` の PathSeg が直線または R ≥ 150 の緩いカーブ（減速区間が見通せる。lap は末尾から巡回して数える）。
 
 ### 2.9 ガードレール判定と応答（`physics/WallCollision.ts`）
 ```
@@ -809,7 +820,7 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | パラメータ（`config/autopilot.ts`） | 値 |
 |---|---|
 | `AP_LOOKAHEAD_TIME` | 1.4 s |
-| `AP_GRIP_MARGIN` | 0.9 |
+| `AP_GRIP_MARGIN` | 0.8（v1.2 で 0.9→0.8。R65 ヘアピン・360° ループの先読み減速に余裕を持たせ、ボットの壁接触 0 を保つ） |
 | `AP_CRUISE` | 48 m/s（FINISH 時は 18 m/s） |
 | `AP_K_D` / `AP_K_PSI` | 0.08 rad/m / 2.0 |
 | `AP_AVOID_DIST` | 60 m |
@@ -817,7 +828,7 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | `AP_FOLLOW_LAT` / `AP_FOLLOW_GAP` / `AP_FOLLOW_K` | 2.4 m / 14 m / 0.6 1/s |
 | `AP_LAT_TAU` | 0.9 s |
 | `AP_STOP_MARGIN` / `AP_STOP_DECEL` | 15 m / 6 m/s² |
-- v1.1: ヘアピンは上の曲率先読みでそのまま減速する（R60 で vT ≈ 29 m/s）。ジャンプ踏切の `AP_JUMP_ALIGN_DIST (60 m)` 手前からは車線変更を禁止し `ψdes = 0`（真っすぐ踏み切る）。空中は入力が効かないので出力は不問。危険区間は車線中心走行で自然に回避される。ボットはウォール・ニアピンや暴走族のニアミスを狙わない（安全側）。E2E の合格条件に「ダメージ 0・コースアウト 0」を加える（10.5）。
+- v1.1: ヘアピンは上の曲率先読みでそのまま減速する（R60 で vT ≈ 27.7 m/s、R65 で ≈ 28.8 m/s）。ジャンプ踏切の `AP_JUMP_ALIGN_DIST (60 m)` 手前からは車線変更を禁止し `ψdes = 0`（真っすぐ踏み切る）。空中は入力が効かないので出力は不問。危険区間は車線中心走行で自然に回避される。ボットはウォール・ニアピンや暴走族のニアミスを狙わない（安全側）。E2E の合格条件に「ダメージ 0・コースアウト 0」を加える（10.5）。
 
 ---
 
@@ -962,9 +973,9 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 |---|---|---|---|---|---|---|---|---|
 | 1 | `bayside` | ベイサイド・ハイウェイ（入門） | sprint | 3 | 2734 m | 2480 m（30→2510） | 50〜62 s | Phase 1 |
 | 2 | `midtown` | ミッドタウン・ループ（中級・ヘアピン＆シケイン） | lap | 3 | 1763 m | 1763 m | 42〜50 s（暫定） | Phase 4 |
-| 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆ジャンプ） | sprint | 4 | 2483 m | 2240 m（30→2270） | 50〜60 s（暫定） | Phase 4 |
-- 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。弧長差 550 m 以上の区間同士の最小水平距離は bayside v2 ≈ 298 m、midtown v2 ≈ 132 m（2 つのヘアピンの往復路）、skyline v2 ≈ 150 m（JCT ヘアピン前後）で、いずれも 2.8-5（≥ 100 m）を満たす。
-- v1.1 の新要素の配置: midtown = ヘアピン ×2・シケイン・高欄付きジャンプ ×1・危険区間 ×1、skyline = JCT ヘアピン ×1・シケイン・段差ジャンプ（高欄なし、ゲート直後）×1・危険区間 ×1。bayside は形状を変えず（PB 維持）、耐久・突破・ニアピン・暴走族のみ適用（任意の v3 調整案は 8.2 末尾）。
+| 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆360° ループ＆ジャンプ） | sprint | 4 | 2999 m | 2755 m（30→2785） | 60〜72 s（暫定） | Phase 4 |
+- 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。弧長差 550 m 以上の区間同士の最小水平距離は bayside v2 ≈ 298 m、midtown v2 ≈ 132 m（2 つのヘアピンの往復路）、skyline v3 ≈ 102 m（ループと後続シケイン）で、いずれも 2.8-5a（≥ 100 m）を満たす。立体交差は skyline のループ終盤が自分の進入路（s ≈ 1500）の上を中心線の y 差 ≈ 13 m で越える 1 か所（2.8-5b）。
+- v1.1 の新要素の配置: midtown = ヘアピン ×2・シケイン・高欄付きジャンプ ×1・危険区間 ×1、skyline = JCT ヘアピン ×1・360° JCT ループ（2.8-9 上はヘアピン扱い）・シケイン・段差ジャンプ（高欄なし、ゲート直後）×1・危険区間 ×1。bayside は形状を変えず（PB 維持）、耐久・突破・ニアピン・暴走族のみ適用（任意の v3 調整案は 8.2 末尾）。
 
 ### 8.2 ベイサイド・ハイウェイ（入門）
 - 狙い: R90〜125 の中速コーナー（90〜135°）と切り返しの S 字 2 か所でドリフトとミニターボを覚える。主要コーナーはすべて全開グリップの限界半径（50² / GRIP_LAT_ACCEL ≈ 156 m）より小さく、**グリップ全開ではアウトの壁に膨らみ、タイトドリフト（DRIFT_ALAT_TIGHT 26 m/s²）＋ MT でインを抜けると速い**曲率バランス。中盤の 135° 右で Lv3 を狙える。合流部で幅を使ったすり抜けを体験。
@@ -1033,39 +1044,42 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   | 0 | 19 m/s | [90, 150] | 0.25 |
   | 1 | 23 m/s | [110, 170] | 0.1 |
   | 2 | 27 m/s | [140, 220] | 0 |
-- `medals`（暫定）: gold 42.50 / silver 46.00 / bronze 51.00（ヘアピン追加で v1 比 +3 s 程度。TASKS 4-12 で確定）
+- `medals`（暫定）: gold 45.00 / silver 49.00 / bronze 56.00（ボット 53.6 s。TASKS 4-12 で確定）
 - `scenery`: seed 22、デッキ高 16〜21 m、ビル密度 1.0（高層多め＝最も「谷間」感が強い）
 
-### 8.4 スカイライン・ジャンクション（上級、v2）
-- 狙い: 4 車線・高密度トラフィック・2 箇所の合流・大きな起伏。長い右スイーパーで Lv3 → ゲート → 下りで **JCT の 180° ヘアピン（R65、左）** へフルブレーキ進入 → 立ち上がりで右合流 → シケイン（アウトに危険区間）→ 最終右の出口ゲートから **段差ジャンプ（高欄なし）** でゴールへ飛び込む。
-- `origin { x:0, y:14, z:0, heading:0 }`、`lanes 4`、`startS 30`、`startLane 1`、`goalS 2270`、`timeLimit 110`
-- v1 レイアウト（L 2236 m）は未実装のまま廃止（TASKS 4-5 は v2 で実装）。#1〜#8 は v1 と同一。
+### 8.4 スカイライン・ジャンクション（上級、v3）
+- 狙い: 4 車線・高密度トラフィック・2 箇所の合流・大きな起伏。上り直線の左合流 → 長い右スイーパーで Lv3 → 下りで **JCT の 180° ヘアピン（R65、左）** へフルブレーキ進入 → 立ち上がりで右合流 → **360° JCT ループ**（R65→70→80→85 と開いていく右の螺旋。16.5 m 上りながら自分の進入路の真上を越える＝立体交差、2.8-5b）→ シケイン（アウトに危険区間）→ 最終右の出口ゲートから **段差ジャンプ（高欄なし）** でゴールへ飛び込む。
+- `version 1`、`origin { x:0, y:14, z:0, heading:0 }`、`lanes 4`、`startS 30`、`startLane 1`、`goalS 2785`、`timeLimit 120`
+- v2 レイアウト（L 2483 m、S 字＋ヘアピン 1 つ）は TASKS 4-5 で v3 に置き換えた（未公開のため version は 1 のまま）。
 
 | # | セグメント | 始点 s | 備考 |
 |---|---|---|---|
-| 1 | straight 160 | 0 | |
+| 1 | straight 160 | 0 | スタート |
 | 2 | arc R200 +30° | 160 | |
 | 3 | arc R100 −75° | 265 | タイト左 → G1 |
 | 4 | straight 140, rise +7 | 396 | 上り・CP1 |
-| 5 | arc R80 +70° | 536 | S 字（右） |
-| 6 | arc R80 −70° | 633 | S 字（左）→ G2 |
-| 7 | straight 200, rise +6 | 731 | 左合流 |
-| 8 | arc R140 +100° | 931 | 長い右スイーパー（Lv3）→ G3・CP2 |
-| 9 | straight 180, rise −8 | 1175 | 下り・ヘアピン手前の減速区間（ブレーキングボード 150/100/50 m） |
-| 10 | arc R65 −180°（左） | 1355 | **JCT ヘアピン**（目玉。グリップ限界 約 32 m/s、タイトドリフト 約 41 m/s） |
-| 11 | straight 100 | 1560 | 立ち上がり → G4・右合流 |
-| 12 | arc R100 +40° | 1660 | シケイン（右） |
-| 13 | arc R100 −40° | 1730 | シケイン（左）切り返し。アウト（右）が危険区間 |
-| 14 | straight 120, rise −6 | 1799 | 下り・CP3 |
-| 15 | arc R110 +80° | 1919 | 最終右 → G5 |
-| 16 | straight 410 | 2073 | G5 → 段差ジャンプ（踏切 2170）→ ゴール 2270、以降は減速区間 |
-- L = 2482.9 m。標高: 14 → 21 → 27 → 19 → 13 m（ピーク勾配 7.5%）
-- `extraLanes`: `{ side:'left', sStart:760, sTaper:860, sEnd:940 }`、`{ side:'right', sStart:1565, sTaper:1610, sEnd:1658 }`（ヘアピン出口の JCT 合流）
-- `checkpoints [530, 1170, 1700]`
-- `gates`: `{ s:400, lane:0 }`、`{ s:736, lane:0 }`、`{ s:1180, lane:3 }`、`{ s:1566, lane:0, lanes:2 }`（ヘアピン出口のイン）、`{ s:2090, lane:2, lanes:2 }`（最終右出口のイン → ジャンプ）
-- `jumps`: `{ s:2170, drop:1.5 }`（高欄なし。ゲート直後 64 m/s なら約 105 m 飛んでゴールライン付近に着地。斜めに踏み切ると高欄を越えて COURSE OUT）
-- `hazards`: `{ sStart:1735, sEnd:1815, side:'right' }`
-- `bosozoku`: `{ sRange: [600, 1900] }`
+| 5 | straight 200, rise +6 | 536 | G2・左合流 |
+| 6 | arc R140 +100° | 736 | 長い右スイーパー（Lv3）→ G3 |
+| 7 | straight 180, rise −8 | 980 | 下り・ヘアピン手前の減速区間（ブレーキングボード 150/100/50 m）・CP2 |
+| 8 | arc R65 −180°（左）, rise −4 | 1160 | **JCT ヘアピン**（目玉。グリップ限界 約 32 m/s、タイトドリフト 約 41 m/s） |
+| 9 | straight 100, rise −4 | 1364 | 立ち上がり → G4・右合流 |
+| 10 | straight 120 | 1464 | ループ進入路（ループ終盤が頭上を通過。最低点 y 11 m） |
+| 11 | arc R65 +90°, rise +3.5 | 1584 | **360° JCT ループ**（右・上り）… |
+| 12 | arc R70 +90°, rise +4.5 | 1686 | |
+| 13 | arc R80 +90°, rise +4.5 | 1796 | |
+| 14 | arc R85 +90°, rise +3.5 | 1922 | … 進入路の上を越える（中心線の y 差 ≈ 13 m）→ G5 |
+| 15 | straight 120, rise −4 | 2055 | CP3 |
+| 16 | arc R100 +40° | 2175 | シケイン（右） |
+| 17 | arc R100 −40° | 2245 | シケイン（左）切り返し。アウト（右）が危険区間 |
+| 18 | straight 120, rise −6 | 2315 | 下り |
+| 19 | arc R110 +80°, rise −2 | 2435 | 最終右 → G6 |
+| 20 | straight 410 | 2589 | G6 → 段差ジャンプ → ゴール 2785、以降は減速区間（213.6 m） |
+- L = 2998.6 m（タートル＝スプライン、v1.2 の正確な接線で一致）。標高: 14 → 27（s 736）→ 11（ヘアピン出口〜ループ進入）→ 27（ループ頂上 s 2055）→ 15 m（ゴール）。最大勾配 7.5%、最小 R 65 m（ヘアピンとループ入口）。
+- 2.8 上の扱い: #8 は単独のヘアピン、#11〜#14 は「同方向 arc の連続」で合計 360°・最小 R65 のヘアピン（2.8-9。直前 100 m は #10 の直線）。立体交差は #10（s ≈ 1500、y 11 m）と #14 終盤（s ≈ 1956、y ≈ 24 m）の 1 か所で、2.8-5b のクリアランス 10 m を満たす。2.8-5a の最小分離はループ（s ≈ 1642）とシケイン（s ≈ 2194）の 102 m。
+- `extraLanes`: `{ side:'left', sStart:560, sTaper:640, sEnd:720 }`、`{ side:'right', sStart:1369, sTaper:1414, sEnd:1462 }`（ヘアピン出口の JCT 合流。合流ランプの根元はヘアピンを横切らないよう接線方向に伸ばす、8.5）
+- `checkpoints [530, 1100, 2110]`
+- `gates`: `{ s:400, lane:0 }`（タイト左出口のイン）、`{ s:600, lane:1, lanes:2 }`（直線中央）、`{ s:985, lane:3 }`（スイーパー出口のイン）、`{ s:1370, lane:0, lanes:2 }`（ヘアピン出口のイン）、`{ s:2062, lane:3 }`（ループ出口のイン）、`{ s:2595, lane:2, lanes:2 }`（最終右出口のイン → ジャンプ）
+- TASKS 5-15 で投入する予定値（2.8-7/8 を満たすよう 5-15 で検証して確定）: `jumps`: `{ s:2685, drop:1.5 }`（高欄なし。ゲート G6 の 90 m 後、ゴールの 100 m 手前で踏切。斜めに踏み切ると高欄を越えて COURSE OUT）、`hazards`: `{ sStart:2250, sEnd:2330, side:'right' }`（シケイン後半・左カーブのアウト）、`bosozoku`: `{ sRange: [600, 2400] }`。それまでは空。
 - `traffic`: seed 303、`laneChangeProb 0.25`
 
   | lane | speed | meet | truckRatio |
@@ -1074,8 +1088,8 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   | 1 | 22 m/s | [80, 130] | 0.15 |
   | 2 | 26 m/s | [100, 150] | 0.05 |
   | 3 | 30 m/s | [120, 180] | 0 |
-- `medals`（暫定）: gold 50.00 / silver 54.00 / bronze 60.00（計測距離 2240 m・ヘアピン込み。TASKS 4-12 で確定）
-- `scenery`: seed 33、デッキ高 11〜27 m、後列は超高層（skyscraper）中心
+- `medals`（暫定）: gold 62.00 / silver 68.00 / bronze 78.00（計測距離 2755 m・ボット 75.5 s。TASKS 4-12 で確定）
+- `scenery`: seed 33、デッキ高 11〜27 m、前列ビル密度 0.85、後列は超高層（skyscraper）中心
 
 ### 8.5 景観生成
 **HighwayDeck（`render/builders/HighwayDeck.ts`）** — `DECK_DS = 2 m` ごとのリングで断面を押し出し、チャンク（200 m）ごとにマージ。
@@ -1085,6 +1099,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - カーブ矢印板: R < 160 m の区間で外側パラペットに 12 m ごと（0.8×0.8 m、黄地に黒の山形、Canvas テクスチャ）。
 - スタート/ゴールライン: 市松模様の帯（幅 2 m）＋頭上ゲート（`START` / `GOAL` パネル）。チェックポイント: 頭上ガントリー（`CP1` パネル、通過時に 0.3 s 発光）。
 - 合流ランプ（装飾）: `sStart` の手前 120 m から外側斜め下に伸びるランプ道路（衝突なし）。
+- 立体交差（v1.2、2.8-5b）: 上のデッキの橋脚は下のデッキのフットプリント（＋柱幅/2＋1 m）上なら省略（径間を延ばす）、下のデッキの街灯は上のデッキの下（腕の届く 2.5 m を含む）なら省略（`render/builders/StackedLayout.ts`）。地上の側道・歩道はチャンクごとに `polygonOffset` をずらして重なりの z-fighting を防ぐ。合流ランプの根元は、手前の道路がランプと逆側へ曲がる場合（ヘアピン出口の合流）は弦ではなく `sStart` の接線方向に伸ばす。
 - v1.1: ジャンプ台・段差（11.2）、危険区間（パラペット欠損・赤白ポール・点滅標識、11.3）、ヘアピン予告看板・ブレーキングボード・縁石（11.5）を同じチャンクに bake する（点滅・発光部のみ別メッシュ）。
 
 **沿道・地上（Kenney GLB を `config/cityAssets.ts` に追加）**
@@ -1198,7 +1213,9 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 
 ### 9.5 タイトル・コース選択（Phase 4）
 - タイトル: ロゴ `HIGHWAY DRIFT ATTACK`（仮）、背景は自動走行デモ（Autopilot、トラフィックあり）、`PRESS ANY KEY`。
-- コース選択: カード 3 枚（名称・難易度・PB・メダル）、←→ / Enter。
+- コース選択: カード 3 枚（名称・難易度・種別と距離・PB・獲得メダル・メダル目標タイム・プレイ回数）、←→ / Enter・Space、カードのタップ（選択中を再タップで開始）。Esc でタイトル、O で設定。
+- `?course=N` なしで起動するとタイトルから。デモはタイトル時点のコースを自動走行（未計測・一般車あり）、sprint は終端の `DEMO_RESTART_MARGIN (80 m)` 手前でスタートに戻す。
+- 設定（5.6、`ui/SettingsMenu.ts`）: 音量（10% 刻み）・カメラシェイク（25% 刻み）・FOV 演出・スピードライン・ゴースト表示。コース選択とポーズから開き、変更は即保存・即反映（`AudioEngine.setVolume` / `CameraRig.shakeScale` / `CameraRig.fovFx` / `SpeedLines.enabled`）。↑↓ 項目、←→ 変更、Esc / O で閉じる。
 
 ### 9.6 URL パラメータ・デバッグ
 
@@ -1230,11 +1247,12 @@ src/
 │               damage.ts  jump.ts  bosozoku.ts（v1.1）
 ├─ physics/     ★Three非依存
 │  ├─ math2d.ts  CarPhysics.ts  Collision.ts  WallCollision.ts
-│  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts  JumpProfile.ts（v1.1）
+│  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts  JumpProfile.ts（v1.1）  Stacking.ts（v1.2）
 ├─ gameplay/    ★Three非依存
 │               RunSession.ts  MiniTurbo.ts  Boost.ts  Traffic.ts  NearMiss.ts  Gates.ts
 │               Timing.ts  Ghost.ts  Autopilot.ts  RaceSim.ts（1.4 の処理順。ゲームと E2E で共用）
 │               Damage.ts  Wreck.ts  Airborne.ts  CourseOut.ts  WallPin.ts  Bosozoku.ts（v1.1）
+│               CourseRules.ts（2.8 の検証。テストと共用）
 ├─ courses/     CourseTypes.ts  bayside.ts  midtown.ts  skyline.ts  index.ts   ★データのみ
 ├─ states/      ReadyState.ts  PlayingState.ts  FinishState.ts  ResultState.ts  WreckedState.ts（v1.1）
 │               (P4) TitleState.ts  CourseSelectState.ts  PausedState.ts
@@ -1244,7 +1262,7 @@ src/
 │  ├─ car/      CarMesh.ts  proceduralCar.ts  proceduralTruck.ts  proceduralBosozoku.ts（v1.1）
 │  ├─ builders/ HighwayDeck.ts  HighwayProps.ts  HighwayCityLayout.ts  layoutUtils.ts
 │  │            CityModels.ts  Buildings.ts  Props.ts  GateView.ts
-│  │            JumpRampView.ts  HazardView.ts  HairpinSigns.ts（v1.1）
+│  │            JumpRampView.ts  HazardView.ts  HairpinSigns.ts（v1.1）  StackedLayout.ts（v1.2）
 │  └─ fx/       Particles.ts  DriftSparks.ts  ContactSparks.ts  Afterfire.ts  SpeedLines.ts
 │               Smoke.ts  SkidMarks.ts  DamageSmoke.ts  WreckFx.ts（v1.1：破片・落下・着地火花）
 ├─ camera/      CameraRig.ts  Shake.ts
@@ -1257,7 +1275,7 @@ tests/
    math2d  collision  carPhysics  drift  wallCollision  catmullRom  pathBuilder  track  tracker  courses
    miniTurbo  boost  traffic  trafficSim  trafficCollision  nearMiss  gates  timing  ghost  saveStore
    autopilot  highwayCityLayout  e2e.bayside  e2e.midtown  e2e.skyline  determinism
-   damage  wreck  jumpProfile  airborne  courseOut  wallPin  bosozoku（v1.1）
+   damage  wreck  jumpProfile  airborne  courseOut  wallPin  bosozoku（v1.1）  stacking（v1.2）
 ```
 
 ### 10.2 主要インターフェース
@@ -1336,7 +1354,8 @@ function rollBosozoku(course: CourseDef, track: Track, seed: number, mode: 'auto
 ### 10.4 非機能要件
 - 60 fps（ミドル帯ノートPC内蔵GPU、1920×1080、`devicePixelRatio` 上限 2。モバイルは上限 1.5、3.8）。目安: draw calls ≤ 250、三角形 ≤ 1.2M（チャンクカリング後）。
 - 初回ロード < 3 s（GLB 事前ロード込み）、JS バンドル < 400 KB gzip（three.js 込み）。
-- コース切替時のビルド < 300 ms（キャッシュ後 0 ms）。
+- コース切替時のビルド < 300 ms（キャッシュ後 0 ms）。都市モデルのベイクが数百 ms かかるため、TITLE / COURSE_SELECT / RESULT 中に未ビルドのコースを `PREWARM_DELAY (1 s)` ごとに 1 コースずつ先にビルドしておく（走行中はしない）。
+- フォグカリング（`render/builders/FogCull.ts`）: 都市チャンクの外接球が「ビュー深度 − 半径 > fogFar」なら非表示（フォグ色＝空の地平色に完全に溶けている部分なので見た目は不変）。
 - 即リトライはフレーム落ちなし（リセットは O(一般車数) の値の書き換えのみ、アロケーションなし）。
 
 ### 10.5 テスト方針

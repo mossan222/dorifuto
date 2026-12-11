@@ -62,6 +62,7 @@ export class AudioEngine {
   readonly voices = new VoiceLimiter();
   readonly gate = new SfxGate();
   private volume = 1;
+  private muted = false;
 
   constructor() {
     const Ctor: typeof AudioContext =
@@ -117,7 +118,18 @@ export class AudioEngine {
   /** User volume 0..1 (SPEC 5.6). */
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
-    this.master.gain.setTargetAtTime(AUDIO.MASTER_VOLUME * this.volume, this.now, AUDIO.PARAM_TAU);
+    this.applyGain();
+  }
+
+  /** PAUSED: master to 0 (volume kept). */
+  setMuted(on: boolean): void {
+    if (on === this.muted) return;
+    this.muted = on;
+    this.applyGain();
+  }
+
+  private applyGain(): void {
+    this.master.gain.setTargetAtTime(this.muted ? 0 : AUDIO.MASTER_VOLUME * this.volume, this.now, AUDIO.PARAM_TAU);
   }
 
   /** FINISH slow-mo: master lowpass while timeScale < 1. */

@@ -13,6 +13,7 @@ import { buildGateView, type GateView } from './builders/GateView';
 import { buildHighwayDeck } from './builders/HighwayDeck';
 import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
 import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
+import { FogCuller } from './builders/FogCull';
 import { buildProps } from './builders/Props';
 import { buildSkylineTowers } from './builders/SkylineTowers';
 import { scaleUV } from './geometry';
@@ -27,6 +28,8 @@ export interface CourseView {
   /** Clear the glows (retry). */
   reset(): void;
   update(time: number): void;
+  /** Hide the city chunks wholly beyond the fog (SPEC 10.4); returns how many are hidden. */
+  cull(camera: THREE.PerspectiveCamera, fogFar: number): number;
 }
 
 export interface CourseViewOptions {
@@ -35,6 +38,8 @@ export interface CourseViewOptions {
 }
 
 const cache = new Map<string, CourseView>();
+const camPos = new THREE.Vector3();
+const camDir = new THREE.Vector3();
 
 interface Bounds {
   minX: number;
@@ -114,6 +119,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   group.add(gates.group);
 
   const lamps = lampPlacements(track);
+  const culler = new FogCuller<THREE.Object3D>();
   if (opts.noCity) {
     group.add(buildGround(groundBounds, null));
     group.add(buildProps({ trees: [], lamps, cones: [] }, course.scenery.seed));
@@ -124,6 +130,12 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     group.add(buildSkylineTowers(layout.towers));
     const models = buildHighwayCityModels(layout, lamps);
     group.add(models.group);
+    const box = new THREE.Box3();
+    const sphere = new THREE.Sphere();
+    for (const chunk of models.group.children) {
+      box.setFromObject(chunk).getBoundingSphere(sphere);
+      culler.add(chunk, { x: sphere.center.x, y: sphere.center.y, z: sphere.center.z, r: sphere.radius });
+    }
     if (models.fallbackLots.length) group.add(buildBuildings(models.fallbackLots, course.scenery.seed));
     if (models.fallbackLamps.length) {
       group.add(buildProps({ trees: [], lamps: models.fallbackLamps, cones: [] }, course.scenery.seed));
@@ -145,6 +157,11 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
         glowAt[i] = -Infinity;
         deck.checkpointPanels[i].color.setScalar(1);
       }
+    },
+    cull(camera, fogFar) {
+      camera.getWorldPosition(camPos);
+      camera.getWorldDirection(camDir);
+      return culler.update(camPos.x, camPos.y, camPos.z, camDir.x, camDir.y, camDir.z, fogFar);
     },
     update(time) {
       now = time;

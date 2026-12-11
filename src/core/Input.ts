@@ -122,4 +122,9 @@ export class Input {
   endFrame(): void {
     this.pressed.clear();
   }
+
+  /** Drop this frame's key presses (a modal menu consumed them). */
+  clearPressed(): void {
+    this.pressed.clear();
+  }
 }

@@ -1,0 +1,81 @@
+// Course select (SPEC 9.5): one card per course (name, difficulty, length, PB, medal, plays),
+// ← → / Enter, or tap a card (tap the selected card again to start).
+import { actionButton, el, medalBadge } from './dom';
+import { fmtTime } from './format';
+
+export interface CourseCard {
+  name: string;
+  subtitle: string;
+  difficulty: 1 | 2 | 3;
+  /** e.g. `SPRINT 2.5 km` / `LAP 1.8 km`. */
+  info: string;
+  bestS: number | null;
+  medal: 'gold' | 'silver' | 'bronze' | null;
+  plays: number;
+  /** Medal target times (s). */
+  medals: { gold: number; silver: number; bronze: number };
+}
+
+export interface CourseSelectActions {
+  /** A card was tapped. */
+  pick(index: number): void;
+  back(): void;
+  settings(): void;
+}
+
+export class CourseSelect {
+  private root: HTMLDivElement;
+  private cards: HTMLDivElement;
+  private cardEls: HTMLDivElement[] = [];
+  selected = 0;
+
+  constructor(
+    ui: HTMLElement,
+    private actions: CourseSelectActions,
+  ) {
+    this.root = el(ui, 'select-screen hidden');
+    el(this.root, 'select-title', 'COURSE SELECT');
+    this.cards = el(this.root, 'select-cards');
+    const bar = el(this.root, 'result-actions');
+    actionButton(bar, '◀ タイトル <small>[Esc]</small>', () => this.actions.back());
+    actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
+    el(this.root, 'select-help', '← → で選択　Enter / Space でスタート');
+  }
+
+  show(cards: readonly CourseCard[], selected: number): void {
+    this.cards.innerHTML = '';
+    this.cardEls = cards.map((c, i) => {
+      const card = el(this.cards, 'select-card');
+      const stars = '★'.repeat(c.difficulty) + '<i>' + '★'.repeat(3 - c.difficulty) + '</i>';
+      const pb = c.bestS === null ? '<span class="dim">—</span>' : fmtTime(c.bestS);
+      const m = c.medals;
+      card.innerHTML = `
+        <div class="select-num mono">${i + 1}</div>
+        <div class="select-name">${c.name}</div>
+        <div class="select-subtitle">${c.subtitle}</div>
+        <div class="select-stars">${stars}</div>
+        <div class="select-info">${c.info}</div>
+        <div class="select-pb"><span class="dim">PB</span> <b class="mono">${pb}</b> ${medalBadge(c.medal, false)}</div>
+        <div class="select-medals mono"><span class="medal-gold">●</span>${fmtTime(m.gold)} <span class="medal-silver">●</span>${fmtTime(m.silver)} <span class="medal-bronze">●</span>${fmtTime(m.bronze)}</div>
+        <div class="select-plays dim">PLAYS ${c.plays}</div>`;
+      card.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.actions.pick(i);
+      });
+      return card;
+    });
+    this.select(selected);
+    this.root.classList.remove('hidden');
+  }
+
+  select(i: number): void {
+    const n = this.cardEls.length;
+    if (n === 0) return;
+    this.selected = ((i % n) + n) % n;
+    this.cardEls.forEach((c, k) => c.classList.toggle('sel', k === this.selected));
+  }
+
+  hide(): void {
+    this.root.classList.add('hidden');
+  }
+}

@@ -1,4 +1,4 @@
-// Race flow parameters (SPEC 1.2 / 2.10 / 5.2 / 6.10).
+// Race flow parameters (SPEC 1.2 / 2.10 / 5.2 / 6.10 / 9.5).
 
 export const RACE = {
   COUNT_STEP: 0.45, // s per countdown number (3 · 2 · 1 · GO)
@@ -10,4 +10,6 @@ export const RACE = {
   NEW_RECORD_SLOW_EASE: 0.3, // s (real) back to 1.0
   CP_DELTA_SHOW: 2.5, // s a checkpoint split stays on screen
   DNF_WARN_TIME: 3, // s before the time limit the timer blinks red
+  PREWARM_DELAY: 1.0, // s (real) in TITLE / COURSE_SELECT / RESULT before the next unbuilt course is built (SPEC 10.4)
+  DEMO_RESTART_MARGIN: 80, // m before the end of a sprint course the title demo starts over (SPEC 9.5)
 };

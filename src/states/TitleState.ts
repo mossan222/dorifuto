@@ -1,0 +1,21 @@
+// TITLE (SPEC 1.2 / 9.5): logo over the autopilot demo run (traffic on). Any key / tap → COURSE_SELECT
+// (the first key also resumes the AudioContext, AudioEngine).
+import type { Game, StateName } from '../core/Game';
+import type { State } from '../core/StateMachine';
+
+export const TitleState: State<Game, StateName> = {
+  name: 'title',
+  enter(g) {
+    g.setMenuMode(true);
+    g.titleScreen.show();
+  },
+  fixedUpdate(g) {
+    g.demoStep();
+  },
+  update(g) {
+    if (g.input.anyPressed()) g.fsm.change('courseSelect');
+  },
+  exit(g) {
+    g.titleScreen.hide();
+  },
+};

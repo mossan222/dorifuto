@@ -1,4 +1,5 @@
-// Minimal generic finite state machine.
+// Minimal generic finite state machine, with one level of suspend / resume (PAUSED overlays a state
+// without leaving it: the suspended state gets neither exit nor a second enter).
 
 export interface State<C, K extends string> {
   readonly name: K;
@@ -11,6 +12,7 @@ export interface State<C, K extends string> {
 export class StateMachine<C, K extends string> {
   private states = new Map<K, State<C, K>>();
   private cur: State<C, K> | null = null;
+  private suspended: State<C, K> | null = null;
 
   constructor(private ctx: C) {}
 
@@ -23,14 +25,49 @@ export class StateMachine<C, K extends string> {
     return this.cur ? this.cur.name : null;
   }
 
+  /** The state under a suspend (null when none). */
+  get underneath(): K | null {
+    return this.suspended ? this.suspended.name : null;
+  }
+
+  private get(name: K): State<C, K> {
+    const s = this.states.get(name);
+    if (!s) throw new Error(`Unknown state: ${name}`);
+    return s;
+  }
+
   change(name: K): void {
-    const next = this.states.get(name);
-    if (!next) throw new Error(`Unknown state: ${name}`);
+    const next = this.get(name);
     const prev = this.cur;
     if (prev) prev.exit?.(this.ctx, name);
+    // leaving a suspend for another state: the suspended one exits too
+    if (this.suspended) {
+      const s = this.suspended;
+      this.suspended = null;
+      s.exit?.(this.ctx, name);
+    }
     if (import.meta.env?.DEV) console.debug(`[fsm] ${prev ? prev.name : '-'} → ${name}`);
     this.cur = next;
     next.enter?.(this.ctx, prev ? prev.name : null);
+  }
+
+  /** Enter `name` on top of the current state, which keeps its own state (no exit). */
+  suspend(name: K): void {
+    if (this.suspended || !this.cur) return;
+    const next = this.get(name);
+    const prev = this.cur;
+    this.suspended = prev;
+    this.cur = next;
+    next.enter?.(this.ctx, prev.name);
+  }
+
+  /** Leave the overlay and continue the suspended state (no enter). */
+  resume(): void {
+    const s = this.suspended;
+    if (!s || !this.cur) return;
+    this.cur.exit?.(this.ctx, s.name);
+    this.suspended = null;
+    this.cur = s;
   }
 
   fixedUpdate(dt: number): void {
