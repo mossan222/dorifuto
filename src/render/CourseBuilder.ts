@@ -8,6 +8,7 @@ import type { CourseDef } from '../courses/CourseTypes';
 import type { Track } from '../physics/track/Track';
 import { buildBuildings } from './builders/Buildings';
 import { buildHighwayCityModels, cityCatalog } from './builders/CityModels';
+import { buildGateView, type GateView } from './builders/GateView';
 import { buildHighwayDeck } from './builders/HighwayDeck';
 import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
 import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
@@ -18,6 +19,8 @@ import { cityBlockTexture } from './textures';
 
 export interface CourseView {
   group: THREE.Group;
+  /** Acceleration gates (flash on fire, reset on retry). */
+  gates: GateView;
   update(time: number): void;
 }
 
@@ -101,6 +104,8 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
 
   group.add(buildHighwayDeck(course, track));
   group.add(buildHighwayProps(track));
+  const gates = buildGateView(course, track);
+  group.add(gates.group);
 
   const lamps = lampPlacements(track);
   if (opts.noCity) {
@@ -119,7 +124,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     }
   }
 
-  return { group, update: () => {} };
+  return { group, gates, update: (time) => gates.update(time) };
 }
 
 export function getCourseView(course: CourseDef, track: Track, opts: CourseViewOptions = {}): CourseView {

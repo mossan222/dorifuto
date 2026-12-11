@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { RACE } from '../src/config/race';
 import { FIXED_DT } from '../src/config/tuning';
 import { RunSession } from '../src/gameplay/RunSession';
-import { Timing, toMs } from '../src/gameplay/Timing';
+import { splitDelta, Timing, toMs } from '../src/gameplay/Timing';
+import { deltaClass, fmtDelta } from '../src/ui/format';
 
 describe('Timing (SPEC 5.2)', () => {
   it('interpolates the crossing time within the step (1e-6 s)', () => {
@@ -71,6 +72,50 @@ describe('Timing (SPEC 5.2)', () => {
     expect(tm.finished).toBe(false);
     expect(tm.next).toBe(0);
     expect(tm.splits.length).toBe(0);
+  });
+
+  it('a later line cannot be taken before the earlier one (in order only)', () => {
+    const tm = new Timing([100, 250], 400);
+    // the run starts past CP1 (e.g. a teleport): neither CP1 nor CP2 counts out of order
+    expect(tm.update(240, 260, 0, 1)).toBe(0);
+    expect(tm.next).toBe(0);
+    expect(tm.update(260, 401, 1, 2)).toBe(0);
+    expect(tm.finished).toBe(false);
+  });
+
+  it('split deltas vs the PB splits (ms integers, sign, rounding) — SPEC 5.3', () => {
+    const tm = new Timing([100, 250], 400);
+    expect(tm.update(90, 101, 0, 1.1)).toBe(1);
+    expect(tm.events[0].delta).toBeNull(); // no PB: time only
+    tm.reset();
+    tm.setReference([12340, 26020, 34870]);
+    // CP1 at 12.1004 s → 12100 ms → −0.240
+    tm.update(99, 101, 12.1004 - 0.05, 12.1004 + 0.05);
+    expect(tm.events[0].delta).toBeCloseTo(-0.24, 9);
+    expect(fmtDelta(tm.events[0].delta!)).toBe('−0.24');
+    expect(deltaClass(tm.events[0].delta!)).toBe('good');
+    // CP2 at 26.2004 s → +0.180
+    tm.update(249, 251, 26.2004 - 0.05, 26.2004 + 0.05);
+    expect(tm.events[0].delta).toBeCloseTo(0.18, 9);
+    expect(fmtDelta(tm.events[0].delta!)).toBe('+0.18');
+    // goal 4 ms faster rounds to ±0.00 (white)
+    tm.update(399, 401, 34.866 - 0.05, 34.866 + 0.05);
+    expect(tm.events[0].kind).toBe('goal');
+    expect(tm.events[0].delta).toBeCloseTo(-0.004, 9);
+    expect(fmtDelta(tm.events[0].delta!)).toBe('±0.00');
+    expect(deltaClass(tm.events[0].delta!)).toBe('even');
+    // 5 ms rounds away from zero
+    expect(fmtDelta(splitDelta(10.005, 10000)!)).toBe('+0.01');
+    expect(fmtDelta(splitDelta(9.995, 10000)!)).toBe('−0.01');
+    // the reference survives reset; a wrong-length reference is ignored
+    tm.reset();
+    tm.update(99, 101, 12, 12.01);
+    expect(tm.events[0].delta).not.toBeNull();
+    tm.setReference([1, 2]);
+    tm.reset();
+    tm.update(99, 101, 12, 12.01);
+    expect(tm.events[0].delta).toBeNull();
+    expect(splitDelta(1, null)).toBeNull();
   });
 
   it('toMs rounds to integer milliseconds', () => {

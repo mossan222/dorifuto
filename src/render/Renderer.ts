@@ -4,10 +4,16 @@ import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { LIGHTING } from '../config/lighting';
 import { PALETTE } from '../config/palette';
+import { DISPLAY } from '../config/touch';
 import { clamp } from '../physics/math2d';
 
 const SUN_DIR = new THREE.Vector3(...LIGHTING.sunDirection).normalize(); // towards the sun
 const tmp = new THREE.Vector3();
+
+export interface RendererOptions {
+  /** devicePixelRatio cap (DISPLAY.PIXEL_RATIO_MAX on desktop, lower on mobile). */
+  maxPixelRatio?: number;
+}
 
 export class Renderer {
   readonly scene = new THREE.Scene();
@@ -19,9 +25,10 @@ export class Renderer {
   private lightRight = new THREE.Vector3();
   private lightUp = new THREE.Vector3();
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, opts: RendererOptions = {}) {
+    const maxRatio = opts.maxPixelRatio ?? DISPLAY.PIXEL_RATIO_MAX;
     this.gl = new THREE.WebGLRenderer({ antialias: true });
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, maxRatio));
     this.gl.setSize(container.clientWidth, container.clientHeight);
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -60,9 +67,11 @@ export class Renderer {
     this.sky = this.createSky();
     this.scene.add(this.sky);
 
+    // resize also covers rotation; the pixel ratio is re-read (moving between screens / zoom)
     window.addEventListener('resize', () => {
       const w = container.clientWidth;
       const h = container.clientHeight;
+      this.gl.setPixelRatio(Math.min(window.devicePixelRatio, maxRatio));
       this.gl.setSize(w, h);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();

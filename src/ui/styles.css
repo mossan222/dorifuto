@@ -5,11 +5,19 @@ body {
   overflow: hidden;
   background: #000;
   font-family: 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', system-ui, sans-serif;
+  /* no scroll / zoom / text selection / long-press menu (SPEC 3.8) */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {
   position: fixed;
   inset: 0;
+  touch-action: none;
 }
 
 #ui {
@@ -19,6 +27,12 @@ body {
   color: #fff;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
   user-select: none;
+  touch-action: none;
+  /* safe areas (notch / home bar; 0 on desktop) */
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
   --good: #3ddc84;
   --bad: #ff4d4d;
   --mt1: #3fa9ff;
@@ -46,8 +60,8 @@ body {
 /* ---- HUD: top left (course + progress) ---- */
 .hud-tl {
   position: absolute;
-  top: 14px;
-  left: 18px;
+  top: calc(14px + var(--sat));
+  left: calc(18px + var(--sal));
   width: 300px;
 }
 .hud-course {
@@ -94,7 +108,7 @@ body {
 /* ---- HUD: timer ---- */
 .hud-top {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--sat));
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -119,12 +133,98 @@ body {
   opacity: 0.8;
 }
 
+/* ---- HUD: checkpoint split (below the timer) ---- */
+.hud-split {
+  position: absolute;
+  top: calc(96px + var(--sat));
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 30px;
+  font-weight: 800;
+}
+.hud-split span {
+  font-size: 22px;
+  opacity: 0.85;
+  margin-right: 6px;
+}
+.hud-split.pop {
+  animation: split-pop 0.15s ease-out;
+}
+@keyframes split-pop {
+  from {
+    transform: translateX(-50%) scale(1.35);
+  }
+  to {
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+/* ---- HUD: popups (SPEC 9.3) ---- */
+.popups {
+  position: absolute;
+  top: 27%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.popup {
+  font-size: 34px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  animation-name: popup;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes popup {
+  0% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  15% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  60% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-20px);
+    opacity: 0;
+  }
+}
+.popup-near {
+  color: #fff;
+}
+.popup-close {
+  color: var(--gold);
+}
+.popup-mt1 {
+  color: var(--mt1);
+}
+.popup-mt2 {
+  color: var(--mt2);
+}
+.popup-mt3 {
+  color: var(--mt3);
+}
+.popup-gate {
+  color: var(--boost);
+  text-shadow: 0 0 12px var(--boost), 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
 /* ---- HUD: speed (bottom right) ---- */
 .hud-speed {
   --arc: #ffffff;
   position: absolute;
-  right: 26px;
-  bottom: 20px;
+  right: calc(26px + var(--sar));
+  bottom: calc(20px + var(--sab));
   width: 170px;
   height: 150px;
   text-align: center;
@@ -182,7 +282,7 @@ body {
 /* ---- HUD: mini-turbo gauge (bottom centre) ---- */
 .hud-mt {
   position: absolute;
-  bottom: 34px;
+  bottom: calc(34px + var(--sab));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -316,8 +416,8 @@ body {
 
 .hud-debug {
   position: absolute;
-  bottom: 8px;
-  left: 8px;
+  bottom: calc(8px + var(--sab));
+  left: calc(8px + var(--sal));
   font-size: 12px;
   line-height: 1.35;
   white-space: pre;
@@ -363,6 +463,10 @@ body {
   left: 50%;
   transform: translate(-50%, -50%);
   min-width: 420px;
+  max-width: calc(100% - 24px - var(--sal) - var(--sar));
+  max-height: calc(100% - 16px - var(--sat) - var(--sab));
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 22px 30px 18px;
   text-align: center;
   background: rgba(16, 22, 34, 0.82);
@@ -394,8 +498,311 @@ body {
   font-size: 15px;
   opacity: 0.75;
 }
-.result-keys {
+.result-splits {
+  margin: 12px auto 0;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+.result-splits th {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  opacity: 0.6;
+  padding: 0 14px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+}
+.result-splits td {
+  padding: 3px 14px;
+  text-align: right;
+}
+.result-splits td:first-child,
+.result-splits th:first-child {
+  text-align: left;
+}
+.result-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
   margin-top: 16px;
-  font-size: 14px;
+}
+.result-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.result-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.result-btn:active {
+  background: rgba(255, 255, 255, 0.34);
+}
+.result-btn small {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+/* ---- Touch controls (SPEC 3.8) ---- */
+.touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  text-shadow: none;
+}
+.touch-btn,
+.touch-steer {
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.touch-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.touch-top {
+  position: absolute;
+  top: calc(10px + var(--sat));
+  right: calc(12px + var(--sar));
+  display: flex;
+  gap: 10px;
+}
+.touch-retry,
+.touch-auto {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: rgba(14, 18, 28, 0.5);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+.touch-retry {
+  font-size: 28px;
+  font-weight: 800;
+}
+.touch-auto {
+  flex-direction: column;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  opacity: 0.8;
+}
+.touch-auto b {
+  font-size: 13px;
+}
+.touch-auto.on b {
+  color: var(--good);
+}
+.touch-steer {
+  position: absolute;
+  left: calc(14px + var(--sal));
+  bottom: calc(14px + var(--sab));
+  width: min(260px, 34vw);
+  height: min(130px, 30vh);
+  display: flex;
+  gap: 8px;
+}
+.touch-steer-l,
+.touch-steer-r {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  background: rgba(14, 18, 28, 0.38);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3);
+  font-size: 32px;
   opacity: 0.85;
+}
+.touch-steer-l.on,
+.touch-steer-r.on {
+  background: rgba(255, 255, 255, 0.35);
+  transform: scale(0.96);
+}
+.touch-right {
+  position: absolute;
+  right: calc(14px + var(--sar));
+  bottom: calc(14px + var(--sab));
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.touch-drift {
+  width: min(132px, 30vh, 26vw);
+  height: min(132px, 30vh, 26vw);
+  border-radius: 50%;
+  background: rgba(255, 154, 31, 0.28);
+  box-shadow: inset 0 0 0 3px rgba(255, 180, 80, 0.85);
+  font-size: 20px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+}
+.touch-drift.on {
+  background: rgba(255, 154, 31, 0.65);
+  transform: scale(0.95);
+}
+.touch-brake {
+  width: min(76px, 18vh, 18vw);
+  height: min(76px, 18vh, 18vw);
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: rgba(255, 77, 77, 0.22);
+  box-shadow: inset 0 0 0 2px rgba(255, 120, 120, 0.75);
+  font-size: 12px;
+  font-weight: 800;
+}
+.touch-brake.on {
+  background: rgba(255, 77, 77, 0.6);
+}
+.touch-portrait {
+  display: none;
+}
+@media (orientation: portrait) {
+  .touch-portrait {
+    display: block;
+    position: absolute;
+    top: calc(130px + var(--sat));
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-size: 13px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(14, 18, 28, 0.6);
+    animation: hint-fade 6s forwards;
+  }
+}
+@keyframes hint-fade {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* HUD while the touch UI is on: speed moves under the top-right buttons, the bottom row is the pads */
+.touch-ui .hud-speed {
+  top: calc(64px + var(--sat));
+  bottom: auto;
+  right: calc(6px + var(--sar));
+  transform: scale(0.62);
+  transform-origin: top right;
+}
+.touch-ui .hud-tl {
+  width: min(300px, 30vw);
+}
+.touch-ui .hud-mt {
+  bottom: calc(18px + var(--sab));
+  gap: 6px;
+  padding: 4px 10px;
+}
+.touch-ui .hud-mt-seg {
+  width: 40px;
+}
+.touch-ui .hud-mt-name {
+  min-width: 44px;
+  font-size: 13px;
+}
+.touch-ui .hud-debug {
+  top: calc(64px + var(--sat));
+  bottom: auto;
+  font-size: 10px;
+}
+
+/* ---- Small screens (phones) ---- */
+@media (max-height: 500px), (max-width: 640px) {
+  .hud-course {
+    font-size: 12px;
+  }
+  .hud-timer {
+    font-size: 30px;
+  }
+  .hud-pb {
+    font-size: 12px;
+  }
+  .hud-top {
+    padding: 2px 18px;
+  }
+  .hud-split {
+    top: calc(64px + var(--sat));
+    font-size: 22px;
+  }
+  .hud-split span {
+    font-size: 16px;
+  }
+  .popup {
+    font-size: 24px;
+  }
+  .hud-center {
+    font-size: 64px;
+  }
+  .hud-wrong {
+    font-size: 28px;
+  }
+  .hud-finish-title {
+    font-size: 52px;
+  }
+  .hud-finish-time {
+    font-size: 28px;
+  }
+  .hud-finish-delta,
+  .result-delta {
+    font-size: 20px;
+  }
+  .hud-finish-rec {
+    font-size: 22px;
+  }
+  .result {
+    min-width: 0;
+    padding: 12px 18px 12px;
+  }
+  .result-time {
+    font-size: 38px;
+    margin: 0;
+  }
+  .result-line {
+    min-height: 24px;
+    font-size: 18px;
+  }
+  .result-best {
+    margin-top: 2px;
+    font-size: 13px;
+  }
+  .result-splits {
+    margin-top: 6px;
+    font-size: 13px;
+  }
+  .result-splits td {
+    padding: 1px 10px;
+  }
+  .result-actions {
+    margin-top: 10px;
+  }
+}
+/* portrait phones: keep the MT gauge above the pads */
+@media (orientation: portrait) {
+  .touch-ui .hud-mt {
+    bottom: calc(min(130px, 30vh) + 28px + var(--sab));
+  }
+  .touch-ui .hud-tl {
+    top: calc(64px + var(--sat));
+    width: 40vw;
+  }
 }

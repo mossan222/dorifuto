@@ -101,6 +101,10 @@ for (const c of COURSES) {
         expect(g.s).toBeGreaterThanOrEqual(0);
         expect(g.s).toBeLessThanOrEqual(t.length);
       }
+      // SPEC 5.1 rule 4: consecutive gates ≥ 150 m apart (lap: across the line too)
+      const gs = c.gates.map((g) => g.s).sort((a, b) => a - b);
+      for (let i = 1; i < gs.length; i++) expect(gs[i] - gs[i - 1]).toBeGreaterThanOrEqual(150);
+      if (c.type === 'lap' && gs.length > 1) expect(gs[0] + t.length - gs[gs.length - 1]).toBeGreaterThanOrEqual(150);
       for (const st of c.traffic.streams) {
         expect(st.lane).toBeGreaterThanOrEqual(0);
         expect(st.lane).toBeLessThan(c.lanes);

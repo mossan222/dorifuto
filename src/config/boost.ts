@@ -60,3 +60,55 @@ export const BOOST_SOURCES: Record<BoostSourceId, BoostSource> = {
 };
 
 export const MT_SOURCES: readonly BoostSourceId[] = ['mt1', 'mt2', 'mt3'];
+
+/** Near-miss detection (SPEC 4.4). */
+export interface NearMissConfig {
+  NEAR_MISS_GAP: number;
+  NEAR_MISS_CLOSE_GAP: number;
+  NEAR_MISS_LONG_MARGIN: number;
+  NEAR_MISS_MIN_SPEED: number;
+  NEAR_MISS_MIN_REL: number;
+  NEAR_MISS_COMBO_WINDOW: number;
+  NEAR_MISS_COMBO_STEP: number;
+  NEAR_MISS_COMBO_MAX_MULT: number;
+  NEAR_MISS_DRIFT_CHARGE: number;
+  NEAR_MISS_REARM: number;
+  /** |Δs| of the cars tracked for near misses (m). */
+  NEAR_MISS_RANGE: number;
+}
+
+export const NEAR_MISS: NearMissConfig = {
+  NEAR_MISS_GAP: 1.2, // m: lateral gap for a near miss
+  NEAR_MISS_CLOSE_GAP: 0.5, // m: … for a close call
+  NEAR_MISS_LONG_MARGIN: 1.0, // m added to the half lengths (overlap zone)
+  NEAR_MISS_MIN_SPEED: 25, // m/s player speed
+  NEAR_MISS_MIN_REL: 6, // m/s closing speed along the track
+  NEAR_MISS_COMBO_WINDOW: 2.5, // s
+  NEAR_MISS_COMBO_STEP: 0.25,
+  NEAR_MISS_COMBO_MAX_MULT: 2.0,
+  NEAR_MISS_DRIFT_CHARGE: 0.4, // mini-turbo charge added while drifting
+  NEAR_MISS_REARM: 8, // m ahead of the zone before a passed car can count again
+  NEAR_MISS_RANGE: 40, // m
+};
+
+/** Acceleration gate pads (SPEC 5.1). */
+export const GATE = {
+  LENGTH: 6, // m along the track (GATE_LENGTH)
+  WIDTH_MARGIN: 0.4, // m: pad width = lanes × LANE_WIDTH − this
+};
+
+/** Gate drawing (render/builders/GateView.ts). */
+export const GATE_VIEW = {
+  PAD_Y: 0.04, // m above the road (+ polygonOffset)
+  PAD_SEGMENTS: 6, // strips along the pad (follows curves)
+  CHEVRONS: 3, // arrows along the pad
+  SCROLL_SPEED: 1.6, // texture repeats per second (arrows flow forward)
+  PAD_OPACITY: 0.85,
+  ARCH_MARGIN: 0.5, // m beyond the pad edge to the posts
+  ARCH_POST_HEIGHT: 4.2, // m: straight part of the posts (the round top adds the half width)
+  ARCH_TUBE: 0.16, // m: neon tube radius
+  PULSE_HZ: 1.4, // idle glow pulse
+  PULSE_DEPTH: 0.25, // 0..1 brightness dip of the pulse
+  FLASH_TIME: 0.5, // s of white flash when the gate fires
+  HIT_DIM: 0.45, // brightness of a used gate (rest of the run)
+};

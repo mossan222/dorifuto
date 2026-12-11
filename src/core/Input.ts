@@ -1,5 +1,6 @@
-// Keyboard input with analog smoothing (SPEC 3.1).
+// Keyboard + touch input with analog smoothing (SPEC 3.1 / 3.8).
 import type { DriveInput } from '../physics/CarPhysics';
+import { TouchRouter } from './TouchRouter';
 
 export interface InputRates {
   throttleUp: number; // s for 0→1
@@ -39,19 +40,30 @@ function ramp(v: number, target: number, upTime: number, downTime: number, dt: n
 
 export class Input {
   readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
+  /** On-screen touch buttons (fed by ui/TouchControls, tracked per pointerId). */
+  readonly touch = new TouchRouter();
+  /**
+   * Auto-accel (SPEC 3.8): throttle target 1 unless braking. The game turns it on only while PLAYING
+   * with the touch UI active and the setting on.
+   */
+  autoAccel = false;
   private held = new Set<string>();
   private pressed = new Set<string>();
 
-  constructor(target: Window = window) {
-    target.addEventListener('keydown', (e) => {
+  constructor(target: EventTarget = window) {
+    target.addEventListener('keydown', (ev) => {
+      const e = ev as KeyboardEvent;
       if (PREVENT.has(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.held.add(e.code);
     });
-    target.addEventListener('keyup', (e) => {
-      this.held.delete(e.code);
+    target.addEventListener('keyup', (ev) => {
+      this.held.delete((ev as KeyboardEvent).code);
     });
-    target.addEventListener('blur', () => this.held.clear());
+    target.addEventListener('blur', () => {
+      this.held.clear();
+      this.touch.reset();
+    });
   }
 
   private any(codes: string[]): boolean {
@@ -64,6 +76,16 @@ export class Input {
     return this.pressed.has(code);
   }
 
+  /** One-shot press from an on-screen button (↺ → 'KeyR', result NEXT → 'Enter'). */
+  pressVirtual(code: string): void {
+    this.pressed.add(code);
+  }
+
+  /** Release every touch button (pointercancel / blur / retry / state change). */
+  releaseTouch(): void {
+    this.touch.reset();
+  }
+
   /** Any key pressed this frame. */
   anyPressed(): boolean {
     return this.pressed.size > 0;
@@ -72,11 +94,14 @@ export class Input {
   /** Update analog values. Call once per fixed physics step. */
   sample(dt: number, r: InputRates = INPUT_RATES): void {
     const d = this.drive;
-    d.throttle = ramp(d.throttle, this.any(KEYS.throttle) ? 1 : 0, r.throttleUp, r.throttleDown, dt);
-    d.brake = ramp(d.brake, this.any(KEYS.brake) ? 1 : 0, r.brakeUp, r.brakeDown, dt);
-    d.drift = this.any(KEYS.drift);
+    const t = this.touch;
+    const braking = this.any(KEYS.brake) || t.brake;
+    const accel = this.any(KEYS.throttle) || (this.autoAccel && !braking);
+    d.throttle = ramp(d.throttle, accel ? 1 : 0, r.throttleUp, r.throttleDown, dt);
+    d.brake = ramp(d.brake, braking ? 1 : 0, r.brakeUp, r.brakeDown, dt);
+    d.drift = this.any(KEYS.drift) || t.drift;
 
-    const target = (this.any(KEYS.right) ? 1 : 0) - (this.any(KEYS.left) ? 1 : 0);
+    const target = (this.any(KEYS.right) || t.right ? 1 : 0) - (this.any(KEYS.left) || t.left ? 1 : 0);
     let rate: number;
     if (target === 0) rate = r.steerReturn;
     else if (d.steer !== 0 && Math.sign(target) !== Math.sign(d.steer)) rate = r.steerReverse;

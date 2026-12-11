@@ -78,10 +78,67 @@ describe('Autopilot (SPEC 5.8)', () => {
     tr.reset(100);
     tr.update(car.x, car.z);
     const out = inp();
-    autopilot(car, tr.frame, t, [{ sU: 130, lane: 1 }], out);
+    autopilot(car, tr.frame, t, [{ sU: 130, lane: 1, v: 20 }], out);
     // centre lane blocked, both sides free → left (lane 0): steer left
     expect(out.steer).toBeLessThan(0);
-    autopilot(car, tr.frame, t, [{ sU: 130, lane: 1 }, { sU: 140, lane: 0 }], out);
+    autopilot(car, tr.frame, t, [{ sU: 130, lane: 1, v: 20 }, { sU: 140, lane: 0, v: 20 }], out);
     expect(out.steer).toBeGreaterThan(0);
+  });
+
+  /** Bot on a 3-lane straight at sU = 100 in lane `lane`, speed v (m/s). */
+  function botAt(lane: number, v: number) {
+    const t = Track.fromSource(straightSource(1000, 3));
+    const tr = new TrackTracker(t);
+    const car = createCarState();
+    const p = t.toWorld(100, t.laneCenter(lane), { x: 0, y: 0, z: 0 });
+    resetCarState(car, p.x, p.z, 0, v);
+    tr.reset(100);
+    tr.update(car.x, car.z);
+    return { t, tr, car };
+  }
+
+  it('a neighbour with a car alongside or too little room ahead is not taken', () => {
+    const { t, tr, car } = botAt(1, 40);
+    const out = inp();
+    const ahead = { sU: 130, lane: 1, v: 20 };
+    // lane 0: a car alongside (4 m behind); lane 2: a car only 15 m ahead → stay (no steer toward either)
+    autopilot(car, tr.frame, t, [ahead, { sU: 96, lane: 0, v: 24 }, { sU: 115, lane: 2, v: 28 }], out);
+    expect(Math.abs(out.steer)).toBeLessThan(0.05);
+    // the car in lane 0 is AP_SIDE_CLEAR + 1 behind → lane 0 is free again
+    autopilot(car, tr.frame, t, [ahead, { sU: 100 - AUTOPILOT.AP_SIDE_CLEAR - 1, lane: 0, v: 24 }, { sU: 115, lane: 2, v: 28 }], out);
+    expect(out.steer).toBeLessThan(0);
+  });
+
+  it('boxed in: follows the car ahead (brakes when closing in, cruises when far)', () => {
+    const { t, tr, car } = botAt(1, 40);
+    const out = inp();
+    const walls = [
+      { sU: 100, lane: 0, v: 24 },
+      { sU: 100, lane: 2, v: 28 },
+    ];
+    autopilot(car, tr.frame, t, [...walls, { sU: 125, lane: 1, v: 20 }], out);
+    expect(out.throttle).toBe(0);
+    expect(out.brake).toBeGreaterThan(0.5);
+    // a car in another lane does not slow the bot
+    autopilot(car, tr.frame, t, [{ sU: 125, lane: 2, v: 20 }], out);
+    expect(out.brake).toBe(0);
+  });
+
+  it('lane change at speed: no overshoot past the target lane (speed-scaled lateral gain)', () => {
+    const { t, tr, car } = botAt(1, 46);
+    const out = inp();
+    let minD = Infinity;
+    for (let i = 0; i < 5 / FIXED_DT; i++) {
+      const sU = tr.s;
+      // a slow car stays 40 m ahead in lane 1 → move to lane 0 (ties → left)
+      autopilot(car, tr.frame, t, [{ sU: sU + 40, lane: 1, v: 20 }], out, undefined, undefined, undefined, sU);
+      out.throttle = 1; // hold speed for the test (no following)
+      out.brake = 0;
+      stepCar(car, out, FIXED_DT, TUNING);
+      tr.update(car.x, car.z);
+      minD = Math.min(minD, tr.d);
+    }
+    expect(Math.abs(tr.d - t.laneCenter(0))).toBeLessThan(0.3);
+    expect(minD).toBeGreaterThan(t.laneCenter(0) - 0.5);
   });
 });

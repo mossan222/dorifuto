@@ -3,7 +3,8 @@ import { preloadCityAssets } from './render/builders/CityModels';
 import './ui/styles.css';
 
 // URL parameters (SPEC 9.6): ?course=N (1-based, ?stage=N is an alias), ?debug=1, ?bot=1, ?city=0,
-// ?traffic=0, ?seed=N (fixed traffic layout; default: random per start / retry)
+// ?traffic=0, ?seed=N (fixed traffic layout; default: random per start / retry), ?touch=1 / 0 (force the
+// touch UI on / off; default: auto-detect, SPEC 3.8)
 const params = new URLSearchParams(location.search);
 const courseParam = Number(params.get('course') ?? params.get('stage'));
 const courseNumber = Number.isFinite(courseParam) && courseParam >= 1 ? Math.floor(courseParam) : 1;
@@ -13,6 +14,9 @@ const noCity = params.get('city') === '0';
 const traffic = params.get('traffic') !== '0';
 const seedParam = params.get('seed');
 const trafficSeed = seedParam !== null && seedParam.trim() !== '' && Number.isFinite(Number(seedParam)) ? Math.floor(Number(seedParam)) : null;
+const touchParam = params.get('touch');
+const touch = touchParam === '1' ? true : touchParam === '0' ? false : null;
+const mobile = matchMedia('(pointer: coarse)').matches;
 const ui = document.getElementById('ui')!;
 
 // City GLBs are preloaded before the first course is built (failures fall back to procedural meshes).
@@ -26,7 +30,7 @@ preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
 }).then(() => {
   loading.remove();
-  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed });
+  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile });
   if (debug) {
     (window as unknown as { __game: Game }).__game = game; // console / automated checks
     void import('./debug/DebugPanel').then((m) => m.createDebugPanel());

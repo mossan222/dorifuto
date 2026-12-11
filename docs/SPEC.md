@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）詳細仕様書（SPEC）
 
-> 版: v1.0（2026-12-11 全面改訂） / 対象: Webブラウザ（PC・キーボード主体、ゲームパッドは Phase 4 任意）
+> 版: v1.0（2026-12-11 全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
 > 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、`?debug=1` の lil-gui パネルから実行時に調整できること。
 > コースの座標・配置データは `src/courses/`（旧 `src/stages/` と同じ「データ」扱い）に置く。
 
@@ -335,6 +335,7 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 | ゴースト表示切替 | G | - |
 | ポーズ（P4） | Esc | Start |
 - アナログ化（ランプ時間・ステア戻り速度）は旧 `INPUT_RATES` を流用。`DriveInput = { throttle, brake, steer, drift: boolean }`。
+- タッチ操作は 3.8。キーボードとタッチは OR で合成される（両方同時に使える）。
 
 ### 3.2 パラメータ（`config/tuning.ts`）
 
@@ -525,6 +526,27 @@ mods: capBonus·env, accel·env
 
 ---
 
+### 3.8 タッチ操作・スマホ対応（`core/TouchRouter.ts` / `ui/TouchControls.ts`、`config/touch.ts`）
+- **表示条件**: `(pointer: coarse)` の端末、または最初の `pointerType === 'touch'` の入力で自動的にタッチ UI を表示。`?touch=1` で強制表示（PC で確認用）、`?touch=0` で無効。表示中は `<body>` に `touch-ui` クラスを付け、HUD をタッチ用レイアウトにする。
+- **ボタン配置**（横画面前提、`env(safe-area-inset-*)` 分内側へ）:
+
+| ボタン | 位置 | 動作 |
+|---|---|---|
+| `◀` `▶` ステアパッド | 左下 | 1 枚のパッド。押した指の x がパッド中央より左なら左、右なら右（中央 `STEER_DEADZONE` = 幅の 6 % はニュートラル）。指を離さず左右にスライドすると即切替 |
+| `DRIFT`（大） | 右下 | 長押し＝Space。離すとミニターボ発動（3.6） |
+| `BRAKE`（小） | DRIFT の左 | 長押し＝S |
+| `↺` | 右上 | 即リトライ（R 相当、押した瞬間） |
+| `AUTO ON/OFF` | ↺ の左 | オートアクセル切替（`settings.autoAccel` に保存） |
+
+- **マルチタッチ**: Pointer Events を `pointerId` ごとに `TouchRouter` で追跡（左手ステア＋右手 DRIFT の同時押し・DRIFT だけ離す、が独立に成立）。押下時に `setPointerCapture` し、ボタン外へ指がずれても離すまで押下扱い。
+- **押しっぱなし防止**: `pointerup` / `pointercancel` / `lostpointercapture`、window `blur`、`visibilitychange`（hidden）、リトライ、FINISH / RESULT への遷移で全タッチボタンを解放。
+- **オートアクセル**: タッチ UI 有効かつ設定 ON（既定 ON）のとき、**PLAYING 中のみ** throttle 目標を 1 とする。ブレーキ（タッチ／キーボード）押下中は解除。READY / FINISH / RESULT では無効。
+- **ドライブ用パッド**（ステア・DRIFT・BRAKE）は READY / PLAYING のみ表示。リザルトの「↺ リトライ [R]」「次のコース ▶ [Enter]」はタップ／クリック可能（キー操作も維持）。
+- **誤操作防止**: viewport `maximum-scale=1.0, user-scalable=no, viewport-fit=cover`。全体に `touch-action: none` / `user-select: none` / `-webkit-touch-callout: none`、`touchmove`・`gesturestart`・`dblclick`・ボタン上の `contextmenu` を preventDefault。
+- **縦画面**: タッチ UI 表示中に縦向きなら「横向きでのプレイがおすすめです」を 6 s 表示して消す（遊ぶことはできる）。MT ゲージをパッドの上へ逃がす。
+- **小画面**（高さ ≤ 500 px または幅 ≤ 640 px）: タイマー・中央文字・ポップアップ・リザルトの文字を縮小。タッチ UI 中はスピード表示を右上（↺ の下、62 % 縮小）へ移動。
+- **描画**: coarse pointer 端末は `devicePixelRatio` 上限 `PIXEL_RATIO_MAX_MOBILE` = 1.5（PC は 2 のまま）。
+
 ## 4. トラフィック（一般車）・ニアミス・接触
 
 ### 4.1 車種
@@ -709,12 +731,13 @@ ignore_j > 0 または impact < CONTACT_SPEED:
   "courses": {
     "bayside": { "courseVersion": 1, "bestMs": null, "bestSplitsMs": null, "bestSectorsMs": null,
                  "medal": null, "plays": 0 } },
-  "settings": { "volume": 0.8, "showGhost": true, "shake": 1.0, "fovFx": true, "speedLines": true } }
+  "settings": { "volume": 0.8, "showGhost": true, "shake": 1.0, "fovFx": true, "speedLines": true,
+                "autoAccel": true } }
 ```
 - ゴースト: キー `hda.v1.ghost.<courseId>`（5.5）。
 - `courseVersion` がコースデータと異なる場合、そのコースの PB・スプリット・ゴーストは破棄（`plays` は残す）。
 - localStorage 例外（容量・プライベートモード）・JSON 破損は握りつぶしてメモリ保持へフォールバック。テストではストレージをスタブ注入。
-- Phase 2 では `bestMs` と `bestSplitsMs` のみ実装し、残りは Phase 4。
+- Phase 2 では `bestMs` と `bestSplitsMs` のみ実装し、残りは Phase 4。`settings.autoAccel`（3.8）は実装済み（他の settings フィールドは保持）。
 
 ### 5.7 DNF
 - `elapsed ≥ timeLimit` で `FINISH`（dnf=true）。リザルトは `DNF` 表示、保存しない。
@@ -728,8 +751,13 @@ vT   = min(AP_CRUISE, sqrt(GRIP_LAT_ACCEL·AP_GRIP_MARGIN / max(κmax, 1e-4)))
 sprint: vT = min(vT, sqrt(2·AP_STOP_DECEL·max(0, L − AP_STOP_MARGIN − s)))   // 減速区間の端で止まる
 throttle = v < vT − 1 ? 1 : 0;  brake = v > vT + 2 ? clamp01((v − vT)/8) : 0
 targetLane: 既定 = 現在の車線。traffic 回避 ON のときは前方 AP_AVOID_DIST 以内に車がいる車線を避け、
-            空いている隣接車線のうち最も前方が空いている方（同点は左）
-ψdes = clamp(AP_K_D·(d − laneCenter(targetLane)), −0.3, 0.3)          // 正 = 左を向く
+            空いている隣接車線のうち最も前方が空いている方（同点は左）。隣接車線は AP_SIDE_CLEAR 後方までの
+            並走車を「空き 0」とみなし、前方の空きが AP_SWITCH_MIN_GAP 未満なら移らない。
+            車線変更中（ウインカー点滅〜完了）の一般車は移動元・移動先の両車線に居るとみなす
+追従: 回避 ON で、前方の車のうち車線中心が |Δd| < AP_FOLLOW_LAT の最も近い車 j について
+      vT = min(vT, max(0, v_j + AP_FOLLOW_K·(Δs − AP_FOLLOW_GAP)))           // 抜けないときは追突せず追従
+kD   = min(AP_K_D, 1 / (v·AP_LAT_TAU))                                     // 高速での車線変更のオーバーシュート防止
+ψdes = clamp(kD·(d − laneCenter(targetLane)), −0.3, 0.3)              // 正 = 左を向く
 ff   = −atan(kappa(s)·WHEELBASE) / steerMaxRad(v)                     // 曲率フィードフォワード
 steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 ```
@@ -741,6 +769,9 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | `AP_CRUISE` | 48 m/s（FINISH 時は 18 m/s） |
 | `AP_K_D` / `AP_K_PSI` | 0.08 rad/m / 2.0 |
 | `AP_AVOID_DIST` | 60 m |
+| `AP_SIDE_CLEAR` / `AP_SWITCH_MIN_GAP` | 8 m / 20 m |
+| `AP_FOLLOW_LAT` / `AP_FOLLOW_GAP` / `AP_FOLLOW_K` | 2.4 m / 14 m / 0.6 1/s |
+| `AP_LAT_TAU` | 0.9 s |
 | `AP_STOP_MARGIN` / `AP_STOP_DECEL` | 15 m / 6 m/s² |
 
 ---
@@ -1102,6 +1133,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?seed=N` | 一般車の配置シードを N に固定（再現デバッグ。省略時は開始・リトライごとにランダム） |
 | `?bot=1` | 自動走行で走らせる（デバッグ・デモ） |
 | `?city=0` | ビル群なしでコースを構築（描画負荷の確認用） |
+| `?touch=1` / `?touch=0` | タッチ UI を強制表示 / 無効（省略時は自動判定、3.8） |
 - lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`TUNING を JSON 出力`。
 
 ---
@@ -1203,7 +1235,7 @@ function autopilot(car: CarState, f: TrackFrame, track: Track, cars: readonly Tr
 `states → (gameplay, physics, render, camera, audio, ui, save)`。`physics` は他モジュールに依存しない。`gameplay` は `physics` と `config` のみ。`courses` は型だけを `physics/track`・`gameplay` から参照。`render / audio / ui / camera` は `EventBus` を購読し、ゲーム状態は読み取り専用で参照する。
 
 ### 10.4 非機能要件
-- 60 fps（ミドル帯ノートPC内蔵GPU、1920×1080、`devicePixelRatio` 上限 2）。目安: draw calls ≤ 250、三角形 ≤ 1.2M（チャンクカリング後）。
+- 60 fps（ミドル帯ノートPC内蔵GPU、1920×1080、`devicePixelRatio` 上限 2。モバイルは上限 1.5、3.8）。目安: draw calls ≤ 250、三角形 ≤ 1.2M（チャンクカリング後）。
 - 初回ロード < 3 s（GLB 事前ロード込み）、JS バンドル < 400 KB gzip（three.js 込み）。
 - コース切替時のビルド < 300 ms（キャッシュ後 0 ms）。
 - 即リトライはフレーム落ちなし（リセットは O(一般車数) の値の書き換えのみ、アロケーションなし）。

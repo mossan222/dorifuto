@@ -1,7 +1,9 @@
-// In-game HUD, Phase 1 MVP (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), speed with
-// arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, WRONG WAY, FINISH block, debug text.
-// DOM writes are skipped when nothing changed.
+// In-game HUD (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), checkpoint split, speed
+// with arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, popups (9.3), WRONG WAY, FINISH
+// block, debug text. DOM writes are skipped when nothing changed.
+import { RACE } from '../config/race';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
+import { Popups, type PopupKind } from './Popups';
 
 function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
   const d = document.createElement('div');
@@ -23,6 +25,9 @@ export class Hud {
   private progressTicks: HTMLDivElement;
   private timer: HTMLDivElement;
   private pb: HTMLDivElement;
+  private split: HTMLDivElement;
+  private splitLeft = 0;
+  readonly popups: Popups;
   private speedBox: HTMLDivElement;
   private speedNum: HTMLDivElement;
   private speedArc: HTMLDivElement;
@@ -51,6 +56,8 @@ export class Hud {
     const top = el(this.root, 'hud-top');
     this.timer = el(top, 'hud-timer mono');
     this.pb = el(top, 'hud-pb mono hidden');
+    this.split = el(this.root, 'hud-split mono hidden');
+    this.popups = new Popups(this.root);
 
     this.speedBox = el(this.root, 'hud-speed');
     this.speedArc = el(this.speedBox, 'hud-speed-arc');
@@ -149,6 +156,43 @@ export class Hud {
       this.mt.classList.add('flash');
     }
     this.mtLevel = level;
+  }
+
+  /**
+   * Checkpoint split for RACE.CP_DELTA_SHOW s (SPEC 9.2 / 5.3): `CP2 −0.24` coloured by the delta,
+   * or the crossing time (`CP1 0:12.34`) when there is no PB.
+   */
+  showSplit(label: string, timeS: number, deltaS: number | null): void {
+    const body =
+      deltaS === null
+        ? `<span>${label}</span> ${fmtTime(timeS)}`
+        : `<span>${label}</span> <b class="${deltaClass(deltaS)}">${fmtDelta(deltaS)}</b>`;
+    this.split.innerHTML = body;
+    this.last.set(this.split, body);
+    this.split.classList.remove('hidden', 'pop');
+    void this.split.offsetWidth; // restart the pop-in animation
+    this.split.classList.add('pop');
+    this.splitLeft = RACE.CP_DELTA_SHOW;
+  }
+
+  popup(text: string, kind: PopupKind): void {
+    this.popups.push(text, kind);
+  }
+
+  /** Timed HUD parts (split, popups). realDt: wall-clock seconds. */
+  tick(realDt: number): void {
+    if (this.splitLeft > 0) {
+      this.splitLeft -= realDt;
+      if (this.splitLeft <= 0) this.split.classList.add('hidden');
+    }
+    this.popups.update(realDt);
+  }
+
+  /** Clear the timed parts (retry). */
+  clearTransient(): void {
+    this.splitLeft = 0;
+    this.split.classList.add('hidden');
+    this.popups.clear();
   }
 
   setWrongWay(on: boolean): void {

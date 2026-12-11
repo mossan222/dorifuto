@@ -10,8 +10,11 @@ export class Boost {
   accel = 0;
   /** Last applied source (HUD / FX), null before the first boost of a run. */
   source: BoostSourceId | null = null;
-  /** Source applied on this step (cleared by update), for events. */
+  /** Last source applied on this step (cleared by beginStep), for events. */
   fired: BoostSourceId | null = null;
+  /** Every source applied on this step, in order (valid up to firedCount). */
+  readonly firedList: BoostSourceId[] = [];
+  firedCount = 0;
 
   constructor(
     private cfg: BoostConfig = BOOST,
@@ -39,6 +42,7 @@ export class Boost {
     this.remaining = Math.min(this.cfg.BOOST_MAX_TIME, Math.max(this.remaining, src.duration * mult));
     this.source = id;
     this.fired = id;
+    this.firedList[this.firedCount++] = id;
   }
 
   /** Near-miss reward: extends an active boost, otherwise starts a small one (SPEC 3.7 / 4.6). */
@@ -49,6 +53,7 @@ export class Boost {
       this.remaining = Math.min(this.cfg.BOOST_MAX_TIME, this.remaining + ext * mult);
       addSpeed(car, this.sources[id].dv * mult, this.tuning);
       this.fired = id;
+      this.firedList[this.firedCount++] = id;
     } else {
       this.apply(id, car, mult);
     }
@@ -62,6 +67,7 @@ export class Boost {
   /** Clear the per-step event flag (call at the start of a step). */
   beginStep(): void {
     this.fired = null;
+    this.firedCount = 0;
   }
 
   mods(out: PhysicsMods): PhysicsMods {
@@ -77,5 +83,6 @@ export class Boost {
     this.accel = 0;
     this.source = null;
     this.fired = null;
+    this.firedCount = 0;
   }
 }

@@ -245,3 +245,27 @@ export function cityBlockTexture(blockM: number, streetM: number, sidewalkM: num
   g.stroke();
   return finish(key, c);
 }
+
+/**
+ * Boost pad chevrons (SPEC 5.1): white "^" arrows on transparent, pointing to +v (the driving
+ * direction). Tinted by the material colour; repeats along v.
+ */
+export function chevronTexture(): THREE.Texture {
+  const key = 'chevron';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  // canvas y grows downwards, texture v upwards: the tip sits at the top (high v)
+  g.fillStyle = 'rgba(255,255,255,1)';
+  g.beginPath();
+  g.moveTo(64, 14);
+  g.lineTo(122, 78);
+  g.lineTo(122, 112);
+  g.lineTo(64, 48);
+  g.lineTo(6, 112);
+  g.lineTo(6, 78);
+  g.closePath();
+  g.fill();
+  return finish(key, c, true, true);
+}

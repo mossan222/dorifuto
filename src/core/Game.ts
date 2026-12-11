@@ -5,12 +5,13 @@ import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES } from '../config/boost';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
+import { DISPLAY, TOUCH } from '../config/touch';
 import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS } from '../config/tuning';
 import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
-import { autopilot } from '../gameplay/Autopilot';
+import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
-import { toMs } from '../gameplay/Timing';
+import { splitDelta, toMs } from '../gameplay/Timing';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
 import { DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
 import { createTrackFrame, createTrackPoint } from '../physics/track/Track';
@@ -18,13 +19,15 @@ import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
 import { Renderer } from '../render/Renderer';
+import { SaveStore, type CourseBest } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
 import { FinishState } from '../states/FinishState';
 import { PlayingState } from '../states/PlayingState';
 import { ReadyState } from '../states/ReadyState';
 import { ResultState } from '../states/ResultState';
 import { Hud } from '../ui/Hud';
-import { ResultScreen } from '../ui/ResultScreen';
+import { ResultScreen, type ResultSplit } from '../ui/ResultScreen';
+import { TouchControls } from '../ui/TouchControls';
 import { EventBus, type BoostEventSource } from './EventBus';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
@@ -44,6 +47,10 @@ export interface GameOptions {
   trafficSeed: number | null;
   /** Spawn traffic (?traffic=0 turns it off). */
   traffic: boolean;
+  /** Touch UI: true / false forced by ?touch=1 / ?touch=0, null = auto-detect (SPEC 3.8). */
+  touch: boolean | null;
+  /** Coarse-pointer (mobile) device: lower devicePixelRatio cap. */
+  mobile: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -53,6 +60,7 @@ export interface RunResult {
   newRecord: boolean;
   deltaS: number | null;
   bestS: number | null;
+  splits: ResultSplit[];
 }
 
 interface PrevPose {
@@ -77,6 +85,7 @@ export class Game {
   readonly trafficView = new TrafficView();
   readonly hud: Hud;
   readonly resultScreen: ResultScreen;
+  readonly touchUi: TouchControls;
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
   readonly bot: boolean;
@@ -90,9 +99,14 @@ export class Game {
   courseView: CourseView | null = null;
   /** Input actually fed to the car (keyboard or autopilot). */
   readonly autoInput: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
-  /** Session best per course id (ms). Saved PBs arrive in Phase 2. */
-  readonly bestMs = new Map<string, number>();
-  result: RunResult = { timeS: 0, dnf: false, newRecord: false, deltaS: null, bestS: null };
+  /** Saved PBs (localStorage, SPEC 5.6). */
+  readonly save = new SaveStore();
+  /** PB of the current course as of the start of this run (the reference of the split deltas). */
+  private runBest: CourseBest = { bestMs: null, bestSplitsMs: null };
+  /** Current PB of the course (updated on a new record, HUD). */
+  private pbMs: number | null = null;
+  result: RunResult = { timeS: 0, dnf: false, newRecord: false, deltaS: null, bestS: null, splits: [] };
+  private readonly botCars: AutopilotTrafficCar[] = [];
 
   private sims = new Map<string, RaceSim>();
   private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0 };
@@ -117,15 +131,27 @@ export class Game {
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;
     this.fixedTrafficSeed = opts.trafficSeed;
-    this.renderer = new Renderer(container);
+    this.renderer = new Renderer(container, {
+      maxPixelRatio: opts.mobile ? DISPLAY.PIXEL_RATIO_MAX_MOBILE : DISPLAY.PIXEL_RATIO_MAX,
+    });
     this.cameraRig = new CameraRig(this.renderer.camera);
     this.carView = new CarView(opts.debug);
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
     this.hud = new Hud(ui);
-    this.resultScreen = new ResultScreen(ui);
+    // on-screen buttons go through Input, so the states see them exactly like R / Enter
+    this.resultScreen = new ResultScreen(ui, {
+      retry: () => this.input.pressVirtual('KeyR'),
+      next: () => this.input.pressVirtual('Enter'),
+    });
+    this.touchUi = new TouchControls(ui, this.input, {
+      forced: opts.touch,
+      autoAccel: this.save.getAutoAccel(TOUCH.AUTO_ACCEL_DEFAULT),
+      onAutoAccelChange: (on) => this.save.setAutoAccel(on),
+    });
     this.surface = (x, z) => this.surfaceY(x, z);
     if (opts.debug) this.logEvents();
+    this.subscribeHud();
 
     this.fsm = new StateMachine<Game, StateName>(this).add(ReadyState).add(PlayingState).add(FinishState).add(ResultState);
     this.loadCourse(opts.courseNumber - 1);
@@ -169,6 +195,9 @@ export class Game {
     // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
     if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
     this.trafficView.setSim(sim.traffic);
+    this.runBest = this.save.getBest(this.course.id, this.course.version);
+    this.pbMs = this.runBest.bestMs;
+    sim.timing.setReference(this.runBest.bestSplitsMs);
     sim.reset();
     const c = sim.car;
     const tr = sim.tracker;
@@ -178,18 +207,21 @@ export class Game {
     this.prev.s = tr.s;
     this.prev.d = tr.d;
     this.input.resetAnalog();
+    this.touchUi.release();
     this.timeFx.reset();
     this.acc = 0;
     this.lastDrive = null;
     this.computePose(0);
     this.cameraRig.snap(this.pose, this.surface);
     this.carView.reset(0);
+    this.courseView?.gates.reset();
     this.carView.sync(this.pose, c, this.lights(), 0, { mtLevel: 0 });
     this.trafficView.update(sim.traffic, 0, tr.sU);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.hud.showCenter(null);
     this.hud.hideFinish();
     this.hud.setWrongWay(false);
+    this.hud.clearTransient();
     this.resultScreen.hide();
     this.updateHud();
     this.events.emit('retry', {});
@@ -213,11 +245,18 @@ export class Game {
     const up = sim.miniTurbo.levelUp;
     if (up) bus.emit('driftLevel', { level: up });
     if (sim.driftEnded !== 'none') bus.emit('driftEnd', { reason: sim.driftEnded, level: sim.driftEndLevel });
-    const b = sim.boost.fired;
-    if (b) {
+    const nm = sim.nearMiss;
+    for (let i = 0; i < nm.eventCount; i++) {
+      const e = nm.events[i];
+      bus.emit('nearMiss', { tier: e.tier, combo: e.combo, side: e.side, carId: e.carId });
+    }
+    const bst = sim.boost;
+    for (let i = 0; i < bst.firedCount; i++) {
+      const b = bst.firedList[i];
       const source: BoostEventSource = b === 'nearNear' || b === 'nearClose' ? 'nearMiss' : b;
       bus.emit('boost', { source, dv: BOOST_SOURCES[b].dv });
     }
+    if (sim.gateFired >= 0) this.courseView?.gates.flash(sim.gateFired);
     if (sim.wallContact) {
       bus.emit('contact', { kind: 'wall', sev: sim.wallHit.sev, x: car.x, y: sim.tracker.frame.y, z: car.z });
     }
@@ -230,8 +269,24 @@ export class Game {
     const tm = sim.timing;
     for (let i = 0; i < tm.eventCount; i++) {
       const e = tm.events[i];
-      if (e.kind === 'checkpoint') bus.emit('checkpoint', { index: e.index, time: e.time, delta: null });
+      if (e.kind === 'checkpoint') bus.emit('checkpoint', { index: e.index, time: e.time, delta: e.delta });
     }
+  }
+
+  /** HUD reactions to game events: checkpoint splits and popups (SPEC 9.2 / 9.3). */
+  private subscribeHud(): void {
+    const hud = this.hud;
+    const bus = this.events;
+    bus.on('checkpoint', (e) => hud.showSplit(`CP${e.index + 1}`, e.time, e.delta));
+    bus.on('nearMiss', (e) => {
+      const text = e.tier === 'close' ? 'CLOSE CALL!!' : 'NEAR MISS!';
+      hud.popup(e.combo >= 2 ? `${text} ×${e.combo}` : text, e.tier);
+    });
+    bus.on('boost', (e) => {
+      if (e.source === 'nearMiss') return; // the nearMiss popup already says it
+      const id = e.source;
+      hud.popup(BOOST_SOURCES[id].label, id);
+    });
   }
 
   /** ?debug=1: log every event to the console and the debug overlay. */
@@ -245,10 +300,11 @@ export class Game {
     });
   }
 
-  /** Autopilot input for the current state (FINISH / RESULT cruise, or the ?bot=1 race pace). */
+  /** Autopilot input for the current state (FINISH / RESULT cruise, or the ?bot=1 race pace with traffic avoidance). */
   autoDrive(cruise?: number): DriveInput {
     const s = this.sim;
-    return autopilot(s.car, s.tracker.frame, s.track, null, this.autoInput, cruise);
+    const cars = cruise === undefined ? s.autopilotCars(this.botCars) : null;
+    return autopilot(s.car, s.tracker.frame, s.track, cars, this.autoInput, cruise, undefined, undefined, s.tracker.sU);
   }
 
   finishCruise(): DriveInput {
@@ -262,20 +318,29 @@ export class Game {
     run.finished = true;
     run.dnf = dnf;
     run.finishTime = timeS;
-    const prevBest = this.bestMs.get(this.course.id);
+    const prev = this.runBest;
     const ms = toMs(timeS);
-    const newRecord = !dnf && (prevBest === undefined || ms < prevBest);
-    if (newRecord) this.bestMs.set(this.course.id, ms);
-    const best = this.bestMs.get(this.course.id);
+    const splitsS = this.sim.timing.splits;
+    // NEW RECORD: time_ms < best_ms; saved only then (SPEC 5.2 / 5.6). DNF is never saved.
+    const newRecord = !dnf && this.save.submitRun(this.course.id, this.course.version, ms, splitsS.map(toMs));
+    if (newRecord) this.pbMs = ms;
+    const n = this.course.checkpoints.length;
     this.result = {
       timeS,
       dnf,
       newRecord,
-      deltaS: !dnf && prevBest !== undefined ? (ms - prevBest) / 1000 : null,
-      bestS: best === undefined ? null : best / 1000,
+      deltaS: !dnf && prev.bestMs !== null ? (ms - prev.bestMs) / 1000 : null,
+      bestS: this.pbMs === null ? null : this.pbMs / 1000,
+      splits: dnf
+        ? []
+        : splitsS.map((t, i) => ({
+            label: i < n ? `CP${i + 1}` : 'GOAL',
+            timeS: t,
+            deltaS: splitDelta(t, prev.bestSplitsMs?.[i]),
+          })),
     };
     this.events.emit('goal', { time: timeS, delta: this.result.deltaS, newRecord, dnf });
-    if (newRecord && prevBest !== undefined) {
+    if (newRecord && prev.bestMs !== null) {
       this.timeFx.slowMo(RACE.NEW_RECORD_SLOW_SCALE, RACE.NEW_RECORD_SLOW_TIME, RACE.NEW_RECORD_SLOW_EASE);
     }
     this.hud.setWrongWay(false);
@@ -331,6 +396,7 @@ export class Game {
     this.lastNow = now;
 
     if (this.input.wasPressed('KeyR')) this.retry();
+    this.syncTouch();
 
     this.timeFx.update(realDt);
     const simDt = realDt * this.timeFx.timeScale;
@@ -352,6 +418,7 @@ export class Game {
     const alpha = this.acc / FIXED_DT;
 
     this.fsm.update(realDt, simDt);
+    this.hud.tick(realDt);
 
     this.computePose(alpha);
     const mt = this.sim.miniTurbo;
@@ -369,6 +436,13 @@ export class Game {
     this.input.endFrame();
   }
 
+  /** Touch pads only while driving; auto-accel only while PLAYING with the touch UI on (SPEC 3.8). */
+  private syncTouch(): void {
+    const st = this.fsm.current;
+    this.touchUi.setDriving(st === 'ready' || st === 'playing');
+    this.input.autoAccel = st === 'playing' && this.touchUi.autoAccelActive;
+  }
+
   private updateHud(): void {
     const sim = this.sim;
     const car = sim.car;
@@ -376,8 +450,7 @@ export class Game {
     const hud = this.hud;
     const playing = this.fsm.current === 'playing';
     hud.setTimer(run.finished ? run.finishTime : run.elapsed, playing && this.course.timeLimit - run.elapsed < RACE.DNF_WARN_TIME);
-    const best = this.bestMs.get(this.course.id);
-    hud.setPB(best === undefined ? null : best / 1000);
+    hud.setPB(this.pbMs === null ? null : this.pbMs / 1000);
     hud.setSpeed(carSpeed(car), sim.boost.active);
     hud.setBoost(sim.boost.remaining / BOOST.BOOST_MAX_TIME, sim.boost.active && sim.boost.env < 1);
     const mt = sim.miniTurbo;
@@ -409,6 +482,7 @@ export class Game {
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,
         `charge ${this.sim.miniTurbo.charge.toFixed(2)} Lv${this.sim.miniTurbo.level}  boost ${this.sim.boost.remaining.toFixed(2)}s env ${this.sim.boost.env.toFixed(2)}`,
         `traffic ${this.sim.traffic.count} seed ${this.sim.trafficSeed} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
+        `nearMiss ${this.sim.run.nearMissCount} combo ${this.sim.nearMiss.combo} (max ${this.sim.run.maxCombo})  gates ${this.sim.run.gatesHit}/${this.sim.gates.count}`,
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

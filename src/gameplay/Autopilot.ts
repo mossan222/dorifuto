@@ -1,15 +1,17 @@
 // Autopilot (SPEC 5.8): curvature look-ahead speed + feed-forward / P lane keeping. Pure function.
-// Traffic avoidance is an optional input (Phase 2); without cars the bot keeps its current lane.
+// Traffic avoidance is an optional input; without cars the bot keeps its current lane.
 import { AUTOPILOT, type AutopilotConfig } from '../config/autopilot';
 import { TUNING, type Tuning } from '../config/tuning';
 import { forwardSpeed, steerMaxRad, type CarState, type DriveInput } from '../physics/CarPhysics';
 import { clamp, clamp01, wrapPi } from '../physics/math2d';
 import type { Track, TrackFrame } from '../physics/track/Track';
 
-/** Minimal view of a traffic car for avoidance (Phase 2). */
+/** Minimal view of a traffic car for avoidance (a car changing lanes is listed once per lane it occupies). */
 export interface AutopilotTrafficCar {
   sU: number;
   lane: number;
+  /** Speed along the track (m/s): the bot follows it when it cannot pass. */
+  v: number;
 }
 
 /** Nearest base lane to d. */
@@ -48,12 +50,18 @@ export function autopilot(
     const left = track.length - cfg.AP_STOP_MARGIN - f.s;
     vT = Math.min(vT, Math.sqrt(2 * cfg.AP_STOP_DECEL * Math.max(0, left)));
   }
+  let target = laneAt(track, f.d);
+  if (cars && cars.length) {
+    target = chooseLane(track, target, sU, cars, cfg);
+    // cannot pass (yet): follow the nearest car ahead that overlaps the bot laterally
+    const lead = leadCar(track, f.d, sU, cars, cfg.AP_FOLLOW_LAT);
+    if (lead) vT = Math.min(vT, Math.max(0, lead.v + cfg.AP_FOLLOW_K * (lead.sU - sU - cfg.AP_FOLLOW_GAP)));
+  }
   out.throttle = v < vT - 1 ? 1 : 0;
   out.brake = v > vT + 2 ? clamp01((v - vT) / 8) : 0;
 
-  let target = laneAt(track, f.d);
-  if (cars && cars.length) target = chooseLane(track, target, sU, cars, cfg);
-  const psiDes = clamp(cfg.AP_K_D * (f.d - track.laneCenter(target)), -cfg.AP_PSI_MAX, cfg.AP_PSI_MAX); // + = point left
+  const kD = Math.min(cfg.AP_K_D, 1 / (Math.max(v, 1) * cfg.AP_LAT_TAU)); // first-order lateral approach
+  const psiDes = clamp(kD * (f.d - track.laneCenter(target)), -cfg.AP_PSI_MAX, cfg.AP_PSI_MAX); // + = point left
   const psiRel = wrapPi(car.heading - f.psi);
   const ff = -Math.atan(f.kappa * p.WHEELBASE) / steerMaxRad(Math.max(v, 1), p);
   out.steer = clamp(ff + cfg.AP_K_PSI * (psiRel - psiDes), -1, 1);
@@ -61,20 +69,34 @@ export function autopilot(
   return out;
 }
 
-/** Avoid a lane with a car within AP_AVOID_DIST ahead; prefer the freer neighbour (ties → left). */
+/** Nearest car ahead whose lane centre is within `lat` of d (null if none). */
+function leadCar(track: Track, d: number, sU: number, cars: readonly AutopilotTrafficCar[], lat: number): AutopilotTrafficCar | null {
+  let best: AutopilotTrafficCar | null = null;
+  for (const c of cars) {
+    if (c.sU > sU && Math.abs(track.laneCenter(c.lane) - d) < lat && (!best || c.sU < best.sU)) best = c;
+  }
+  return best;
+}
+
+/**
+ * Avoid a lane with a car within AP_AVOID_DIST ahead; prefer the freer neighbour (ties → left). A
+ * neighbour with a car alongside (up to AP_SIDE_CLEAR behind) counts as blocked (gap 0), and one with
+ * less than AP_SWITCH_MIN_GAP of room is not taken.
+ */
 function chooseLane(track: Track, cur: number, sU: number, cars: readonly AutopilotTrafficCar[], cfg: AutopilotConfig): number {
-  const gap = (lane: number) => {
+  const gap = (lane: number, behind: number) => {
     let g = Infinity;
-    for (const c of cars) if (c.lane === lane && c.sU > sU) g = Math.min(g, c.sU - sU);
+    for (const c of cars) if (c.lane === lane && c.sU > sU - behind) g = Math.min(g, Math.max(0, c.sU - sU));
     return g;
   };
-  if (gap(cur) > cfg.AP_AVOID_DIST) return cur;
+  const curGap = gap(cur, 0);
+  if (curGap > cfg.AP_AVOID_DIST) return cur;
   let best = cur;
-  let bestGap = gap(cur);
+  let bestGap = curGap;
   for (const l of [cur - 1, cur + 1]) {
     if (l < 0 || l >= track.lanes) continue;
-    const g = gap(l);
-    if (g > bestGap) {
+    const g = gap(l, cfg.AP_SIDE_CLEAR);
+    if (g >= cfg.AP_SWITCH_MIN_GAP && g > bestGap) {
       best = l;
       bestGap = g;
     }

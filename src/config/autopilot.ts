@@ -9,7 +9,18 @@ export interface AutopilotConfig {
   AP_K_D: number;
   AP_K_PSI: number;
   AP_PSI_MAX: number;
+  /** Lateral time constant (s): K_D is capped at 1/(v·AP_LAT_TAU) so lane changes do not overshoot at speed. */
+  AP_LAT_TAU: number;
   AP_AVOID_DIST: number;
+  /** A car up to this far behind the player still blocks a neighbouring lane (alongside). */
+  AP_SIDE_CLEAR: number;
+  /** A neighbouring lane is taken only with at least this much room ahead (m). */
+  AP_SWITCH_MIN_GAP: number;
+  /** Cars ahead whose lane centre is within this of the bot (m, laterally) are followed when too close. */
+  AP_FOLLOW_LAT: number;
+  /** Stuck behind a car: target speed = v_car + AP_FOLLOW_K·(gap − AP_FOLLOW_GAP). */
+  AP_FOLLOW_GAP: number;
+  AP_FOLLOW_K: number;
   /** Sprint run-off: target speed tapers to 0 this far before the deck end … */
   AP_STOP_MARGIN: number;
   /** … with this deceleration (m/s²). */
@@ -25,7 +36,13 @@ export const AUTOPILOT: AutopilotConfig = {
   AP_K_D: 0.08, // rad/m
   AP_K_PSI: 2.0,
   AP_PSI_MAX: 0.3, // rad
-  AP_AVOID_DIST: 60, // m (traffic avoidance, Phase 2)
+  AP_LAT_TAU: 0.9, // s
+  AP_AVOID_DIST: 60, // m (traffic avoidance)
+  AP_SIDE_CLEAR: 8, // m
+  AP_SWITCH_MIN_GAP: 20, // m
+  AP_FOLLOW_LAT: 2.4, // m
+  AP_FOLLOW_GAP: 14, // m centre to centre
+  AP_FOLLOW_K: 0.6, // 1/s
   AP_STOP_MARGIN: 15, // m
   AP_STOP_DECEL: 6, // m/s²
 };

@@ -39,7 +39,8 @@ const carBox: Obb = { x: 0, z: 0, heading: 0, length: 0, width: 0 };
  * Resolve overlaps with boxes[0..count). Ignored boxes (contact timer running) and soft touches
  * (impact < CONTACT_SPEED) only lose the inbound relative normal speed; real contacts get the
  * SPEC 4.5 impulse, friction, side / yaw kick and may cancel the drift. Hits are written to `out`
- * (grown if needed). Returns the number of real contacts.
+ * (grown if needed). Returns the number of real contacts. `touch(i)` is called for every
+ * overlapping box, penalised or not (a touched car voids its near miss, SPEC 4.4).
  */
 export function collideCarMoving(
   s: CarState,
@@ -49,6 +50,7 @@ export function collideCarMoving(
   ignore: (i: number) => boolean,
   p: Tuning,
   out: BoxHit[],
+  touch?: (i: number) => void,
 ): number {
   let hits = 0;
   carBox.length = p.CAR_LENGTH;
@@ -62,6 +64,7 @@ export function collideCarMoving(
     carBox.heading = s.heading;
     const c = obbContact(carBox, b);
     if (!c) continue;
+    touch?.(i);
     const nx = c.nx;
     const nz = c.nz;
     s.x += nx * c.depth;

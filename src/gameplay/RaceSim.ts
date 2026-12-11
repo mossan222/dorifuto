@@ -1,8 +1,8 @@
 // One race on one course: the fixed-step pipeline of SPEC 1.4 without rendering (pure TS).
-// Used by the game states and by the Node E2E / determinism tests. Near miss / gates are added in
-// Phase 2 at the marked steps. Per-step results (drift start / end, scrape, contacts …) are exposed
+// Used by the game states and by the Node E2E / determinism tests. Per-step results (drift start / end, scrape, contacts …) are exposed
 // as fields so the game can turn them into EventBus events (gameplay does not depend on core).
-import { MT_SOURCES } from '../config/boost';
+import { AUTOPILOT } from '../config/autopilot';
+import { MT_SOURCES, NEAR_MISS } from '../config/boost';
 import { TRAFFIC } from '../config/traffic';
 import { TUNING, type Tuning } from '../config/tuning';
 import type { CourseDef } from '../courses/CourseTypes';
@@ -20,8 +20,11 @@ import { collideCarMoving, type BoxHit, type MovingObb } from '../physics/Collis
 import { createWallHit, collideWalls, type WallHit } from '../physics/WallCollision';
 import { Track } from '../physics/track/Track';
 import { TrackTracker } from '../physics/track/TrackTracker';
+import type { AutopilotTrafficCar } from './Autopilot';
 import { Boost } from './Boost';
+import { Gates } from './Gates';
 import { MiniTurbo, type MtLevel } from './MiniTurbo';
+import { NearMiss, type NearMissCar } from './NearMiss';
 import { RunSession } from './RunSession';
 import { Timing } from './Timing';
 import { generateTraffic, TrafficSim, type TrafficCarState } from './Traffic';
@@ -89,6 +92,8 @@ export class RaceSim {
   readonly miniTurbo = new MiniTurbo();
   readonly boost: Boost;
   readonly timing: Timing;
+  readonly gates: Gates;
+  readonly nearMiss = new NearMiss();
   /** Replaced by reseedTraffic (a new schedule); the reference is not stable across runs. */
   traffic: TrafficSim;
   /** Seed of the current traffic schedule. */
@@ -121,6 +126,11 @@ export class RaceSim {
   trafficHitCount = 0;
   /** Traffic cars near the player (contact candidates of the last step). */
   readonly nearCars: TrafficCarState[] = [];
+  /** Gate fired on this step (index), −1 if none. */
+  gateFired = -1;
+  private readonly nmCands: TrafficCarState[] = [];
+  private readonly nmCars: NearMissCar[] = [];
+  private readonly touchBox = (i: number) => this.nearMiss.markTouched(this.nearCars[i].index);
   private readonly boxes: MovingObb[] = [];
   private readonly boxHits: BoxHit[] = [];
   private readonly ignoreBox = (i: number) => this.nearCars[i].ignore > 0;
@@ -141,6 +151,7 @@ export class RaceSim {
     this.boost = new Boost(undefined, undefined, tuning);
     this.goal = goalSU(course, this.track);
     this.timing = new Timing(course.checkpoints, this.goal);
+    this.gates = new Gates(course, this.track);
     this.reset();
   }
 
@@ -179,6 +190,9 @@ export class RaceSim {
     this.boost.reset();
     this.miniTurbo.reset();
     this.traffic.reset();
+    this.nearMiss.reset(this.traffic.count);
+    this.gates.reset();
+    this.gateFired = -1;
     this.t = this.tPrev = 0;
     this.tw = this.twPrev = 0;
     this.sUPrev = this.tracker.sU;
@@ -222,7 +236,17 @@ export class RaceSim {
       this.boost.apply(MT_SOURCES[lv - 1], car);
       this.run.mtCount[lv - 1]++;
     }
-    // 10–11: near miss / gates (Phase 2)
+    this.gateFired = -1;
+    this.nearMiss.eventCount = 0;
+    if (timed) {
+      this.updateNearMiss(); // 10
+      const g = this.gates.update(this.sUPrev, tr.sU, tr.d); // 11
+      if (g >= 0) {
+        this.boost.apply('gate', car);
+        this.gateFired = g;
+        this.run.gatesHit++;
+      }
+    }
     this.boost.update(dt); // 12
 
     let events = 0;
@@ -277,7 +301,7 @@ export class RaceSim {
       b.vz = c.vz;
       b.d = c.d;
     }
-    const hits = collideCarMoving(this.car, tr.frame, boxes, n, this.ignoreBox, this.tuning, this.boxHits);
+    const hits = collideCarMoving(this.car, tr.frame, boxes, n, this.ignoreBox, this.tuning, this.boxHits, this.touchBox);
     for (let k = 0; k < hits; k++) {
       const h = this.boxHits[k];
       const c = this.nearCars[h.index];
@@ -297,5 +321,71 @@ export class RaceSim {
       if (timed) this.run.contactsTraffic++;
     }
     this.trafficHitCount = hits;
+  }
+
+  /** Step 10 (SPEC 4.4): near-miss state of the cars around the player → boost / MT charge. */
+  private updateNearMiss(): void {
+    const tr = this.tracker;
+    const car = this.car;
+    const n = this.traffic.nearby(tr.sU, NEAR_MISS.NEAR_MISS_RANGE, this.nmCands);
+    const list = this.nmCars;
+    for (let i = 0; i < n; i++) {
+      const c = this.nmCands[i];
+      if (i >= list.length) list.push({ index: 0, id: 0, ds: 0, dd: 0, length: 0, width: 0, vLong: 0 });
+      const e = list[i];
+      e.index = c.index;
+      e.id = c.id;
+      e.ds = this.traffic.deltaS(c, tr.sU);
+      e.dd = c.d - tr.d;
+      e.length = c.length;
+      e.width = c.width;
+      e.vLong = c.vLong;
+    }
+    const psi = tr.frame.psi;
+    const k = this.nearMiss.update(
+      {
+        speed: carSpeed(car),
+        vTrack: car.vx * Math.sin(psi) + car.vz * Math.cos(psi),
+        psiRel: car.heading - psi,
+        drifting: car.drifting,
+      },
+      list,
+      n,
+      this.tw,
+      this.boost,
+      this.miniTurbo,
+      car,
+    );
+    const run = this.run;
+    for (let i = 0; i < k; i++) {
+      run.nearMissCount++;
+      run.maxCombo = Math.max(run.maxCombo, this.nearMiss.events[i].combo);
+    }
+  }
+
+  /**
+   * Traffic around the player for the autopilot's lane choice (SPEC 5.8), written to out (entries
+   * reused). A car signalling / changing lanes is listed in both lanes.
+   */
+  autopilotCars(out: AutopilotTrafficCar[], range = AUTOPILOT.AP_AVOID_DIST + 20): AutopilotTrafficCar[] {
+    const sU = this.tracker.sU;
+    const n = this.traffic.nearby(sU, range, this.nmCands);
+    let k = 0;
+    const put = (s: number, lane: number, v: number) => {
+      if (k >= out.length) out.push({ sU: 0, lane: 0, v: 0 });
+      const e = out[k++];
+      e.sU = s;
+      e.lane = lane;
+      e.v = v;
+    };
+    for (let i = 0; i < n; i++) {
+      const c = this.nmCands[i];
+      const s = sU + this.traffic.deltaS(c, sU);
+      put(s, c.lane, c.vLong);
+      const ch = this.traffic.defs[c.index].change;
+      if (c.signal !== 0 && ch) put(s, c.lane === ch.toLane ? this.traffic.defs[c.index].lane : ch.toLane, c.vLong);
+    }
+    out.length = k;
+    return out;
   }
 }

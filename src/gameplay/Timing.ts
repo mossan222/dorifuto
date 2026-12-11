@@ -1,14 +1,26 @@
-// Checkpoint / goal timing with sub-step interpolation (SPEC 5.2). Pure TS, no allocation per step.
+// Checkpoint / goal timing with sub-step interpolation (SPEC 5.2) and split deltas against the PB
+// splits (SPEC 5.3). Pure TS, no allocation per step.
 
 export interface TimingEvent {
   kind: 'checkpoint' | 'goal';
   index: number; // checkpoint index (goal: checkpoints.length)
   time: number; // s, interpolated crossing time
+  /** Difference to the reference (PB) split of this line (s, from integer ms), null without one. */
+  delta: number | null;
 }
 
 /** Integer milliseconds used for storage / comparison (SPEC 5.2). */
 export function toMs(t: number): number {
   return Math.round(t * 1000);
+}
+
+/**
+ * Split delta (SPEC 5.3): crossing time vs a reference split in integer ms, returned in seconds
+ * (negative = faster). Rounding to 0.01 s for display is fmtDelta's job.
+ */
+export function splitDelta(timeS: number, refMs: number | null | undefined): number | null {
+  if (refMs === null || refMs === undefined || !Number.isFinite(refMs)) return null;
+  return (toMs(timeS) - refMs) / 1000;
 }
 
 export class Timing {
@@ -23,10 +35,17 @@ export class Timing {
   /** Events of the last update (valid up to eventCount). */
   readonly events: TimingEvent[];
   eventCount = 0;
+  /** Reference splits in ms (PB run: checkpoints…, goal), null = no PB. */
+  private reference: readonly number[] | null = null;
 
   constructor(checkpoints: readonly number[], goalSU: number) {
     this.lines = [...checkpoints, goalSU];
-    this.events = this.lines.map(() => ({ kind: 'checkpoint' as const, index: 0, time: 0 }));
+    this.events = this.lines.map(() => ({ kind: 'checkpoint' as const, index: 0, time: 0, delta: null }));
+  }
+
+  /** Splits to compare against (kept across reset; must have one entry per line, else ignored). */
+  setReference(splitsMs: readonly number[] | null): void {
+    this.reference = splitsMs && splitsMs.length === this.lines.length ? splitsMs : null;
   }
 
   get checkpointCount(): number {
@@ -48,6 +67,7 @@ export class Timing {
       e.kind = goal ? 'goal' : 'checkpoint';
       e.index = this.next;
       e.time = time;
+      e.delta = splitDelta(time, this.reference?.[this.next]);
       this.splits.push(time);
       this.next++;
       if (goal) {
