@@ -1,35 +1,31 @@
 // Main loop: rAF + fixed timestep + interpolation (SPEC 1.1), instant retry (SPEC 1.3).
+// Phase 0: free run on the test ground (ready → playing), no judging.
 import { CameraRig } from '../camera/CameraRig';
-import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
-import { judge, type CarPose, type JudgeResult } from '../gameplay/ParkingJudge';
+import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS } from '../config/tuning';
 import { RunSession } from '../gameplay/RunSession';
 import { carSpeed, createCarState, forwardSpeed, resetCarState, type CarState } from '../physics/CarPhysics';
-import { lerp, lerpAngle, type Obb } from '../physics/math2d';
+import { lerp, lerpAngle, type Obb, type Pose2 } from '../physics/math2d';
 import type { CarLights } from '../render/car/CarMesh';
 import { CarView } from '../render/CarView';
 import { Renderer } from '../render/Renderer';
 import { getStageView, type StageView } from '../render/StageBuilder';
 import { STAGES } from '../stages';
 import type { StageDef } from '../stages/StageTypes';
-import { FailState } from '../states/FailState';
-import { JudgeState } from '../states/JudgeState';
 import { PlayingState } from '../states/PlayingState';
 import { ReadyState } from '../states/ReadyState';
-import { ResultState } from '../states/ResultState';
 import { Hud } from '../ui/Hud';
-import { ResultScreen } from '../ui/ResultScreen';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { TimeFx } from './TimeFx';
 
-export type StateName = 'ready' | 'playing' | 'judge' | 'result' | 'fail';
+export type StateName = 'ready' | 'playing';
 
 export interface GameOptions {
   stageIndex: number;
   debug: boolean;
 }
 
-const RETRYABLE: ReadonlySet<StateName> = new Set(['ready', 'playing', 'judge', 'result', 'fail']);
+const RETRYABLE: ReadonlySet<StateName> = new Set(['ready', 'playing']);
 
 export class Game {
   readonly input = new Input();
@@ -40,7 +36,6 @@ export class Game {
   readonly car: CarState = createCarState();
   readonly run = new RunSession();
   readonly hud: Hud;
-  readonly result: ResultScreen;
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
 
@@ -49,11 +44,9 @@ export class Game {
   stageView: StageView | null = null;
   /** Static obstacles the car collides with (pylons are excluded until they become dynamic). */
   colliders: Obb[] = [];
-  /** Live judge of the current pose (updated every physics step while playing). */
-  live: JudgeResult | null = null;
 
-  private prev: CarPose = { x: 0, z: 0, heading: 0 };
-  private pose: CarPose = { x: 0, z: 0, heading: 0 };
+  private prev: Pose2 = { x: 0, z: 0, heading: 0 };
+  private pose: Pose2 = { x: 0, z: 0, heading: 0 };
   private lightState: CarLights = { brake: false, reverse: false };
   private acc = 0;
   private lastNow = 0;
@@ -72,14 +65,10 @@ export class Game {
     this.carView = new CarView(opts.debug);
     this.renderer.scene.add(this.carView.root);
     this.hud = new Hud(ui);
-    this.result = new ResultScreen(ui);
 
     this.fsm = new StateMachine<Game, StateName>(this)
       .add(ReadyState)
-      .add(PlayingState)
-      .add(JudgeState)
-      .add(ResultState)
-      .add(FailState);
+      .add(PlayingState);
 
     this.stage = STAGES[0];
     this.loadStage(opts.stageIndex);
@@ -109,7 +98,6 @@ export class Game {
     this.prev.z = this.pose.z = st.z;
     this.prev.heading = this.pose.heading = st.heading;
     this.run.reset();
-    this.live = null;
     this.input.resetAnalog();
     this.timeFx.reset();
     this.acc = 0;
@@ -117,20 +105,11 @@ export class Game {
     this.carView.reset(st.speed);
     this.carView.sync(this.pose, this.car, this.lights(), 0);
     this.renderer.follow(this.pose.x, this.pose.z, this.pose.heading);
-    this.result.hide();
-    this.hud.showHint(false);
     this.hud.showCenter(null);
-    this.hud.setTimer(0, this.stage.timeLimit);
+    this.hud.setTimer(0);
     this.hud.setSpeed(st.speed);
     this.hud.setDrift(0, false, 0);
-    this.hud.setDriftReady(false);
     this.fsm.change('ready');
-  }
-
-  /** Recompute the live judge from the current physics pose. */
-  updateLiveJudge(): JudgeResult {
-    this.live = judge(this.car, this.stage.spot, { length: TUNING.CAR_LENGTH, width: TUNING.CAR_WIDTH });
-    return this.live;
   }
 
   /** Brake / reverse lamp state from the current input. */
@@ -200,18 +179,15 @@ export class Game {
     }
     const d = this.input.drive;
     const c = this.car;
-    const j = this.live ?? this.updateLiveJudge();
     const info = this.renderer.gl.info.render;
     this.hud.setDebug(
       [
         `FPS ${this.fps.toFixed(0)}  steps/s ${this.stepsPerSec.toFixed(0)}  draw ${info.calls}  tri ${info.triangles}`,
-        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  driftReady ${this.run.drift.ready ? 1 : 0}  contacts ${this.run.contacts}`,
+        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  contacts ${this.run.contacts}`,
         `in  thr ${d.throttle.toFixed(2)} brk ${d.brake.toFixed(2)} str ${d.steer.toFixed(2)} hb ${d.handbrake ? 1 : 0}`,
         `car x ${c.x.toFixed(3)} z ${c.z.toFixed(3)} hd ${((c.heading * 180) / Math.PI).toFixed(2)}°`,
         `    v ${carSpeed(c).toFixed(3)} vF ${forwardSpeed(c).toFixed(3)} ω ${((c.yawRate * 180) / Math.PI).toFixed(2)}°/s`,
         `    slip ${((c.slip * 180) / Math.PI).toFixed(1)}° drift ${c.drifting ? 1 : 0} grip ${c.gripBlend.toFixed(2)} rev ${c.reverseEngaged ? 1 : 0}`,
-        `judge pos ${j.posErrMm.toFixed(1)}mm (L ${j.dLongMm.toFixed(1)} / R ${j.dLatMm.toFixed(1)})`,
-        `      ang ${j.angleErrDeg.toFixed(2)}°  in ${(j.insideRatio * 100).toFixed(2)}%  dist ${j.distToSpot.toFixed(2)}m`,
       ].join('\n'),
     );
   }

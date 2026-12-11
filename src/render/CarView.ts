@@ -3,9 +3,8 @@
 import * as THREE from 'three';
 import { PALETTE } from '../config/palette';
 import { TUNING } from '../config/tuning';
-import type { CarPose } from '../gameplay/ParkingJudge';
 import type { CarState } from '../physics/CarPhysics';
-import { clamp, DEG } from '../physics/math2d';
+import { clamp, DEG, type Pose2 } from '../physics/math2d';
 import { createCarModel, type CarLights, type CarModel } from './car/CarMesh';
 import { blobShadowTexture } from './textures';
 
@@ -49,7 +48,7 @@ export class CarView {
     this.root.add(blob);
 
     if (debug) {
-      // judge footprint outline (SPEC 3.5 car polygon)
+      // collision footprint outline (debug)
       const pts = [
         new THREE.Vector3(W / 2, 0.05, L / 2),
         new THREE.Vector3(-W / 2, 0.05, L / 2),
@@ -78,7 +77,7 @@ export class CarView {
    * @param car current physics state (for speed / slip / yaw)
    * @param dt simulation dt of this frame (0 while frozen)
    */
-  sync(pose: CarPose, car: CarState, lights: CarLights, dt: number): void {
+  sync(pose: Pose2, car: CarState, lights: CarLights, dt: number): void {
     this.root.position.set(pose.x, 0, pose.z);
     this.root.rotation.y = pose.heading;
 

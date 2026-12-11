@@ -3,9 +3,8 @@
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { TUNING } from '../config/tuning';
-import type { CarPose } from '../gameplay/ParkingJudge';
 import type { CarState } from '../physics/CarPhysics';
-import { clamp, DEG, lerp, lerpAngle } from '../physics/math2d';
+import { clamp, DEG, lerp, lerpAngle, type Pose2 } from '../physics/math2d';
 
 const tmpTarget = new THREE.Vector3();
 const tmpLook = new THREE.Vector3();
@@ -22,7 +21,7 @@ export class CameraRig {
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
-  private computeTarget(pose: CarPose, out: THREE.Vector3): void {
+  private computeTarget(pose: Pose2, out: THREE.Vector3): void {
     const o = CAMERA.chase.offset;
     const s = Math.sin(this.yaw);
     const c = Math.cos(this.yaw);
@@ -30,7 +29,7 @@ export class CameraRig {
     out.set(pose.x + x * c + o.z * s, o.y, pose.z - x * s + o.z * c);
   }
 
-  private apply(pose: CarPose): void {
+  private apply(pose: Pose2): void {
     const ch = CAMERA.chase;
     // look ahead of the nose; during a big slide, ahead along the camera yaw (travel direction)
     const lookYaw = lerpAngle(pose.heading, this.yaw, this.slide);
@@ -49,7 +48,7 @@ export class CameraRig {
   }
 
   /** Jump to the chase position without interpolation. */
-  snap(pose: CarPose): void {
+  snap(pose: Pose2): void {
     this.yaw = pose.heading;
     this.roll = 0;
     this.lateral = 0;
@@ -60,7 +59,7 @@ export class CameraRig {
     this.apply(pose);
   }
 
-  update(pose: CarPose, car: CarState, realDt: number): void {
+  update(pose: Pose2, car: CarState, realDt: number): void {
     const ch = CAMERA.chase;
     const speed = Math.hypot(car.vx, car.vz);
     const vF = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);

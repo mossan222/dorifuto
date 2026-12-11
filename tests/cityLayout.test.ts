@@ -7,21 +7,17 @@ import {
   yawToward,
   type CityCatalog,
 } from '../src/render/builders/CityLayout';
-import type { SpotDef } from '../src/gameplay/ParkingJudge';
 import { stage01 as tJunction } from '../src/stages/stage01';
 import type { StageDef } from '../src/stages/StageTypes';
 
 // Fixture: the v0.1 straight stage — one road along +Z at x = 0, 10 m wide → curb at |x| = 5,
 // sidewalk to |x| = 8 (the generator tests below are written against this simple layout).
-const fixSpot = (x: number): SpotDef => ({ x, z: 72, heading: 0, width: 2.5, length: 5.0, allowReverse: false });
 const stage01: StageDef = {
   id: 'fixture-straight',
   name: 'straight',
   timeLimit: 12,
   parTime: 5,
   start: { x: 0, z: 0, heading: 0, speed: 12 },
-  spot: fixSpot(0),
-  dummySpots: [fixSpot(-2.6), fixSpot(2.6)],
   floor: { kind: 'ground' },
   bounds: { minX: -30, maxX: 30, minZ: -20, maxZ: 90 },
   roads: [
@@ -63,14 +59,11 @@ describe('CityLayout', () => {
     expect(city.lamps.length).toBeGreaterThan(2);
   });
 
-  it('buildings never overlap roads (incl. sidewalks), spots or obstacles', () => {
+  it('buildings never overlap roads (incl. sidewalks) or obstacles', () => {
     const blockers = [
       ...stage01.roads
         .filter((r) => r.kind !== 'crosswalk')
         .map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading }, CITY.sidewalkWidth)),
-      ...[stage01.spot, ...stage01.dummySpots].map((s) =>
-        rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }),
-      ),
       ...stage01.obstacles.map((o) => rectPolygon({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading })),
     ];
     for (const b of city.buildings) {
@@ -155,7 +148,7 @@ describe('CityLayout with a model catalogue', () => {
     }
   });
 
-  it('leaves no gaps along the street front (except where an obstacle/spot blocks it)', () => {
+  it('leaves no gaps along the street front (except where an obstacle blocks it)', () => {
     for (const side of [-1, 1]) {
       const lots = frontRow.filter((b) => Math.sign(b.x) === side).sort((a, b) => a.z - b.z);
       for (let i = 1; i < lots.length; i++) {
@@ -180,12 +173,9 @@ describe('CityLayout on the Stage 1 T junction', () => {
   const city = generateCity(tJunction, CITY, catalog);
   const roads = tJunction.roads.filter((r) => r.kind !== 'crosswalk');
 
-  it('keeps buildings off roads (incl. sidewalks), spots and obstacles', () => {
+  it('keeps buildings off roads (incl. sidewalks) and obstacles', () => {
     const blockers = [
       ...roads.map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading }, CITY.sidewalkWidth)),
-      ...[tJunction.spot, ...tJunction.dummySpots].map((s) =>
-        rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }),
-      ),
       ...tJunction.obstacles.map((o) => rectPolygon({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading })),
     ];
     expect(city.buildings.length).toBeGreaterThan(20);

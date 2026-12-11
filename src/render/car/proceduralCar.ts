@@ -1,5 +1,5 @@
 // Low-poly sporty hatchback built from primitives (no external assets).
-// Footprint exactly matches length × width so the judge polygon lines up with the visual.
+// Footprint exactly matches length × width so the collision box lines up with the visual.
 import * as THREE from 'three';
 import { PALETTE } from '../../config/palette';
 import { hexahedron, merge, place } from '../geometry';

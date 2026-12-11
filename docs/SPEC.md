@@ -1,712 +1,1174 @@
-# 限界ドリフト・ミリ単位パーキング 詳細仕様書（SPEC）
+# HIGHWAY DRIFT ATTACK（仮称）詳細仕様書（SPEC）
 
-> 版: v0.2（2026-12-11 部分改訂） / 対象: Webブラウザ（PC・キーボード主体、ゲームパッドは Phase 4）
-> 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、デバッグパネルから実行時に調整できること。
+> 版: v1.0（2026-12-11 全面改訂） / 対象: Webブラウザ（PC・キーボード主体、ゲームパッドは Phase 4 任意）
+> 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、`?debug=1` の lil-gui パネルから実行時に調整できること。
+> コースの座標・配置データは `src/courses/`（旧 `src/stages/` と同じ「データ」扱い）に置く。
 
 ### 改訂履歴
+
 | 版 | 内容 |
 |---|---|
-| v0.1 | 初版（実装着手前） |
-| v0.2 | プレイテストで「まっすぐ進んでブレーキで止めるだけになり、ドリフトが主役になっていない」と判明したため、ドリフトを主役にする部分改訂。①**ドリフト・フィニッシュ**（3.9）：停車直前のドリフトが S/GOD の条件。不成立ならランク上限A（3.6）、ドリフト駐車でボーナスとスコア×1.25（3.7）。HUD に `DRIFT READY!`（7.1）、リザルトに `NO DRIFT`（7.2）を表示。②**Stage 1 を「T字路・横滑り縦列」に刷新**（6.2/6.3）。路面に目安ペイントを追加（6.1/6.4）。③**サイドブレーキ物理**：回転速度を指定する方式に変更、真横スライドと減速を追加（2.2/2.3）。カメラはスライド中に進行方向を見る（5.3）。④最小限の**衝突**（2.4）と **lil-gui デバッグパネル**を前倒しで実装。 |
+| v0.1 / v0.2 | 「限界ドリフト・ミリ単位パーキング」（旧仕様。git 履歴を参照） |
+| v1.0 | **ゲーム性を「高速道路ドリフト・タイムアタック」へ全面転換**。パーキング判定・停車確定・旧ステージを廃止し、スプライン高架コース／ボタン式ドリフト＋3段階ミニターボ／決定論的トラフィック＋ニアミス・ブースト／加速ゲート／チェックポイント差分／ゴースト／スピード演出／プロシージャルSE を新設 |
+
+### 本書で確定した前提（変更したい場合はここを直してから実装する）
+1. ドリフトは **ボタン式（Space / Shift 長押し＋ステア）**。旧仕様の「スリップ角で自動突入」「サイドブレーキで90°旋回」は廃止。
+2. 物理は旧来どおり **XZ 平面の 2D**。標高・勾配・バンクは **見た目のみ**（速度・挙動に影響しない）。
+3. 一般車は **キネマティック**（`s(t) = s0 + v·t` の時間関数＋接触時の小さな押され量）。プレイヤーに反応して避けたりはしない。
+4. タイム比較は **自己ベスト（PB）走行のスプリット** と行う。ゴーストも PB 走行を再生する。
 
 ---
 
-## 0. 技術スタックと要件からの変更提案
+## 0. 概要・技術スタック・共通規約
 
-| 項目 | 採用 | 理由 |
+### 0.1 コンセプトと1プレイの流れ
+- ジャンル: 3Dアーケード・高速道路ドリフト・タイムアタック（マリオカート的なドリフト＆ブーストの爽快感 × 首都高的な高架・ビルの谷間・一般車のすり抜け）。
+- 1プレイ **30〜50秒** の区間タイムアタック（スプリント：スタート→ゴール／ラップ：1周）。
+- 流れ: `READY`（3・2・1・GO、約1.35s）→ `PLAYING`（計測）→ ゴール通過で `FINISH`（自動走行で減速、約1.2s）→ `RESULT`。**どの状態でも `R` で1フレーム以内に READY へ戻る**。
+- 勝ち筋: カーブはドリフトでインを攻めてミニターボを溜め、出口で解放 → 加速ゲートへ繋ぐ → 一般車の横をすり抜けて NEAR MISS ブースト → チェックポイントで緑（PB比マイナス）を出し続ける。
+
+### 0.2 技術スタック
+
+| 項目 | 採用 | 備考 |
 |---|---|---|
-| 言語/ビルド | TypeScript (strict) + Vite | 要件どおり |
-| 3D | **Three.js（素の命令型）** ※R3F は不採用 | ヒットストップ／タイムスケール／固定タイムステップを1本のゲームループで厳密に制御したい。Reactの再レンダリングを挟むと即リトライ（1フレーム以内リセット）とフレーム制御が複雑化するため |
-| 物理 | **自作アーケード車両物理（2D平面＋落下時のみY）** | 物理エンジン不使用。決定論的・テスト可能・チューニング容易 |
-| 衝突 | 自作 OBB（2D SAT） | 障害物は全て矩形/円で近似できる |
-| UI | DOM + CSS オーバーレイ | 文字の鮮明さ、実装コスト。キャンバス描画はしない |
-| サウンド | Web Audio API プロシージャル | 要件どおり。外部音源ゼロ |
-| テスト | **Vitest**（追加提案） | 物理・判定・スコアを純粋関数として単体テスト |
-| デバッグ | **lil-gui**（devDependency、追加提案） | `?debug=1` でパラメータ調整パネル |
-| 保存 | localStorage | 自己ベスト・ゴースト |
+| 言語/ビルド | TypeScript (strict) + Vite | 流用 |
+| 3D | Three.js（素の命令型） | 流用。R3F 不採用（固定ステップと即リトライの厳密制御のため） |
+| 物理 | 自作アーケード車両物理（2D） | 流用＋改修（3章） |
+| コース | 自作 Catmull-Rom（centripetal）＋弧長テーブル（純粋TS） | 新規（2章）。Three.js の `CatmullRomCurve3('centripetal')` と同一式 |
+| 衝突 | 壁=トラック座標系 / 一般車=OBB(2D SAT) | `math2d.obbContact` 流用 |
+| UI | DOM + CSS オーバーレイ | 流用 |
+| サウンド | Web Audio API プロシージャル | 新規（7章）。外部音源ゼロ |
+| テスト | Vitest | 流用 |
+| デバッグ | lil-gui（`?debug=1`） | 流用＋項目差し替え |
+| 保存 | localStorage | PB・スプリット・ゴースト・設定 |
+| アセット | Kenney City Kit Commercial / Roads（CC0, `public/models/city/`） | 流用＋使用モデル追加 |
 
-### 共通規約
-- **単位**: 1 unit = 1 m、角度は内部 rad／表示 deg、時間は s。
-- **座標系**: Three.js 標準（Y-up・右手系）。地面は XZ 平面。
-- **ヨー角 θ**: `object.rotation.y` と一致。`forward = (sinθ, 0, cosθ)`、`right = (-cosθ, 0, sinθ)`。
-- **ステア入力**: `+1 = 右`。右旋回で θ は減少する。
-- **数値精度**: ロジックは JS number（float64）で保持し、Three の Object3D へは描画時のみ反映。mm 表示は float64 の値から計算する。
-- **ロジックとレンダリングの分離**: `physics/` `gameplay/` は Three.js に依存しない純粋 TS（Vitest でテスト可能）。
+### 0.3 共通規約
+- **単位**: 1 unit = 1 m、角度は内部 rad／表示 deg、時間 s、速度 m/s（表示は km/h = ×3.6）。
+- **座標系**: Three.js 標準（Y-up・右手系）。物理は XZ 平面。
+- **ヨー角 θ**: `object.rotation.y` と一致。`forward = (sinθ, cosθ)`、`right = (-cosθ, sinθ)`（XZ）。**右旋回で θ は減少**。ステア入力 `+1 = 右`。（すべて旧仕様から流用）
+- **トラック座標**: コース中心線上の弧長 `s`（m）と横オフセット `d`（m、**進行方向右が +**）。中心線の向き `ψ(s)` は θ と同じ規約、接線 `t = (sinψ, cosψ)`、右法線 `n = (-cosψ, sinψ)`。曲率 `κ = dψ/ds`（右カーブで κ < 0）、半径 `R = 1/abs(κ)`。
+- **車線番号**: 左端が `lane 0`。車線中心 `laneCenter(i) = (i - (N-1)/2) · LANE_WIDTH`（N = 基本車線数）。この式は合流用の追加車線 `i = -1`（左）/ `i = N`（右）にもそのまま使う。
+- **進行度**: `sU` = アンラップ済み s（周回コースで L を跨いでも単調）。ゴール判定・スプリット・ゴーストのライブ差分はすべて `sU` 基準。
+- **決定論**: 物理は固定 dt=1/120 s、一般車は時間の関数、乱数はシード付き `mulberry32`（流用）。**同一入力列 → 同一結果**（同一JSエンジン内）をテストで保証する。ゴーストは入力ではなく位置を記録するので、チューニング変更後も再生可能。
+- **ロジックとレンダリングの分離**: `src/physics/`（`physics/track/` を含む）と `src/gameplay/` は Three.js 非依存の純粋 TS。変更時は `tests/` を更新する（CLAUDE.md のルールを継続）。
+- **GC 抑制**: 固定ステップ・毎フレーム処理での配列／Vector3 生成禁止（`out` 引数・モジュールスコープ一時変数を再利用）。
+
+### 0.4 既存コードからの流用／改修／削除マッピング
+
+| 既存ファイル | 判定 | 新しい役割・変更点 |
+|---|---|---|
+| `src/main.ts` | 改修 | `?course=N`（`?stage=N` は互換エイリアス）、`?ghost=0` `?traffic=0` `?bot=1`。アセット事前ロードに高速道路用モデルを追加 |
+| `src/core/Game.ts` | 大改修 | 判定系を除去。Course/Track/TrackTracker/Traffic/Boost/MiniTurbo/Ghost/EventBus を保持。描画ポーズに y・ピッチ・ロールを追加。固定ステップ・補間・`R` 即リトライの骨格は流用 |
+| `src/core/StateMachine.ts` | 流用 | そのまま |
+| `src/core/Input.ts` | 改修 | `handbrake` → `drift`（Space / ShiftLeft / ShiftRight）。Esc・Enter・G を追加。アナログ化ロジックは流用 |
+| `src/core/TimeFx.ts` | 改修 | FINISH 時のスロー（6.10）と PAUSED の timeScale=0 |
+| `src/core/EventBus.ts` | 新規 | 型付きイベント（1.5） |
+| `src/physics/math2d.ts` | 流用＋追加 | `Pose2` 型を追加（旧 `ParkingJudge.CarPose` の置換）。`clipConvex` 等は残す（テスト済み・無害） |
+| `src/physics/CarPhysics.ts` | 大改修 | グリップ走行の構造（前後/横速度分解・ヨー追従・横速度減衰・後退）は流用。サイドブレーキ旋回を削除。ドリフトをボタン式「横G指定型」に置換（3.4）。`PhysicsMods`（ブースト）入力を追加 |
+| `src/physics/Collision.ts` | 改修 | 静止 OBB → **移動 OBB（一般車）**対応、相対速度・押され量・無視時間（4.7） |
+| `src/physics/WallCollision.ts` | 新規 | トラック座標系のガードレール判定（2.9） |
+| `src/physics/track/*` | 新規 | CatmullRom / PathBuilder / Track / TrackTracker（2章） |
+| `src/gameplay/ParkingJudge.ts` `StopDetector.ts` `Scoring.ts` `DriftFinish.ts` | **削除** | ミリ単位判定・停車確定・ランク/スコア・ドリフトフィニッシュは廃止 |
+| `src/gameplay/RunSession.ts` | 書き直し | 1走行の計測と統計（5.2） |
+| `src/gameplay/` 新規群 | 新規 | `MiniTurbo` `Boost` `Traffic` `NearMiss` `Gates` `Timing` `Ghost` `Autopilot` |
+| `src/config/tuning.ts` | 改修 | 3.2 の表に差し替え |
+| `src/config/camera.ts` | 改修 | 6.1/6.2 |
+| `src/config/lighting.ts` | 改修 | 長いコース向けにフォグ・影範囲を変更（6.9） |
+| `src/config/palette.ts` | 追加 | 火花・ゲート・一般車・デッキ色など |
+| `src/config/cityAssets.ts` | 追加 | 橋脚・道路標識・街灯の追加セット（8.5） |
+| `src/config/ranks.ts` | **削除** | メダル時間はコースデータへ、色は palette へ |
+| `src/config/` 新規 | 新規 | `track.ts` `boost.ts` `traffic.ts` `fx.ts` `audio.ts` `hud.ts` `autopilot.ts` `highwayCity.ts` |
+| `src/stages/*` | **削除**（Phase 1 完了時） | `src/courses/*` に置換。Phase 0〜1 途中は「テストグラウンド」として一時存続 |
+| `src/states/JudgeState.ts` `FailState.ts` | **削除** | |
+| `src/states/ReadyState.ts` `PlayingState.ts` `ResultState.ts` | 書き直し | 1.2/1.4。`FinishState.ts` 新規、`PausedState` 等は Phase 4 |
+| `src/render/Renderer.ts` | 改修 | `fitStage` 廃止（影範囲固定）、`follow(x,y,z,heading)`、オーバーレイパス（スピードライン） |
+| `src/render/CarView.ts` | 改修 | **赤いスポーツカーの見た目・タイヤ回転・ステア切れ角・サスペンションロール/ピッチ・ブレーキランプは流用**。トラックの y/勾配/バンク、ドリフトホップ、排気口アンカーを追加。デバッグ時の判定枠表示は衝突箱表示に変更 |
+| `src/render/car/CarMesh.ts` `proceduralCar.ts` | 流用＋追加 | `CarModel` に任意の `exhausts`（マフラー位置）を追加。塗装色・半透明（ゴースト）オプション。一般車バリエーション（バン・トラック）を追加 |
+| `src/render/assetLoader.ts` `geometry.ts` `textures.ts` | 流用 | そのまま（テクスチャ追加のみ） |
+| `src/render/StageBuilder.ts` | **削除**（Phase 1 完了時） | `CourseBuilder.ts` に置換（コース単位キャッシュの方式は流用） |
+| `src/render/builders/CityLayout.ts` | 分割 | 汎用関数（`mulberry32` `rectPolygon` `polygonsOverlap` `yawToward`）を `layoutUtils.ts` へ移し、`generateCity`（StageDef 依存）は削除。新規 `HighwayCityLayout.ts`（純粋TS）を作成 |
+| `src/render/builders/CityModels.ts` | 改修 | StageDef 依存を除去し HighwayCityLayout を入力に。**s 方向 200m チャンク単位で bake**（視錐台カリングを効かせる） |
+| `src/render/builders/Buildings.ts` `Props.ts` | 流用 | GLB 欠落時のフォールバック |
+| `src/render/builders/Road.ts` `ParkingSpot.ts` `GuidePaint.ts` | **削除** | 道路は `HighwayDeck.ts`、ゲート矢羽根は `GateView.ts` で新規 |
+| `src/camera/CameraRig.ts` | 改修 | 追従・ドリフト時のヨー遅れ・横シフト・ロールは流用。y 追従、FOV 式、ドリー、シェイク合成を追加 |
+| `src/debug/DebugPanel.ts` | 改修 | 項目を新パラメータに差し替え（9.6） |
+| `src/ui/Hud.ts` `ResultScreen.ts` `format.ts` `styles.css` | 書き直し | 9章 |
+| `tests/math2d` `collision` | 流用＋更新 | |
+| `tests/carPhysics` | 更新 | サイドブレーキ旋回系テストを削除し、高速域・ドリフト系を追加 |
+| `tests/cityLayout` | 置換 | `highwayCityLayout.test.ts` |
+| `tests/parkingJudge` `scoring` `stopDetector` `driftFinish` `stage01` | **削除** | |
+| `public/models/city/**` | 流用 | 追加ファイル不要（使用モデルを増やすだけ） |
+| `kenney_city-kit-commercial_2.1/`（リポジトリ直下の原本） | 対象外 | 実行時は未使用。整理するかはユーザー判断（TASKS 0-5） |
 
 ---
 
 ## 1. ゲームループと状態遷移
 
-### 1.1 ループ構造
-```
-requestAnimationFrame(realNow):
-  realDt = min(realNow - prev, 0.1)              // タブ復帰時の暴走防止
-  timeFx.update(realDt)                           // ヒットストップ/スロー制御（実時間で進む）
-  simDt = realDt * timeFx.timeScale
-  accumulator += simDt
-  while accumulator >= FIXED_DT:                  // FIXED_DT = 1/120 s
-      input.sample(); state.fixedUpdate(FIXED_DT); accumulator -= FIXED_DT
-  alpha = accumulator / FIXED_DT
-  state.update(realDt, simDt)                     // カメラ/パーティクル/UI
-  render(alpha)                                   // 前回と今回の物理状態を alpha 補間
-```
-- 1フレームの最大サブステップ数 = 8（超過分は破棄）。
-- カメラ・シェイク・UI演出は **実時間（realDt）**、パーティクル・スキッド・車両は **ゲーム時間（simDt）** で進める。これによりスロー中も演出カメラは滑らかに動き、煙はスローで漂う。
+### 1.1 ループ構造（流用）
+- `requestAnimationFrame` → `realDt = min(now - last, 0.1)` → `simDt = realDt × timeScale` → アキュムレータで **固定 dt = 1/120 s** の `fixedUpdate` を最大 8 回 → `alpha = acc / dt` で描画補間。
+- 補間対象: 車の `x, z, heading` と追跡中の `sU`（`deltaS` でラップ考慮）。描画用 y・ピッチ・バンクは補間後の `sU, d` からトラックを引いて求める。
+- 一般車・ゴーストは「ゲーム時間 `t` の関数」なので、描画時は `t_render = t_prev + alpha·dt` で直接評価する（補間バッファ不要）。
 
 ### 1.2 状態一覧
 
 | 状態 | 内容 | 入力 | 遷移 |
 |---|---|---|---|
-| `BOOT` | アセット生成（全プロシージャル）、AudioContext生成（suspended） | - | 完了→`TITLE` |
-| `TITLE` | タイトル表示、背景でデモ走行（Phase 4） | 任意キー: AudioContext.resume() | →`STAGE_SELECT`（MVPでは直接 `READY`） |
-| `STAGE_SELECT` | ステージ一覧＋自己ベスト表示（Phase 4） | ←→/Enter | →`READY` |
-| `READY` | カメラをチェイス位置へスナップ。カウントダウン「3・2・1・GO」各0.45s（計1.8s）。車両は初速 `v0` を保持したまま静止表示 | ステアのみ可（GO時の向きプリセット用、ステア値は保持） | GO→`PLAYING` |
-| `PLAYING` | 物理更新、タイマー加算、停車判定 | 全操作 | 停車確定→`JUDGING` / 時間切れ・落下→`FAIL` / Esc→`PAUSED` |
-| `PAUSED` | timeScale=0、ポーズメニュー | Esc:再開 R:リトライ Q:タイトル | |
-| `JUDGING` | 0フレーム状態。`ParkingJudge` と `Scoring` を実行しランク確定 | - | GOD→`HITSTOP` / S→`HITSTOP`(短) / A以下→`SHOWCASE` |
-| `HITSTOP` | timeScale=0 で静止（GOD:120ms / S:60ms 実時間） | R（スキップしてリトライ） | GOD→`SLOWMO` / S→`SHOWCASE` |
-| `SLOWMO` | GOD専用。timeScale=0.15 で1.2s保持→0.4sで1.0へ復帰。ビューティーカメラ移行 | R / Enter（スキップ） | →`RESULT` |
-| `SHOWCASE` | 停車余韻 0.6s（S は 0.8s）。演出カメラへ寄る | R / Enter（スキップ） | →`RESULT` |
-| `FAIL` | 失敗演出 0.8s（TIME UP / COURSE OUT） | R | →`RESULT`（失敗表示） |
-| `RESULT` | リザルトUI表示、自己ベスト・ゴースト保存 | R:リトライ Enter:次ステージ Esc:タイトル | |
+| `BOOT` | アセット事前ロード、AudioContext 生成（suspended） | - | 完了→`READY`（Phase 4 では `TITLE`） |
+| `TITLE`（P4） | タイトル、背景で自動走行デモ | 任意キー（AudioContext.resume） | →`COURSE_SELECT` |
+| `COURSE_SELECT`（P4） | コース一覧・PB・メダル | ←→ / Enter | →`READY` |
+| `READY` | カウントダウン 3・2・1・GO（各 0.45 s）。車は停止、ステア・アクセルの空ぶかしのみ可。計測しない | ステア・アクセル | GO→`PLAYING` |
+| `PLAYING` | 固定ステップ処理（1.4）。タイマー加算 | 全操作 | ゴール通過→`FINISH` / `elapsed ≥ timeLimit`→`FINISH`（DNF）/ Esc→`PAUSED`（P4） |
+| `FINISH` | タイマー停止。入力を自動走行（Autopilot, 5.8）に切替えて減速。`FINISH!` とタイム・PB差を表示。NEW RECORD 時はスロー演出（6.10） | R / Enter（スキップ） | 1.2 s 後→`RESULT` |
+| `RESULT` | リザルト表示。PB 更新時は保存（5.6）。背後で自動走行を継続 | R:リトライ Enter:次コース G:ゴースト切替 Esc:タイトル(P4) | |
+| `PAUSED`（P4） | timeScale=0、メニュー | Esc:再開 R:リトライ Q:タイトル | |
 
-### 1.3 即リトライ（Instant Retry）
-- `R` は `TITLE` / `STAGE_SELECT` 以外の **全状態** で即時受付。押下フレーム内で以下を実行し、次フレームから `READY` 開始：
-  1. `CarState` を `stage.start` に再初期化（速度 `v0`、ヨーレート0、ステア0）
-  2. タイマー・ドリフト統計・接触カウント・StopDetector をリセット
-  3. スキッドマーク: リングバッファの `count = 0`（ジオメトリ再生成しない）
-  4. パーティクル: プール全要素を非アクティブ化
-  5. `timeFx.reset()`（timeScale=1）、シェイクtrauma=0、カメラを**補間なしスナップ**
-  6. 倒れたパイロン等の動的オブジェクトを初期姿勢へ
-  7. ゴースト再生を先頭へ、記録バッファをクリア
-- ステージの静的メッシュは破棄しない（ステージ切替時のみ再構築。構築済みステージは `Map<stageId, Group>` でキャッシュ）。
-- 完了条件: R押下からREADY表示まで **1フレーム（≤16.7ms）**、GC が走るような new を行わない。
+### 1.3 即リトライ（`R`、TITLE / COURSE_SELECT 以外の全状態で受付）
+押下フレーム内で以下をすべて行い、同フレームで `READY` に入る（旧仕様の方式を流用）。
+1. `resetCarState`（コース開始位置 `startS`・`startLane`・向き=ψ(startS)、速度 0）、`prev/pose` も同値に。
+2. `TrackTracker.reset(startS)`、`RunSession.reset()`、`Timing.reset()`。
+3. `Boost.reset()`、`MiniTurbo.reset()`、`NearMiss.reset()`、`Gates.reset()`。
+4. `TrafficSim.reset()`（スケジュールは再生成しない。押され量・接触フラグ・ニアミス状態だけ初期化）。
+5. `GhostRecorder.clear()`、`GhostPlayer.seek(0)`。
+6. `timeFx.reset()`、シェイク trauma=0、FOV キック=0、カメラを補間なしスナップ。
+7. パーティクル・スキッドマーク・アフターファイアを全消去。
+8. 入力アナログ値ゼロ化（押しっぱなしのキーは保持）、`acc = 0`。
+9. オーディオ: ループ音のゲインを 30 ms で 0 へ、ワンショットは停止。
+10. HUD・ポップアップ・リザルト非表示、EventBus に `retry` を発行。
 
-### 1.4 停車確定（PLAYING → JUDGING の条件）
-以下を**すべて**満たした物理ステップで確定（追加の待ち時間なし＝「止まった瞬間」がヒットストップの瞬間）:
+### 1.4 PLAYING の固定ステップ処理順序（1 ステップ = 1/120 s）
 ```
-|v| < STOP_SPEED (0.05 m/s)
-|ω| < STOP_YAW (1.0 deg/s)
-throttle == 0 かつ reverse入力 == 0        // アクセルを離している＝コミットの意思
-insideRatio >= JUDGE_MIN_INSIDE (0.5)       // 枠に半分以上入っている
+ 1. input.sample(dt)                              // アナログ化（流用）
+ 2. boost.mods(out mods)                           // capBonus·env, accel·env（3.7）
+ 3. stepCar(car, input.drive, dt, TUNING, mods)    // 3.3 / 3.4
+ 4. tracker.update(car.x, car.z)                   // s, d, ψ, sU（2.5）
+ 5. collideWalls(car, frame, track, TUNING, wallHit)            // 2.9
+ 6. traffic.step(t + dt, dt)                       // 押され量の積分（4.3）
+ 7. collideTraffic(car, traffic.nearby(sU), TUNING, hits)       // 4.7（押され量を traffic へ書き戻す）
+ 8. tracker.update(car.x, car.z)                   // 押し出し後に再射影
+ 9. miniTurbo.update(car, dt, wallHit.scraping)    // 解放→ boost.apply(MT[level]) と addSpeed（3.6）
+10. nearMiss.update(player, traffic, hits)         // → boost.nearMiss / miniTurbo.addCharge（4.6）
+11. gates.update(sU_prev, sU, d)                   // → boost.apply(GATE)（5.1）
+12. boost.update(dt)
+13. t += dt; run.elapsed = t; timing.update(sU_prev, sU, t_prev, t)   // CP・ゴール（5.2）
+14. wrongWay / stats 更新、ghostRecorder.step（4 ステップごと = 30 Hz）
 ```
-- 確定時に `v = 0, ω = 0` にスナップ。**スナップの直前に**、ドリフト・フィニッシュ（3.9）を評価して `RunSession.finish` に保存する。
-- `insideRatio < 0.5` で停止した場合は判定せずプレイ続行（HUDに「枠に入れよう」ヒント）。
-- （v0.2）スライド中はフットブレーキを押し続けてもバックに入らない（2.3）。横滑りで止まった瞬間にブレーキを踏んでいても、そのまま確定する。
-- コンセプトは「一発で滑り込む」ため、枠内でアクセルを離して止まった時点で確定する（切り返しによる微調整はできない）。
-- 設定 `commitMode: 'auto' | 'manual'`（Phase 4）。`manual` は停止中に Enter で確定する練習用モード。
+- 2〜12 のイベントは EventBus へ即時発行（購読側は軽量処理のみ。重い処理は次の `update` で行う）。
 
-### 1.5 失敗条件
-| 条件 | 判定 |
-|---|---|
-| TIME UP | `elapsed >= stage.timeLimit` |
-| COURSE OUT | 車両中心がフロア多角形外（屋上）→ `FALLING`（重力9.8m/s²、ピッチ回転）0.8s後に FAIL |
-| 場外 | 車両中心がステージ境界AABB外 |
+### 1.5 イベント（`core/EventBus.ts`）
+
+| イベント | ペイロード | 主な購読者 |
+|---|---|---|
+| `countdown` | `n: 3\|2\|1\|0`（0 = GO） | HUD, Audio |
+| `driftStart` | `dir: -1\|1` | Audio, FX（ホップ） |
+| `driftLevel` | `level: 1\|2\|3` | HUD, Audio, FX（バースト） |
+| `driftEnd` | `reason: 'release'\|'cancel', level` | Audio, FX |
+| `boost` | `source: 'mt1'\|'mt2'\|'mt3'\|'gate'\|'nearMiss', dv` | Camera(FOV), FX(アフターファイア/スピードライン), Audio, HUD |
+| `nearMiss` | `tier: 'near'\|'close', combo, side: -1\|1, carId` | HUD, Audio |
+| `contact` | `kind: 'traffic'\|'wall', sev, x, y, z, carId?` | Camera(シェイク), FX(火花), Audio |
+| `scrape` | `on: boolean, side` | Audio, FX |
+| `checkpoint` | `index, time, delta: number\|null` | HUD, Audio |
+| `goal` | `time, delta, newRecord, dnf` | HUD, Audio, TimeFx |
+| `wrongWay` | `on: boolean` | HUD, Audio |
+| `retry` | - | 全員 |
+
+（表中の `\|` は Markdown のエスケープ。型としては `|`）
 
 ---
 
-## 2. 操作系とアーケードドリフト物理
+## 2. 高速道路コース（トラック）
 
-### 2.1 入力マッピング
+### 2.1 コース定義データ（`src/courses/CourseTypes.ts`）
+```ts
+type PathSeg =
+  | { kind: 'straight'; length: number; rise?: number }                 // m, 標高変化 m
+  | { kind: 'arc'; radius: number; angle: number; rise?: number };      // angle: deg, +=右カーブ
 
-| 操作 | キーボード | ゲームパッド(Phase4) |
+interface ExtraLaneDef {            // 合流部の加速車線（路肩の外に 1 車線分広がる）
+  side: 'left' | 'right';
+  sStart: number;                   // ここで全幅（入口側はステップ状に広がってよい）
+  sTaper: number;                   // ここから幅を絞り始める
+  sEnd: number;                     // 幅 0（sEnd - sTaper ≥ 45 m、2.8 の勾配ルール）
+}
+
+interface GateDef { s: number; lane: number; lanes?: 1 | 2 }   // lanes=2 は lane と lane+1 を覆う
+
+interface CourseDef {
+  id: string; version: number;      // version を上げると PB・ゴーストは無効化（5.6）
+  name: string; subtitle: string; difficulty: 1 | 2 | 3;
+  type: 'sprint' | 'lap';
+  origin: { x: number; y: number; z: number; heading: number };  // パス始点（タートル初期姿勢）
+  path: PathSeg[];
+  lanes: 3 | 4;
+  extraLanes?: ExtraLaneDef[];
+  startS: number; startLane: number;
+  goalS?: number;                   // sprint のみ（lap はゴール = 1 周 = L）
+  checkpoints: number[];            // s 昇順、ゴールを含まない（2〜3 個）
+  gates: GateDef[];
+  traffic: TrafficDef;              // 4.2
+  timeLimit: number;                // DNF 判定（初期 90 s）
+  medals: { gold: number; silver: number; bronze: number };   // s（暫定。TASKS 4-12 で確定）
+  scenery: SceneryDef;              // 8.5
+}
+```
+
+### 2.2 パス → 制御点（タートル法、`physics/track/PathBuilder.ts`）
+- 初期姿勢 `P=(x,z)`, `ψ`, `y` から各セグメントを順に積分し、**CONTROL_SPACING = 20 m** ごとに制御点 `(x, y, z)` を出力する（各セグメントを `n = max(1, round(len/20))` 等分、始点を最初に1回だけ出力）。
+- 直線: `P' = P + forward(ψ)·len`。
+- 円弧（半径 R、角度 a rad、右なら sgn=+1・左なら −1）:
+  `P' = P + R·( forward(ψ)·sin a + sgn·right(ψ)·(1 − cos a) )`、`ψ' = ψ − sgn·a`。
+- 標高: セグメント内の局所進行率 `u∈[0,1]` で `y = y0 + rise·smoothstep(u)`。
+- 戻り値: 制御点列、各セグメント境界の「タートル s」（デバッグ・データ作成用）、終端姿勢。
+- `type: 'lap'` の場合は終端が始点に一致すること（位置誤差 < 0.01 m、累積ヨー ±360°）をビルダーで検証し、重複する最終点を除いて **closed** スプラインにする。
+- タートル s とスプライン弧長の差は制御点密度から 0.1% 未満。**データ中の s 値（CP・ゲート・合流・ゴール）はスプライン弧長として扱う**（±2 m の誤差はゲームプレイ上問題ない）。
+
+### 2.3 Catmull-Rom（`physics/track/CatmullRom.ts`）
+- **Three.js `CatmullRomCurve3`（curveType `'centripetal'`）と同一の式**を純粋 TS で実装する（テストで一致を検証）。
+  - 区間 `P1→P2` に対し `dt0 = |P1−P0|^0.5, dt1 = |P2−P1|^0.5, dt2 = |P3−P2|^0.5`（`dt1 < 1e-4` なら 1.0、`dt0/dt2` は `dt1` で代替）。
+  - 接線 `T1 = ((P1−P0)/dt0 − (P2−P0)/(dt0+dt1) + (P2−P1)/dt1)·dt1`、`T2 = ((P2−P1)/dt1 − (P3−P1)/(dt1+dt2) + (P3−P2)/dt2)·dt1`。
+  - 3次 Hermite: `C(u) = (2u³−3u²+1)P1 + (u³−2u²+u)T1 + (−2u³+3u²)P2 + (u³−u²)T2`、`u∈[0,1]`。
+  - 端点: open は `P_{-1} = 2P0 − P1`、`P_n = 2P_{n−1} − P_{n−2}` で外挿。closed は巡回インデックス。
+- x, y, z を同じ式で補間する（y は標高）。
+
+### 2.4 弧長テーブル（`physics/track/Track.ts`）
+1. 各区間を `SPLINE_SUBDIV = 32` 分割して XZ 平面の弦長を累積 → 全長 `L`（**弧長は水平距離**。最大勾配 8% での誤差 0.3% は無視）。
+2. `N = round(L / SAMPLE_DS)`（`SAMPLE_DS = 1.0`）、`ds = L / N`。`s_k = k·ds` ごとに累積表を二分探索して `(区間, u)` を求め、**スプラインを正確に評価**してサンプル点を作る（open: N+1 点、closed: N 点＋巡回）。
+3. サンプルごとに Struct-of-Arrays（`Float64Array`）で保持:
+   - `x, y, z`
+   - `psi`: `atan2(x_{k+1}−x_{k−1}, z_{k+1}−z_{k−1})`（端は片側差分）
+   - `kappa`: `wrapPi(psi_{k+1} − psi_{k−1}) / (2·ds)`
+   - `grade`: `(y_{k+1} − y_{k−1}) / (2·ds)`
+   - `bank`（右下がり正, rad）: `clamp(−kappaSmooth·BANK_GAIN, −BANK_MAX, BANK_MAX)`、`kappaSmooth` は 9 タップ移動平均
+4. 参照 `sampleAt(s, out)`: `i = floor(s/ds)`、`f = frac` で線形補間（`psi` は `lerpAngle`）。closed は `s` を `[0, L)` に巡回、open は `[0, L]` にクランプ。
+5. 3D 位置 `toWorld(s, d)`: `C(s) + n(s)·d`、`y = y_c(s) − d·sin(bank(s))`（右カーブで内側＝右が下がる）。
+
+| パラメータ（`config/track.ts`） | 値 | 説明 |
+|---|---|---|
+| `LANE_WIDTH` | 3.6 m | |
+| `SHOULDER_WIDTH` | 1.4 m | 最外車線の外縁〜ガードレール（左右とも） |
+| `CONTROL_SPACING` | 20 m | 2.2 |
+| `SPLINE_SUBDIV` | 32 | |
+| `SAMPLE_DS` | 1.0 m | |
+| `BANK_GAIN` | 7.0 rad·m（≒ 400 deg·m） | R=100 で 4° |
+| `BANK_MAX` | 6° | |
+| `PROJECT_BACK` / `PROJECT_FWD` | 15 m / 40 m | 射影の探索窓 |
+| `MIN_RADIUS` | 60 m | 2.8 |
+| `MAX_GRADE` | 0.08 | 2.8 |
+| `MAX_EDGE_SLOPE` | 0.08 | 壁が内側へ寄る勾配上限（2.8） |
+| `DECK_DS` | 2.0 m | デッキメッシュのリング間隔（8.5） |
+| `CHUNK_LENGTH` | 200 m | 描画チャンク |
+
+### 2.5 射影 (x, z) → (s, d) と進行度（`TrackTracker`）
+- 入力: 車の `(x, z)` と前回の `s_hint`。`[s_hint − PROJECT_BACK, s_hint + PROJECT_FWD]` のサンプル区間（closed は巡回、open はクランプ）について、点から線分 `P_k→P_{k+1}` への最近点を求め、距離最小の `(k, f)` を採用。
+- `s = (k + f)·ds`、`d = (P − C(s))·n(s)`、`ψ = psi(s)`、`ψ_rel = wrapPi(θ − ψ)`。
+- 窓探索なので、コースが XZ 上で自分に近づく箇所があっても取り違えない（さらに 2.8 で 300 m 以上離す）。1 ステップの移動は最大 75/120 ≈ 0.63 m ≪ 窓。
+- アンラップ進行度: `sU += deltaS(s_new, s_old)`（closed: `wrapPi` と同様に `(−L/2, L/2]` へ折り返した差、open: 単純差）。
+- `reset(s0)`: `s = sU = s0`。
+
+### 2.6 車線・路幅・合流（`Track.wallLeft(s) / wallRight(s)`）
+- 基本半幅 `H = N·LANE_WIDTH/2 + SHOULDER_WIDTH`（3車線 6.8 m、4車線 8.6 m）。
+- 追加車線の幅率 `e(s)`（0〜1、区分線形）: `s < sStart`→0、`sStart ≤ s < sTaper`→1、`sTaper ≤ s < sEnd`→`(sEnd − s)/(sEnd − sTaper)`、`s ≥ sEnd`→0。
+- `wallRight(s) = H + LANE_WIDTH·e_right(s)`、`wallLeft(s) = −(H + LANE_WIDTH·e_left(s))`。
+- 入口側（sStart）は外へ一段広がるだけなので、前進中の車が段差に当たることはない。出口側は必ずテーパー（内側へ寄る変化は 2.8 の勾配上限内）。
+- 合流部の見た目: 外側から斜めに入ってくるランプ道路（装飾、衝突なし）を sStart の手前に描く（8.5）。一般車の合流は Phase 4 任意（4.2）。
+
+### 2.7 標高・勾配・バンク（見た目のみ）
+- 車・一般車・ゴーストの描画 y = `toWorld(s, d).y`、ピッチ = `−atan(grade)`、ロールにバンクを加算。
+- カメラは y を追従し、カメラ位置の真下の路面高さ + 1.2 m を下限にクランプ（クレストでの路面めり込み防止）。
+- デッキ下端から地面（y=0）までは橋脚（8.5）。デッキ高さは 11〜27 m（コースデータ）。
+
+### 2.8 コース妥当性ルール（`tests/courses.test.ts` で全コース検証）
+1. 最小曲率半径 `min(1/abs(kappa)) ≥ MIN_RADIUS (60 m)`（射影の一意性 `R > 最大abs(d) ≈ 12.2 m` を十分に満たす）。
+2. 最大勾配 `abs(grade) ≤ MAX_GRADE (0.08)`（smoothstep のピークは平均の 1.5 倍になる点に注意）。
+3. 壁の内側への寄り: `abs(d wall / ds) ≤ MAX_EDGE_SLOPE`（外側への段差は可）。
+4. lap: 閉合誤差 < 0.01 m・累積ヨー ±360°。sprint: `goalS + 200 ≤ L`（ゴール後の減速区間）。
+5. コース上で **弧長差 550 m 以上離れた2点の水平距離 ≥ 100 m**（自己交差・射影取り違え防止、ビル配置スペース確保）。
+6. `checkpoints` は昇順で `startS < cp < goal`、ゲートの `lane` は有効車線、`s` はコース範囲内。
+
+### 2.9 ガードレール判定と応答（`physics/WallCollision.ts`）
+```
+e_d   = (CAR_LENGTH/2)·abs(sin ψ_rel) + (CAR_WIDTH/2)·abs(cos ψ_rel)   // 車体の d 方向半幅（ドリフト角を反映）
+dMax  = wallRight(s) − e_d ;  dMin = wallLeft(s) + e_d
+右壁: d > dMax なら pen = d − dMax, nOut = n(s)        // 外向き法線
+左壁: d < dMin なら pen = dMin − d, nOut = −n(s)
+位置: (x, z) −= nOut·pen
+vn = v·nOut（外向き成分）。vn > 0 のとき:
+  impact = vn
+  sev    = clamp01(impact / WALL_FULL_IMPACT)
+  v     −= nOut·vn·(1 + WALL_RESTITUTION)               // 法線成分を反射
+  vt     = v·t(s);  v −= t(s)·vt·WALL_FRICTION·sev        // 接線成分を擦り減速
+  θ     += wrapPi(ψ_wall − θ)·WALL_ALIGN·sev              // 壁に沿う向きへ寄せる（ψ_wall は ψ または ψ+π の近い方）
+  yawRate *= (1 − sev)
+  impact > CONTACT_SPEED なら contact(kind:'wall', sev) を発行
+  sev ≥ WALL_DRIFT_CANCEL_SEV ならドリフトを cancel（ミニターボ消失）
+pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花・擦過音、チャージ速度 ×0.5）
+```
+- 目安: 50 m/s・10°で擦ると `vn ≈ 8.7, sev ≈ 0.72` → 速度 約 −16%（42 m/s）、向きは壁と平行へ 43% 寄る。**完全停止しない**。
+- 端部（sprint のみ）: `s < 1` または `s > L − 1` は接線方向の壁として同じ式で押し戻す。
+
+| パラメータ（`config/tuning.ts`） | 値 |
+|---|---|
+| `WALL_RESTITUTION` | 0.3 |
+| `WALL_FRICTION` | 0.2 |
+| `WALL_ALIGN` | 0.6 |
+| `WALL_FULL_IMPACT` | 12 m/s |
+| `WALL_DRIFT_CANCEL_SEV` | 0.5 |
+| `WALL_SCRAPE_MIN_SPEED` | 5 m/s |
+
+### 2.10 逆走判定
+- `v_track = v·t(s)` が `−2 m/s` 未満の状態が 1.0 s 続いたら `wrongWay(on)`、`+2 m/s` を超えたら `wrongWay(off)`。タイマーは止めない。
+
+---
+
+## 3. 車両物理・ドリフト・ミニターボ
+
+### 3.1 入力マッピング
+
+| 操作 | キーボード | ゲームパッド（P4 任意） |
 |---|---|---|
 | アクセル | W / ↑ | RT |
-| ブレーキ／バック | S / ↓ | LT |
-| ステア | A D / ← → | 左スティックX（デッドゾーン0.12） |
-| サイドブレーキ | Space | A / × |
-| 即リトライ | R | Y / △ |
-| 決定・次へ | Enter | Start |
-| ポーズ／戻る | Esc | Back |
-| ミュート | M | - |
-| カメラ切替（チェイス/高め） | C | RB |
+| ブレーキ / 後退 | S / ↓ | LT |
+| ステア | A D / ← → | 左スティック |
+| ドリフト（長押し） | **Space / Shift** | RB / A |
+| リトライ | R | Y |
+| 次のコース / 決定 | Enter | A |
+| ゴースト表示切替 | G | - |
+| ポーズ（P4） | Esc | Start |
+- アナログ化（ランプ時間・ステア戻り速度）は旧 `INPUT_RATES` を流用。`DriveInput = { throttle, brake, steer, drift: boolean }`。
 
-**キーボードのアナログ化**（デジタル入力をなめらかに）:
-```
-throttle: 0→1 を 0.15s で上昇、離すと 0.08s で 0
-brake:    0→1 を 0.10s、離すと 0.05s
-steer:    目標値へ 4.0/s で接近（0→1 = 0.25s）、中立復帰は 6.0/s、逆方向入力時は 8.0/s
-```
+### 3.2 パラメータ（`config/tuning.ts`）
 
-### 2.2 車両パラメータ（`src/config/tuning.ts`）
-
-| 名前 | 値 | 説明 |
-|---|---|---|
-| `CAR_LENGTH` | 4.2 m | 全長（判定用フットプリント） |
-| `CAR_WIDTH` | 1.8 m | 全幅 |
-| `WHEELBASE` | 2.6 m | |
-| `MAX_SPEED_FWD` | 28 m/s（≈100km/h） | |
-| `MAX_SPEED_REV` | 7 m/s | |
-| `ENGINE_ACCEL` | 14 m/s² | 0速度時。`accel = ENGINE_ACCEL * (1 - (vF/MAX_SPEED_FWD)^2)` |
-| `REVERSE_ACCEL` | 7 m/s² | |
-| `REVERSE_ENGAGE_DELAY` | 0.25 s | 停止状態でブレーキをこの時間保持するとバックに入る（ブレーキで止めた瞬間に後退せず、停車確定を妨げない） |
-| `BRAKE_DECEL_HIGH` | 22 m/s² | vF ≥ 4 m/s |
-| `BRAKE_DECEL_LOW` | 9 m/s² | vF → 0。`lerp(LOW, HIGH, clamp(vF/4))`（**精密停車アシスト**） |
-| `ROLL_DRAG` | 0.6 m/s² | 常時 |
-| `AIR_DRAG` | 0.0025 /m | `decel = AIR_DRAG * v²` |
-| `LOW_SPEED_FRICTION` | 3.0 m/s² | 無入力かつ |v|<0.3 m/s 時の追加減速（惰性停止を早める） |
-| `STEER_MAX_LOW` | 32° | v=0 時の最大舵角 |
-| `STEER_MAX_HIGH` | 12° | v=MAX 時。`δmax = lerp(LOW, HIGH, clamp(|vF|/MAX_SPEED_FWD))` |
-| `YAW_RESPONSE_GRIP` | 10 /s | ヨーレート追従係数 |
-| `YAW_RESPONSE_DRIFT` | 4 /s | |
-| `LAT_GRIP` | 12 /s | 横速度減衰率（グリップ時） |
-| `LAT_GRIP_LOWSPEED` | 20 /s | |v|<2 m/s の時（低速で滑らない） |
-| `LAT_DRIFT` | 1.2 /s | ドリフト時 |
-| `LAT_HANDBRAKE` | 0.6 /s | サイドブレーキ保持中 |
-| `HANDBRAKE_DECEL` | 4 m/s² | 走行中。低速(<3m/s)では 10 m/s²（ブレーキ代わり） |
-| `HANDBRAKE_YAW_GAIN` | 1.6 | （v0.2）低速グリップ時のヨー上限（キネマティック上限）の、サイド中の倍率 |
-| `HANDBRAKE_YAW_RATE` | 180 °/s | （v0.2）サイド中にステアを全開にしたときの回転速度。速度が `HANDBRAKE_YAW_SPEED` 以上で最大になる。キーを 0.5s 押すと約90°、1s 強で180° |
-| `HANDBRAKE_YAW_SPEED` | 8 m/s | （v0.2）これ未満では回転速度が速度に比例して落ちる（遅いほど微調整しやすい） |
-| `HANDBRAKE_YAW_RESPONSE` | 12 /s | （v0.2）サイド中のヨー追従係数。ステアを離したあとの回り過ぎ量を決める（キー入力の戻りを含め約30°） |
-| `SLIDE_DECEL` | 5 m/s² | （v0.2）サイド中の横滑りに一定の減速をかける。真横スライドが一定の距離で止まる |
-| `SLIDE_BRAKE_DECEL` | 9 m/s² | （v0.2）スライド中（サイド中またはドリフト中）にフットブレーキを踏んだときの横方向の追加減速。スライド距離の補正に使う |
-| `REVERSE_MAX_SLIDE` | 0.5 m/s | （v0.2）速度がこれ以上ある間はバックに入らない（真横スライド中は vF≈0 でも後退させない） |
-| `DRIFT_STEER_GAIN` | 1.4 | ドリフト中の目標ヨーレート倍率 |
-| `DRIFT_ALIGN` | 2.0 /s | ドリフト中、車体の向きを進行方向へ戻す自己復元。ステア量でドリフト角が決まる操作感にする |
-| `DRIFT_ENTER_SLIP` | 12° | |
-| `DRIFT_ENTER_SPEED` | 8 m/s | |
-| `DRIFT_EXIT_SLIP` | 5° | この値未満が 0.15s 続くと終了 |
-| `GRIP_RECOVERY_TIME` | 0.35 s | ドリフト→グリップの摩擦係数補間時間 |
-| `DRIFT_MOMENTUM_TRANSFER` | 0.25 | 横速度減衰分のうち前進速度へ変換する割合（ドリフト中のみ。v0.2：サイド中は 0） |
-| `MAX_SLIP` | 70° | スリップ角上限（スピン防止）。v0.2：ドリフト中のみ適用 |
-| `MAX_SLIP_HANDBRAKE` | 90° | （v0.2）サイド中のスリップ角上限。90°＝制限なしで、真横スライドを許す |
-| `COLLISION_RESTITUTION` | 0.2 | （v0.2）衝突の反発係数 e（2.4） |
-| `COLLISION_FRICTION` | 0.85 | （v0.2）衝突時に残す接線速度の割合（2.4） |
-| `CONTACT_SPEED` | 1.5 m/s | （v0.2）これを超える衝突を「接触」として数える（2.4） |
-
-> v0.2 の調整意図：「高速進入 → Space＋ステアで90〜180°向きを変える → 横滑りしながら減速して枠内で静止」を狙って決められるようにする。18 m/s で走ってきてガイド線でサイドを引くと、約 0.55s キーを押して約90°回り、約13m 横滑りして止まる（フットブレーキで約3割短くできる）。`?debug=1` のパネルで実行中に調整できる。
-
-### 2.3 物理更新（1ステップ、dt=1/120）
-状態: `pos(x,z)`, `θ`, `vel(x,z)`（ワールド）, `ω`, `steer`, `isDrifting`, `gripBlend(0..1)`。
-```
-f = (sinθ, cosθ), r = (-cosθ, sinθ)                 // XZ 2D
-vF = vel·f, vL = vel·r, speed = |vel|
-β  = atan2(vL, max(|vF|, 0.5))                       // スリップ角
-
-// 1. 縦方向
-if throttle>0:              vF += ENGINE_ACCEL*(1-(vF/MAX)^2)*throttle*dt
-if brake>0:
-   if !reverse && (vF > 0.05 || speed > REVERSE_MAX_SLIDE):
-                            vF -= brakeDecel(vF)*brake*dt（0を跨いだら0にクランプ）   // 横滑り中もバックに入らない
-   else:                    停止後 REVERSE_ENGAGE_DELAY 経過で vF -= REVERSE_ACCEL*brake*dt（下限 -MAX_SPEED_REV）
-vF -= sign(vF)*(ROLL_DRAG + AIR_DRAG*vF²)*dt（0を跨がない）
-if handbrake:               vF -= sign(vF)*hbDecel*dt
-if no input && |v|<0.3:     vF -= sign(vF)*LOW_SPEED_FRICTION*dt
-
-// 2. ドリフト状態
-enter: handbrake && speed>5   or   (|β|>DRIFT_ENTER_SLIP && speed>DRIFT_ENTER_SPEED)
-exit : |β|<DRIFT_EXIT_SLIP が 0.15s 継続 or speed<3
-gripBlend: drift中→0、非drift→ GRIP_RECOVERY_TIME かけて 1 へ線形
-
-// 3. ヨー
-if handbrake:                                          // (v0.2) サイドターン：速度で回転速度が決まる
-   ωTarget = -steer * HANDBRAKE_YAW_RATE * clamp(speed / HANDBRAKE_YAW_SPEED, 0, 1)
-   k = HANDBRAKE_YAW_RESPONSE                          // 自己復元なし → 向きはプレイヤーが決める
-else:
-   δ = steer * δmax(vF)
-   ωTarget = -(vF * tan(δ) / WHEELBASE)               // 右ステア(+)でθ減少
-   ωTarget *= drifting ? DRIFT_STEER_GAIN : 1
-   ωTarget += drifting ? -β * DRIFT_ALIGN * sign(vF) : 0
-   k = lerp(YAW_RESPONSE_DRIFT, YAW_RESPONSE_GRIP, gripBlend)
-ω += (ωTarget - ω) * (1 - exp(-k*dt))
-非ドリフト時は |ω| ≤ speed*tan(STEER_MAX_LOW)/WHEELBASE（サイド中は ×HANDBRAKE_YAW_GAIN）にクランプ（停止中に車体が回り続けない）
-θ += ω*dt
-
-// 4. 横方向（θ更新後の f,r で再分解）
-μ = handbrake ? LAT_HANDBRAKE : lerp(LAT_DRIFT, speed<2 ? LAT_GRIP_LOWSPEED : LAT_GRIP, gripBlend)
-vL' = vL * exp(-μ*dt)
-slide = (handbrake ? SLIDE_DECEL : 0) + ((handbrake || drifting) && !reverse ? SLIDE_BRAKE_DECEL*brake : 0)
-vL' = approachZero(vL', slide*dt)                      // (v0.2) スライドの一定減速
-if drifting && !handbrake: vF += sign(vF) * |vL - vL'| * DRIFT_MOMENTUM_TRANSFER   // ロックした後輪は押し出さない
-drifting && |β| > (handbrake ? MAX_SLIP_HANDBRAKE : MAX_SLIP) なら速度を保ったまま vL' をクランプ
-vel = f*vF + r*vL'
-pos += vel*dt
-```
-**ポイント**: 車体の向き θ は ω で回り、速度ベクトルは横速度の減衰でゆっくり向きに追従する → 向きと進行方向のズレ（＝ドリフト角）が自然に発生。カウンターステアは ωTarget を逆向きにして角度を保持する操作になる。
-
-**サイドターン → スライド停車（v0.2）**: Space を押したままステアを入れると、そのステア量に比例した速さで車体が回る（向きは進行方向に引き戻されない）。ステアを離すと約30°余分に回って止まり、そのまま真横に滑りながら `SLIDE_DECEL` で減速して静止する。フットブレーキで滑る距離を短くできる。回転速度は速度に比例して落ちるので、止まる直前ほど小さく角度を微調整できる。スリップ角の上限（MAX_SLIP）はドリフト中だけにかける。そのため、低速でサイドを離しても車が鼻先方向へ押し出されることはない。
-
-### 2.4 衝突（v0.2 で最小実装、`physics/Collision.ts`）
-- 障害物は `OBB(center, halfExtents, θ)` または円。車は OBB（4.2×1.8）。
-- 2D SAT（`math2d.obbContact`）で最小貫通軸を求め、押し出す。法線方向速度は `-e * vN`（反発 e=`COLLISION_RESTITUTION`=0.2）にする。接線速度とヨーレートは `keep = 1 - (1 - COLLISION_FRICTION) * clamp(|vN| / CONTACT_SPEED)` 倍にする。軽く触れる程度ならほとんど減速しない（壁沿いに押し付けても止まらない）。
-- `|vN| > CONTACT_SPEED (1.5 m/s)` の衝突は「接触」として数える（減点・ランク上限S）。シェイク trauma +0.3、衝突SE は Phase 3。
-- 衝突対象は `stage.obstacles` のうち `pylon` 以外。物理ステップの直後に解決する（`PlayingState`）。
-- パイロンは動的（ぶつかると速度方向に飛ぶ簡易演出、以後衝突無効）・接触カウント対象（Phase 2 後半）。
-
-### 2.5 完全停止判定の閾値（まとめ）
-| 名前 | 値 |
-|---|---|
-| `STOP_SPEED` | 0.05 m/s |
-| `STOP_YAW` | 1.0 deg/s |
-| `JUDGE_MIN_INSIDE` | 0.5 |
-
----
-
-## 3. ミリ単位パーキング精度判定
-
-### 3.1 定義
-- 駐車枠 `Spot`: 中心 `S=(sx,sz)`、向き `θs`（車両が収まるべき前方向）、幅 `W`、長さ `L`、`allowReverse: boolean`（バック駐車も正解とするか）。
-- 車両: 中心 `C`（物理の基準点＝フットプリント中心）、向き `θc`、`CAR_LENGTH × CAR_WIDTH`。
-- 理想姿勢: 車両中心 = S、向き = θs（allowReverse 時は θs+π も可）。
-
-### 3.2 位置ズレ（mm）
-```
-fs = (sinθs, cosθs), rs = (-cosθs, sinθs)
-d = C - S
-dLong = d·fs     // 前後ズレ（+ = 奥へ行き過ぎ）
-dLat  = d·rs     // 左右ズレ（+ = 右）
-posErr_mm = sqrt(dLong² + dLat²) * 1000
-```
-
-### 3.3 角度ズレ（deg）
-```
-Δ = wrapPi(θc - θs)                          // (-π, π]
-if allowReverse: Δ = (|Δ| > π/2) ? wrapPi(Δ - π) : Δ
-angleErr_deg = |Δ| * 180/π
-```
-
-### 3.4 4隅ズレ（表示用）
-```
-corners(C,θ) = C ± f*(CAR_LENGTH/2) ± r*(CAR_WIDTH/2)   // FL,FR,RL,RR の順
-cornerErr_i = |corners(C,θc)[i] - corners(S,θs')[i]|      // θs' は採用した理想向き
-maxCornerErr_mm = max_i(cornerErr_i) * 1000
-```
-リザルト画面で4隅それぞれのズレを mm 表示する（ランク判定には使わない。角度0.1°で隅が約4mmずれるため、位置と角度を独立評価する方が公平）。
-
-### 3.5 枠内収まり率
-```
-carPoly  = corners(C,θc)（凸四角形）
-spotPoly = 枠矩形 W×L（白線の内側線を境界とする）
-insideRatio = area(clip(carPoly, spotPoly)) / (CAR_LENGTH*CAR_WIDTH)
-```
-- `clip` は Sutherland–Hodgman（凸×凸）、`area` は靴紐公式。
-- `lineTouch = insideRatio < 0.9999`（白線踏み）。
-
-### 3.6 ランク判定
-位置ランクと角度ランクを個別に求め、**低い方**を採用。その後、収まり率で上限をかける。
-
-| ランク | 位置ズレ | 角度ズレ | 表示 |
+| キー | 値 | 区分 | 説明 |
 |---|---|---|---|
-| **GOD** | ≤ 5 mm | ≤ 0.5° | `MILLI-PERFECT!!` |
-| S | ≤ 20 mm | ≤ 1.5° | `PERFECT` |
-| A | ≤ 50 mm | ≤ 3.0° | `GREAT` |
-| B | ≤ 150 mm | ≤ 6.0° | `GOOD` |
-| C | ≤ 300 mm | ≤ 10.0° | `OK` |
-| MISS | それ以外 | | `MISS` |
+| `CAR_LENGTH` / `CAR_WIDTH` / `WHEELBASE` | 4.2 / 1.8 / 2.6 m | 流用 | |
+| `MAX_SPEED_FWD` | 52 m/s | 変更（28→） | 基本上限 vBase（定常 ≈ 50 m/s = 180 km/h） |
+| `MAX_SPEED_ABS` | 75 m/s | 新規 | 絶対上限（270 km/h） |
+| `MAX_SPEED_REV` / `REVERSE_ACCEL` / `REVERSE_ENGAGE_DELAY` / `REVERSE_MAX_SLIDE` | 7 / 7 / 0.25 / 0.5 | 流用 | 壁際で止まった時の脱出用 |
+| `ENGINE_ACCEL` | 20 m/s² | 変更（14→） | |
+| `BRAKE_DECEL_HIGH` / `BRAKE_DECEL_LOW` / `BRAKE_ASSIST_SPEED` | 24 / 9 / 4 | HIGH のみ変更 | |
+| `ROLL_DRAG` | 0.4 m/s² | 変更 | |
+| `AIR_DRAG` | 0.0004 1/m | 変更 | 50 m/s で 1.0 m/s² |
+| `OVERSPEED_DECEL` | 6 m/s² | 新規 | 上限超過時の減速（アクセル有無に関係なく） |
+| `LOW_SPEED_FRICTION` | 3.0 | 流用 | |
+| `STEER_MAX_LOW` / `STEER_MAX_HIGH` | 32° / 6° | HIGH 変更 | |
+| `GRIP_LAT_ACCEL` | 16 m/s² | 新規 | グリップ旋回の横G上限 |
+| `YAW_RESPONSE_GRIP` | 10 1/s | 流用 | |
+| `LAT_GRIP` / `LAT_GRIP_LOWSPEED` | 12 / 20 1/s | 流用 | |
+| `LAT_DRIFT_EXIT` | 6 1/s | 新規 | ドリフト直後の横速度減衰（旧 `LAT_DRIFT` 置換） |
+| `GRIP_RECOVERY_TIME` | 0.25 s | 変更（0.35→） | |
+| `MAX_SLIP` | 50° | 変更 | グリップ時の安全クランプ |
+| `DRIFT_MIN_SPEED` | 15 m/s | 新規 | ドリフト開始に必要な速度 |
+| `DRIFT_EXIT_SPEED` | 11 m/s | 変更（3→） | これ未満で自動キャンセル |
+| `DRIFT_INPUT_BUFFER` | 0.12 s | 新規 | ボタン押下後、ステアを受け付ける猶予 |
+| `DRIFT_STEER_DEADZONE` | 0.2 | 新規 | 方向確定に必要な `abs(steer)` |
+| `DRIFT_ALAT_WIDE` / `DRIFT_ALAT_TIGHT` | 8 / 26 m/s² | 新規 | ドリフト中の横G（外ステア / 内ステア） |
+| `DRIFT_SLIP_WIDE` / `DRIFT_SLIP_TIGHT` | 14° / 34° | 新規 | ドリフト角の目標 |
+| `DRIFT_YAW_RESPONSE` | 9 1/s | 新規 | 車体向きの追従 |
+| `DRIFT_THRUST_SCALE` | 0.9 | 新規 | ドリフト中の駆動力倍率 |
+| `DRIFT_DRAG` | 1.5 m/s² | 新規 | ドリフト中の追加減速 |
+| `WALL_*` | 2.9 | 新規 | |
+| `TRAFFIC_*` | 4.7 | 新規 | |
+| `CONTACT_SPEED` | 1.5 m/s | 流用 | 接触としてカウントする最小衝突速度 |
 
-収まり率による上限:
-- `insideRatio < 0.9` → **MISS**
-- `0.9 ≤ insideRatio < 1.0`（白線踏み）→ 上限 **B**
-- 接触カウント ≥ 1 → 上限 **S**（GODは無接触のみ）
-- （v0.2）**`driftFinish == false`（ドリフトせずに普通に停車）→ 上限 A**（`RANK_CONFIG.noDriftCap`）。精度がどれだけ高くても S / GOD にならず、ヒットストップ演出（4.2/4.3）も発生しない。
+**削除**: `LAT_DRIFT` `LAT_HANDBRAKE` `HANDBRAKE_*`（7個） `SLIDE_DECEL` `SLIDE_BRAKE_DECEL` `DRIFT_STEER_GAIN` `DRIFT_ALIGN` `DRIFT_ENTER_SLIP` `DRIFT_ENTER_SPEED` `DRIFT_HANDBRAKE_SPEED` `DRIFT_EXIT_SLIP` `DRIFT_EXIT_TIME` `DRIFT_MOMENTUM_TRANSFER` `MAX_SLIP_HANDBRAKE` `YAW_RESPONSE_DRIFT` `COLLISION_RESTITUTION` `COLLISION_FRICTION`。
 
-> 調整目標: 熟練者で GOD 率 3〜5%、S 率 20% 程度（いずれもドリフト・フィニッシュ時）。Phase 4 のプレイテストで閾値を再調整（`src/config/ranks.ts`）。
-
-### 3.7 スコア計算
+### 3.3 グリップ走行（`stepCar`、非ドリフト時）
+旧 `stepCar` の構造（前後/横速度へ分解 → 前後 → ヨー → 新しい向きで再分解 → 横減衰 → 積分）を維持し、以下を変更する。
 ```
-posScore   = round(6000 * exp(-posErr_mm / 80))        // 5mm→5636, 20mm→4673, 50mm→3212
-angScore   = round(3000 * exp(-angleErr_deg / 3))      // 0.5°→2539, 3°→1104
-timeScore  = round(3000 * clamp((timeLimit - t) / (timeLimit - parTime), 0, 1))  // t≤par で満点
-driftBonus = driftFinish
-  ? round(1000                                              // 成立ボーナス
-        + 2000 * clamp((finish.maxDeg - 20) / (70 - 20))    // 停車直前ドリフトの最大角 20°→0 … 70°→2000
-        + 2000 * clamp((finish.entrySpeed - 8) / (20 - 8))) // そのドリフト開始時の速度 8 m/s→0 … 20 m/s→2000
-  : round(min(1000, driftTime_s * 250))                     // 不成立: 従来どおり（PLAYING中のドリフト累計時間）
-driftMult  = driftFinish ? 1.25 : 1                    // (v0.2) ドリフト駐車倍率
-insideFactor = insideRatio >= 1 ? 1 : insideRatio^4
-penalty    = contacts * 500 + pylons * 300
-godBonus   = rank == GOD ? 5000 : 0
-
-total = max(0, round((posScore + angScore + timeScore + driftBonus) * insideFactor * driftMult) + godBonus - penalty)
-MISS / FAIL の場合 total = 0
-```
-- 理論最大: (6000+3000+3000+5000)×1.25 + 5000 = **26250**（v0.1 は 18000）。
-- ドリフトなしの最大は A ランクの 6000+3000+3000+1000 = **13000**（GOD ボーナス・倍率なし）。
-- 係数はすべて `SCORE_CONFIG`（`finishBase / finishAngle* / finishSpeed* / finishMult`）。
-
-### 3.8 リアルタイム精度ゲージ（PLAYING中）
-- 枠中心までの距離 < 10m でゲージ表示。毎フレーム 3.2〜3.5 を計算（コストは数十flop）。
-- ゲージ色: 予測ランク（現在姿勢で止まった場合）に応じ MISS灰 / C白 / B水色 / A緑 / S橙 / GOD金。
-- 枠フレームの発光色も同じ色に同期。
-- （v0.2）予測ランクは「今止まった場合」の `driftFinish`（= `DRIFT READY` 表示中か）を含めて計算する（READY でなければ A まで）。
-
-### 3.9 ドリフト・フィニッシュ（v0.2 新設、`gameplay/DriftFinish.ts`）
-停車確定（1.4）の直前 **2.0 秒以内**に、次の両方を満たす**ひと続きのドリフト**があれば `driftFinish = true`（ドリフト駐車成立）とする。
-- 最大ドリフト角（|スリップ角 β| の最大）≥ **20°**
-- ドリフトが途切れずに **0.25 秒**以上続いている
-
-```
-DriftFinishTracker.update(dt, drifting, |β|deg, speed)   // 毎物理ステップ（衝突解決の後）
-  drifting が立ち上がった時刻 = 区間開始。その時の speed を entrySpeed として記録
-  区間中に (経過 ≥ minDurationSec && 区間の最大角 ≥ minAngleDeg) を満たす間、
-      qualLast = 現在時刻、qualMax = 区間の最大角、qualEntry = entrySpeed   // 最新の成立区間
-ready  = (現在時刻 - qualLast) ≤ windowSec                                     // HUD「DRIFT READY!」
-result = ready ? { ok: true, maxDeg: qualMax, entrySpeed: qualEntry } : { ok: false, 0, 0 }
-```
-- 設定は `DRIFT_FINISH_CONFIG = { windowSec: 2.0, minAngleDeg: 20, minDurationSec: 0.25 }`（`src/config/ranks.ts`、デバッグパネルで変更可）。
-- 「ドリフト中」は物理の `drifting` フラグ（2.3）。速度が 3 m/s 未満になるとドリフトは解除されるが、スライド停車の最後の部分はふつう 2.0 秒の窓に収まる。
-- 効果: ランク上限（3.6）、driftBonus と ×1.25（3.7）、HUD バッジ（7.1）、リザルト表示（7.2）。
-
----
-
-## 4. ヒットストップ・スローモーション・Juice 演出
-
-### 4.1 `TimeFx`（タイムスケール制御）
-`timeScale` は以下の要求の最小値を採用。各要求は**実時間**で管理。
-```
-hitStop(durationReal)                       // timeScale=0
-slowMo(scale, holdReal, easeOutReal)        // scale で hold、easeOutReal かけて 1.0 へ（easeInOutQuad）
-approachSlow(scale)                         // 毎フレーム要求（任意機能）
+vCap = MAX_SPEED_FWD·(1 + mods.capBonus)                     // mods は Boost（3.7）由来（env 込み）
+前後:
+  throttle > 0 かつ vF ≥ −0.5 かつ vF < vCap:  vF += ENGINE_ACCEL·(1 − (vF/vCap)²)·throttle·dt
+  mods.boostAccel > 0 かつ brake < 0.5:        vF += mods.boostAccel·(1 − clamp01(vF/vCap)²)·dt   // アクセル不要
+  ブレーキ・後退: 旧ロジック流用（サイドブレーキ分岐は削除）
+  vF = approachZero(vF, (ROLL_DRAG + AIR_DRAG·vF²)·dt)
+  vF > vCap なら vF = max(vCap, vF − OVERSPEED_DECEL·dt)
+  vF = min(vF, MAX_SPEED_ABS)
+ヨー:
+  δ   = steer·steerMaxRad(vF)                                  // 旧式流用（LOW→HIGH を速度で補間）
+  ωT  = −vF·tan δ / WHEELBASE
+  ωT  = clamp(ωT, −GRIP_LAT_ACCEL/max(abs(vF),1), +GRIP_LAT_ACCEL/max(abs(vF),1))   // 横G上限
+  yawRate += (ωT − yawRate)·(1 − exp(−YAW_RESPONSE_GRIP·dt))
+  低速の運動学的キャップ（旧式）を維持
+横:
+  gripBlend = min(1, gripBlend + dt/GRIP_RECOVERY_TIME)
+  μ   = lerp(LAT_DRIFT_EXIT, grip(speed), gripBlend)
+  vL2 = vL·exp(−μ·dt)
+  gripBlend < 1（ドリフト直後の復帰中）: vF = sign(vF)·sqrt(max(0, vF² + vL² − vL2²))   // 速さを保存して向きだけ揃える
+  ドリフト外の slip を MAX_SLIP でクランプ（速さ保存、旧式流用）
 ```
 
-### 4.2 GOD（≤5mm かつ ≤0.5° **かつドリフト・フィニッシュ**）タイムライン（実時間 t=0 が停車確定）
-> v0.2: GOD / S のヒットストップ演出は **`driftFinish == true` のときだけ**発生する。ドリフトなしの停車はランク上限 A（3.6）なので、4.3 の A/B/C 演出になる。
-| t (ms) | 出来事 |
-|---|---|
-| 0 | `hitStop(120)`。画面白フラッシュ（不透明度0.7→0、60ms）。**インパクトSE**（4.5参照）。シェイク trauma=0.6。枠フレームが金色に発光（emissive 3.0）、地面に金色リング衝撃波（半径0→6m、0.5s、実時間） |
-| 0〜120 | 完全静止（煙・スキッド・車両すべて停止）。シェイクのみ実時間で揺れる |
-| 120 | `slowMo(0.15, 1200, 400)` 開始。カメラを **ビューティーカメラ** へ 0.6s（easeInOutCubic）で遷移。ビネット（周辺減光 0→0.45）。BGM/エンジン音にローパス（cutoff 20kHz→800Hz） |
-| 150 | 「MILLI-PERFECT!!」スタンプ: scale 2.0→1.0（easeOutBack, 250ms）、回転-8°→0°。紙吹雪パーティクル（120個、金/白/黄） |
-| 300 | 位置ズレ数値カウントアップ「0.0 → 3.2 mm」（600ms）、角度表示 |
-| 400 | 「ピタッ」高音ピングSE（1760Hz） |
-| 1320 | timeScale 0.15→1.0（400ms） |
-| 1720 | ローパス解除、`RESULT` へ（リザルトパネルが下からスライドイン 300ms） |
-
-### 4.3 その他ランク
-| ランク | 演出 |
-|---|---|
-| S | `hitStop(60)`、trauma 0.35、橙フラッシュ（0.4）、インパクトSE（弱め、ゲイン0.6）、`SHOWCASE` 0.8s で寄りカメラ |
-| A/B/C | ヒットストップなし、停車チャイム、`SHOWCASE` 0.6s（ドリフトなしで上限 A に抑えられた停車もここ） |
-| MISS | 低いブザー、カメラは寄らず 0.6s 後リザルト |
-| FAIL | TIME UP: 画面彩度低下＋ブザー / COURSE OUT: 落下を俯瞰で見せる |
-
-### 4.4 接近スロー（任意機能・フラグ `approachSlowMo`、初期 ON）
-PLAYING 中、以下を満たす間 `approachSlow(0.6)`（0.2sで遷移）:
+### 3.4 ドリフト（ボタン式・横G指定型）
+**開始**
 ```
-speed < 4 m/s かつ brake>0
-予測停止点 P = C + velDir * (speed² / (2 * brakeDecel(vF)))
-P の posErr < 40mm かつ 予測 insideRatio ≥ 0.95
+pressed = drift && !driftHeld;  driftHeld = drift
+pressAge += dt;  pressed なら driftArm = DRIFT_INPUT_BUFFER, pressAge = 0
+!drifting かつ driftArm > 0:
+  driftArm −= dt
+  drift && speed ≥ DRIFT_MIN_SPEED && vF > 0 && abs(steer) ≥ DRIFT_STEER_DEADZONE なら
+     drifting = true; driftDir = sign(steer); driftTime = 0; driftArm = 0   // driftStart
 ```
-「来るぞ…」という溜めを作る。操作性を損なう場合は OFF。
+- ステアなしで押した場合は「ホップのみ」（見た目のホップだけ起き、ドリフトしない）。方向はドリフト終了まで固定（切り返しは一度離して押し直す）。
 
-### 4.5 スキッドマーク
-- 発生条件: `speed > 2` かつ（`|β| > 10°` or handbrake or `brake減速 > 15m/s²`）。
-- 後輪2本の接地点から、前回発生点と結ぶ帯（幅0.22m）を追加。y=0.01、`polygonOffset`。
-- `SkidMarks`: 単一 `BufferGeometry` のリングバッファ（最大 2000 セグメント）。強度で alpha 0.25〜0.6（頂点カラー）。リトライで count=0。
-- 判定後も残す（リザルトで走行ラインが見える）。
+**維持（毎ステップ）** — 速度ベクトルの向き φ を「横G」で回し、車体向き θ は φ に目標ドリフト角を足した値へ追従させる。これにより **アウトへの膨らみ量がステアだけで決まり、インを確実に攻められる**。
+```
+v  = speed;  φ = atan2(vx, vz)                      // 進行方向
+k  = clamp01((steer·driftDir + 1) / 2)              // 0=外ステア(ワイド) 0.5=ニュートラル 1=内ステア(タイト)
+aLat = lerp(DRIFT_ALAT_WIDE, DRIFT_ALAT_TIGHT, k)
+前後（進行方向に沿って）:
+  v < vCap なら v += ENGINE_ACCEL·DRIFT_THRUST_SCALE·(1 − (v/vCap)²)·throttle·dt
+  v += mods.boostAccel·(1 − clamp01(v/vCap)²)·dt
+  v −= (ROLL_DRAG + AIR_DRAG·v² + DRIFT_DRAG)·dt + brakeDecel(v)·brake·dt
+  v > vCap なら v = max(vCap, v − OVERSPEED_DECEL·dt)
+φ += −driftDir·aLat / max(v, DRIFT_MIN_SPEED)·dt    // 右(dir=+1)で φ 減少
+βT = −driftDir·lerp(DRIFT_SLIP_WIDE, DRIFT_SLIP_TIGHT, k)·DEG   // 右ドリフトで β<0（鼻先がイン側）
+Δθ = wrapPi(φ + βT − θ)·(1 − exp(−DRIFT_YAW_RESPONSE·dt))
+θ += Δθ;  yawRate = Δθ/dt
+(vx, vz) = v·(sin φ, cos φ);  slip = atan2(vL, vF)（新しい θ で再計算）;  driftTime += dt
+```
+- 規約確認: `θ = φ + β`。右ドリフトで `β < 0` → 鼻先が進行方向より右（イン側）。
 
-### 4.6 白煙パーティクル
-- `InstancedMesh`（低ポリ Icosahedron detail0、プール256）。ビルボード不要（ローポリ立体の煙で統一感）。
-- 発生率 `rate = 40/s * clamp((|β|-8°)/25°, 0, 1) * clamp(speed/10, 0, 1)`、handbrake時は+20/s。
-- 寿命 0.8〜1.4s、サイズ 0.4→1.6m（easeOut）、上昇 0.6 m/s、初速は車速×(-0.1)、色 #f4f4f4 → 不透明度 0.7→0。
-- ゲーム時間で更新（スロー中は漂う）。
+**終了**
 
-### 4.7 カメラシェイク
-- Trauma 方式: `offset = maxOffset * trauma² * noise(t*freq)`、`maxOffset=0.25m`、回転 `1.5°`、`freq=25Hz`、trauma は 1.5/s で減衰（実時間）。
-- 発生源: 衝突 +0.3、GOD 0.6、S 0.35、ドリフト中は微振動 `trauma = max(trauma, 0.08)`。
-
-### 4.8 サウンド（Web Audio、すべてプロシージャル）
-| SE | 生成方法 | トリガ |
+| 条件 | 理由 | ミニターボ |
 |---|---|---|
-| エンジン | sawtooth + square（+7cent デチューン）→ lowpass。`f = 55 + 220*(speed/MAX) + 30*throttle`。仮想ギア: speed 8/15/22 m/s で f を 0.65倍にジャンプ。cutoff = 400+2000*throttle。gain 0.08〜0.18 | 常時（PLAYING/READY） |
-| スキール | ホワイトノイズバッファ（ループ）→ bandpass 1200Hz Q1.5。`gain = clamp((|β|-8°)/30°) * min(1, speed/10) * 0.35` | ドリフト中 |
-| インパクト（GOD） | sine 55Hz→35Hz（0.4s 指数ピッチダウン）、attack 2ms / decay 0.6s、gain 0.9 ＋ ノイズクリック 20ms（highpass 2kHz） | 停車確定 t=0（実時間、timeScaleの影響を受けない） |
-| ピタッ | sine 1760Hz + 2640Hz、decay 1.2s | GOD t=400ms |
-| 停車チャイム | sine 880Hz 150ms | A/B/C |
-| ファンファーレ | triangle で C5-E5-G5-C6（各90ms）→ 和音0.8s。GOD は +1オクターブの装飾と1.6s | RESULT 表示時 |
-| カウントダウン | square 440Hz ×3（100ms）→ 880Hz（GO、250ms） | READY |
-| 衝突 | ノイズ → lowpass 300Hz、80ms | 接触 |
-| ブザー | square 110Hz 300ms | MISS/FAIL |
-- マスター: `masterGain → DynamicsCompressor → destination`。スロー中は `masterLowpass` の cutoff を下げ、エンジン周波数に `timeScale^0.5` を掛ける。
-- AudioContext は最初のキー入力で resume。
+| ドリフトボタンを離した | `release` | 段階 ≥1 なら発動 |
+| `speed < DRIFT_EXIT_SPEED` | `cancel` | 消失 |
+| 壁 `sev ≥ WALL_DRIFT_CANCEL_SEV` / 一般車 `sev ≥ TRAFFIC_DRIFT_CANCEL_SEV` | `cancel` | 消失 |
+- 終了ステップで `drifting=false, gripBlend=0, driftEnd=reason`（次ステップ開始時に `'none'` に戻す）。`endDrift` は drifting 中のみ有効（同ステップで release 済みなら衝突による cancel は無視）。以降 3.3 の復帰処理で速さを保ったまま向きが揃う（＝離した瞬間にイン側へ向かって加速する MK 的挙動）。
 
----
+### 3.5 旋回半径と速度の目安（テストの期待値にも使う）
 
-## 5. カメラ設計（`CameraRig`）
+| 速度 | グリップ（16 m/s²） | ドリフト ワイド（8） | ニュートラル（17） | タイト（26） |
+|---|---|---|---|---|
+| 30 m/s（108 km/h） | 56 m | 113 m | 53 m | 35 m |
+| 40 m/s（144 km/h） | 100 m | 200 m | 94 m | 62 m |
+| 50 m/s（180 km/h） | 156 m | 313 m | 147 m | 96 m |
+| 60 m/s（216 km/h） | 225 m | 450 m | 212 m | 138 m |
+- 定常最高速: アクセル全開 ≈ 50.1 m/s、ドリフト中 ≈ 47.8 m/s、ミニターボ Lv3 中 ≈ 61 m/s、ゲート中 ≈ 64 m/s。
+- 0→45 m/s ≈ 3.8 s。R=100 m 以下のカーブは全開グリップでは曲がれず、ドリフト（タイト）か減速が必要 → ドリフトを使う理由。
 
-### 5.1 共通
-- 補間は `k = 1 - exp(-rate * realDt)`（フレームレート非依存）。
-- 各モードは「目標 position / lookAt / fov」を出力し、モード間はブレンド重み `w` でミックス。
+### 3.6 ミニターボ・チャージ（`gameplay/MiniTurbo.ts`）
+```
+毎ステップ（drifting 中）:
+  a   = clamp01((abs(slipDeg) − CHARGE_ANGLE_FROM) / (CHARGE_ANGLE_TO − CHARGE_ANGLE_FROM))
+  sp  = lerp(0.5, 1.0, clamp01((v − CHARGE_SPEED_FROM) / (CHARGE_SPEED_TO − CHARGE_SPEED_FROM)))
+  rate = (CHARGE_RATE_BASE + CHARGE_RATE_ANGLE·a)·sp·(scraping ? CHARGE_SCRAPE_MULT : 1)
+  C   = min(C + rate·dt, LV3_THRESHOLD)
+  level = C ≥ LV3 ? 3 : C ≥ LV2 ? 2 : C ≥ LV1 ? 1 : 0     // 上がった瞬間 driftLevel 発行
+driftEnd == 'release' かつ level ≥ 1:  boost.apply(MT[level]) → driftEnd(release, level)、C=0
+driftEnd == 'cancel':                    C=0（driftEnd(cancel)、小さな煙と「ぷしゅ」音）
+ニアミス（ドリフト中）:                  C += NEAR_MISS_DRIFT_CHARGE（4.6）
+```
 
-### 5.2 チェイス（通常走行）
+| パラメータ（`config/boost.ts`） | 値 |
+|---|---|
+| `CHARGE_RATE_BASE` / `CHARGE_RATE_ANGLE` | 0.6 / 0.9 per s |
+| `CHARGE_ANGLE_FROM` / `CHARGE_ANGLE_TO` | 12° / 32° |
+| `CHARGE_SPEED_FROM` / `CHARGE_SPEED_TO` | 15 / 40 m/s |
+| `CHARGE_SCRAPE_MULT` | 0.5 |
+| `LV1_THRESHOLD` / `LV2_THRESHOLD` / `LV3_THRESHOLD` | 1.0 / 2.1 / 3.4 |
+
+段階到達時間の目安（v ≥ 40 m/s、ドリフト角が目標に収束後）:
+
+| ステア | ドリフト角 | rate | Lv1（青） | Lv2（橙） | Lv3（紫） |
+|---|---|---|---|---|---|
+| 外（k=0） | 14° | 0.69/s | 1.45 s | 3.04 s | 4.93 s |
+| ニュートラル（k=0.5） | 24° | 1.14/s | 0.88 s | 1.84 s | 2.98 s |
+| 内（k=1） | 34° | 1.50/s | 0.67 s | 1.40 s | 2.27 s |
+- 直線での小刻みドリフト（スネーク）は、外ステアだと Lv1 前に壁へ寄り、内ステアは向きが 30° 以上ずれるため実利が小さい。プレイテストで強すぎれば `CHARGE_RATE_BASE` を下げる。
+
+### 3.7 ブースト（`gameplay/Boost.ts`）
+**ソース表**
+
+| source | 名称（ポップアップ） | 瞬間加速 dv | 持続 | capBonus | accel |
+|---|---|---|---|---|---|
+| `mt1` | MINI TURBO（青） | +2.5 m/s | 0.7 s | 0.08 | 12 m/s² |
+| `mt2` | SUPER TURBO（橙） | +4.0 m/s | 1.2 s | 0.14 | 16 m/s² |
+| `mt3` | ULTRA TURBO（紫） | +6.0 m/s | 1.8 s | 0.20 | 20 m/s² |
+| `gate` | BOOST! | +6.0 m/s | 1.5 s | 0.28 | 24 m/s² |
+| `nearMiss`（near） | NEAR MISS! | +1.5 m/s | 0.6 s | 0.06 | 8 m/s² |
+| `nearMiss`（close） | CLOSE CALL!! | +2.5 m/s | 0.9 s | 0.10 | 10 m/s² |
+
+**合成ルール**（加算で青天井にならないこと）
+```
+apply(src):
+  addSpeed(car, src.dv·mult)                  // 進行方向（ドリフト中は速度ベクトル方向）に加算、MAX_SPEED_ABS でクランプ
+  if !active || src.capBonus ≥ capBonus: capBonus = src.capBonus; accel = src.accel
+  remaining = min(BOOST_MAX_TIME, max(remaining, src.duration·mult))
+  boost イベント発行
+nearMiss(tier, mult):
+  active なら remaining = min(BOOST_MAX_TIME, remaining + EXTEND[tier]·mult); addSpeed(dv·mult)
+  そうでなければ apply(NEARMISS[tier], mult)
+update(dt): remaining = max(0, remaining − dt)
+env = remaining ≥ BOOST_FADE ? 1 : remaining / BOOST_FADE        // 最後の 0.35 s で線形フェード
+mods: capBonus·env, accel·env
+```
+
 | パラメータ | 値 |
 |---|---|
-| 車両ローカルオフセット | (0, 3.2, -6.5) ※後方6.5m・高さ3.2m |
-| 注視点 | 車両中心 + forward×4.0 + (0,0.8,0) |
-| 位置追従 rate | 6 /s |
-| カメラヨー | `camYaw → lerpAngle(θ, velDir, 0.35)` へ rate 8 /s で接近 |
-| FOV | `62 + 12 * (speed/MAX_SPEED_FWD)` → 62°〜74° |
-
-### 5.3 ドリフト時（チェイスの補正）
-- カメラヨー追従 rate を 8 → **3.5 /s** に落とす（遠心力で遅れて回り込む感覚）。
-- （v0.2）**スライド追従**: 車体の向きと進行方向のなす角を `travelAngle` とする。`slide = clamp(travelAngle / 60°)` に応じて、カメラヨーの進行方向ブレンドを 0.35 → **0.85**、注視方向を「車首方向」→「カメラヨー方向」へ寄せる（`CAMERA.chase.slideVelocityBlend / slideSlip`）。90° 振って横滑りしているあいだも、滑っていく先（駐車の隙間）が画面中央に見える。速度 2 m/s 未満とバック中は、ブレンドと進行方向を保持する（止まり際にカメラが振り戻らない）。
-- 横オフセット: `lateral = -sin(β) * 0.8 m`（滑っている外側へずらし、ドリフト角を見せる）。
-- FOV +4°、ロール `β * 0.05`（最大 3°）。
-- グリップ復帰時は 0.35s かけて通常値へ。
-
-### 5.4 接近カメラ（枠に近づいたとき）
-- 条件: 枠中心までの距離 `dist < 12m` かつ `speed < 10 m/s`。
-- 重み `w = smoothstep(12, 4, dist)`。
-- 目標: 車両ローカル (0, 7.0, -7.0)、注視点は「車両中心と枠中心の中点」、FOV 55°。
-- 狙い: ズレが真上寄りから視認でき、停止位置の微妙な差が分かる。
-
-### 5.5 ビューティーカメラ（GOD / S 停車演出）
-- 位置: 枠ローカル座標 `(-3.5, 4.5, -3.0)`（斜め後方上）を基準に、毎秒 6° で枠中心周りを周回。
-- 注視点: 車両中心 + (0, 0.5, 0)、FOV 35°。
-- 遷移: 0.6s easeInOutCubic（実時間）。
-
-### 5.6 リザルトカメラ
-- 枠中心の真上 12m からわずかに傾けた俯瞰（pitch 80°）、FOV 40°。枠と車体輪郭のズレを可視化する補助線（4隅のズレ線、赤）を表示。
-
-### 5.7 READY / リトライ時
-- チェイス目標位置へ**スナップ**（補間なし）。
+| `BOOST_MAX_TIME` | 3.0 s |
+| `BOOST_FADE` | 0.35 s |
+| `EXTEND.near` / `EXTEND.close` | +0.35 s / +0.6 s |
+- 上限を超えた分は `OVERSPEED_DECEL`（6 m/s²）でなめらかに戻る（62→50 m/s で約 2 s）＝ブースト後も余韻が残る。
 
 ---
 
-## 6. ステージ設計（初期5ステージ）
+## 4. トラフィック（一般車）・ニアミス・接触
 
-### 6.1 データ形式（`src/stages/StageTypes.ts`）
+### 4.1 車種
+
+| type | 寸法 L×W×H | 表示 | 備考 |
+|---|---|---|---|
+| `sedan` | 4.4×1.8×1.4 m | `proceduralCar` の塗装違い | 既定 |
+| `van` | 4.8×1.95×1.9 m | `proceduralCar` を縦に伸ばした派生（屋根を高く） | 非トラックの 25% |
+| `truck` | 8.5×2.4×3.2 m | 新規 `proceduralTruck`（キャブ＋荷台箱） | 車線ごとの比率 |
+- 塗装は `PALETTE.trafficPaints`（白・銀・紺・黒・ベージュ・くすんだ緑）。プレイヤーの赤が最も目立つこと。
+- 衝突箱 = L×W の OBB。
+
+### 4.2 決定論的スケジュール生成（`gameplay/Traffic.ts: generateTraffic`）
+コースの `TrafficDef`:
 ```ts
-interface StageDef {
-  id: string; name: string;
-  timeLimit: number; parTime: number;
-  start: { x: number; z: number; heading: number; speed: number }; // ローリングスタート
-  spot: { x: number; z: number; heading: number; width: number; length: number; allowReverse: boolean };
-  floor: { kind: 'ground' | 'rooftop'; polygon?: [number, number][]; height?: number };
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  roads: RoadDef[];          // 矩形道路・交差点・横断歩道
-  obstacles: ObstacleDef[];  // 'wall' | 'building' | 'parkedCar' | 'pylon' | 'planter' | 'guardrail'
-  guides?: GuideDef[];       // (v0.2) 路面の目安ペイント（6.4）
-  decor: { seed: number; trees: number; buildings: 'auto' | BuildingDef[] };
+interface LaneStream { lane: number; speed: number; meet: [number, number]; truckRatio: number }
+interface TrafficDef {
+  seed: number;
+  streams: LaneStream[];               // 車線ごとの流れ（同一車線は同一速度 → 追突しない）
+  laneChangeProb: number;              // 1 台あたり
+  handPlaced?: TrafficCarDef[];        // 手置き（ゲート前に遅いトラックを置く等）
 }
-// (v0.2) heading = 矢印の向き（dashLine は heading に直交して引く）。width = heading に直交方向、length = heading 方向
-interface GuideDef { kind: 'chevrons' | 'dashLine'; x: number; z: number; heading: number;
-  width: number; length: number; count?: number }
+interface TrafficCarDef { id: number; type: 'sedan'|'van'|'truck'; lane: number; s0: number; v: number;
+  change?: { t: number; toLane: number; dur: number } }
 ```
-※座標は start 位置を原点付近に置き、進行方向 +Z。heading の単位は rad。
+- **「出会い間隔」での指定**: 基準プレイヤー速度 `V_REF = 46 m/s` で走ったときに、その車線の車と `meet` m ごとに出会うように配置する。
+  - 実車間 `gap = U(meet[0], meet[1])·(1 − v/V_REF)`（`U` はシード乱数）、ただし `gap ≥ TRAFFIC_MIN_GAP (28 m)`。
+  - 配置範囲 `s0 ∈ [startS + SAFE_AHEAD, sEndRef]`、`sEndRef = goal·(1 − v/V_REF) + 60`（基準プレイヤーがゴールまでに出会う最後の車まで）。lap は `goal = L`、`s0` は巡回。
+  - lap のみ、スタート直後に後ろから追突されないよう `s0 ∈ [L − SAFE_BEHIND, L)` には置かない。
+- **車線変更**: 各車 `laneChangeProb` の確率。基準遭遇時刻 `t_meet = (s0 − startS)/(V_REF − v)` に対し `t = t_meet − U(1.5, 3.0)`、`toLane` は隣接する基本車線、`dur = 2.5 s`。開始 1.0 s 前からウインカー点滅（表示のみ、2 Hz）。速度は変えない。
+- **生成時検証**（決定論的に修正）: `t ∈ [0, timeLimit]` を 0.1 s 刻みで評価し、
+  1. 同一車線（車線変更中は両車線を占有とみなす）で前後の車間が `TRAFFIC_MIN_GAP` 未満になる車線変更は **取り消す**。
+  2. ある時刻にある車の前後 `WALL_WINDOW (12 m)` 以内に **全車線が埋まる** なら、その中で `id` が最大の車を **削除**。
+  3. `t ∈ [0, 5]` にスタート位置の前後 120 m に入る車は削除。
+- 同じ `seed` と同じコースなら完全に同じ配置（テストで検証）。
 
-### 6.2 ステージ一覧
+| パラメータ（`config/traffic.ts`） | 値 |
+|---|---|
+| `V_REF` | 46 m/s |
+| `TRAFFIC_MIN_GAP` | 28 m |
+| `SAFE_AHEAD` / `SAFE_BEHIND` | 120 m / 150 m |
+| `WALL_WINDOW` | 12 m |
+| `LANE_CHANGE_DUR` | 2.5 s |
+| `BLINK_LEAD` / `BLINK_HZ` | 1.0 s / 2 Hz |
+| `VIEW_AHEAD` / `VIEW_BEHIND` | 450 m / 80 m |
 
-| # | 名前 | 枠 | 時間制限 / パー | 初速 | 学習要素 |
-|---|---|---|---|---|---|
-| 1 | **T字路・横滑り縦列**（v0.2） | T字路の向こう側、前後に車が詰まった縦列の隙間 3.0×6.5（±90°、バック可） | 15s / 6s | 18 m/s | 高速進入 → Space＋ステアで90°振る → 横滑りでピタッと止める（ドリフト駐車の基本） |
-| 2 | 交差点ドリフト縦列 | 右折直後の縦列 2.3×6.0 | 16s / 9s | 14 m/s | ドリフトで曲がり→縦列枠へ流し込み |
-| 3 | 直角スライド・ショップ前 | 道路脇の直角駐車 2.5×5.0（バック可） | 14s / 7s | 14 m/s | サイドブレーキで90°向き変え |
-| 4 | S字クランク狭小枠 | コーナー立ち上がり直後 2.1×4.6 | 18s / 11s | 12 m/s | 切り返しドリフト、狭い枠 |
-| 5 | 屋上パーキング | 屋上端・柵なし側を向く 2.4×5.0 | 20s / 12s | 13 m/s | 180°ターン、オーバーラン＝落下 |
+### 4.3 位置の計算（`TrafficSim`）
+```
+s_j(t)  = s0 + v·t + sb_j                       // lap は mod L
+d_j(t)  = lerp(laneCenter(from), laneCenter(to), smoothstep((t − t_c)/dur)) + db_j
+heading = ψ(s_j) + atan2(dd/dt, v)
+押され量（接触時のみ変化、固定ステップで積分）:
+  vb_s ← vb_s·exp(−dt/TRAFFIC_BUMP_TAU);  sb += vb_s·dt
+  vb_d ← vb_d·exp(−dt/TRAFFIC_BUMP_TAU);  db += vb_d·dt;  abs(db) ≤ TRAFFIC_BUMP_MAX_LAT（超えたら vb_d=0）
+  db  ← db·exp(−dt/TRAFFIC_RETURN_TAU)          // 自車線へ戻る
+```
+- open コースで `s_j > L + 50` または `< −50` は非表示・非判定。
+- `nearby(sU, range, out)`: `abs(Δs) < range` の車を返す（s0 昇順の配列を車線ごとに保持し、二分探索で候補を絞る）。
+- 描画: `[sU − VIEW_BEHIND, sU + VIEW_AHEAD]` の車だけ表示（モデルはプールから割当て）。
 
-### 6.3 各ステージ詳細
+### 4.4 ニアミス判定（`gameplay/NearMiss.ts`）
+```
+各候補車 j（abs(Δs) < 40 m）について、Δs = s_j − sU_player（lap は折り返し）、Δd = d_j − d_player
+zone = (CAR_LENGTH + L_j)/2 + NEAR_MISS_LONG_MARGIN
+状態 'ahead'  : Δs > zone。Δs ≤ zone になったら 'overlap' へ（minGap=∞, touched=false）
+状態 'overlap': gap = abs(Δd) − e_d − W_j/2（e_d は 2.9 の車体半幅）; minGap = min(minGap, gap)
+               j と接触したら touched = true
+               Δs < −zone になったら判定して 'done'
+               Δs > zone に戻ったら（抜き返された）'ahead' に戻す（判定なし）
+状態 'done'   : Δs > zone + NEAR_MISS_REARM のとき 'ahead' に戻す
+判定: !touched かつ minGap ≤ NEAR_MISS_GAP かつ v ≥ NEAR_MISS_MIN_SPEED かつ (v_track − v_j) ≥ NEAR_MISS_MIN_REL
+  tier = minGap ≤ NEAR_MISS_CLOSE_GAP ? 'close' : 'near'
+  combo = (t − lastNearMiss ≤ NEAR_MISS_COMBO_WINDOW) ? combo + 1 : 1
+  mult  = min(NEAR_MISS_COMBO_MAX_MULT, 1 + NEAR_MISS_COMBO_STEP·(combo − 1))
+  boost.nearMiss(tier, mult);  drifting なら miniTurbo.addCharge(NEAR_MISS_DRIFT_CHARGE)
+  nearMiss(tier, combo, side = sign(Δd), carId) を発行
+```
 
-**Stage 1: T字路・横滑り縦列**（v0.2 で「ストレート一発停め」から差し替え。旧版はまっすぐ進んでブレーキで止めるだけで、ドリフトが不要だった）
-- 進入路A: 幅10m、x=-5〜5、z=-10〜47。交差点部（intersection）z=47〜50。突き当たりは横道B（heading π/2、z=50〜60、x=-45〜45）とのT字路。横断歩道 z=14。
-- 枠: 中心 (0, 58.2)、heading +π/2、**幅3.0（Z方向）×長さ6.5（X方向）**、`allowReverse=true`（左右どちらへ振っても可）。進入路の正面、横道Bの奥側の路肩（縁石 z=60）に沿った縦列駐車の隙間。
-- 縦列の駐車車両（向き ±π/2）: x=±5.55（バンパー |x|=3.45 ＝枠線のすぐ外）、x=±13.3。ダミー枠 x=±6.65、±13.3（開いた側が目標枠を向く）。
-- スタート: (1.4, 0)、heading 0、**18 m/s**（左車線を高速進入）。
-- **想定ルート**: アクセルを離して流す → 黄色の破線 z=45 で **Space＋→** → 約 0.55s で約90°振る → Space を押したまま約13m 横滑り → 隙間で静止。速すぎたらフットブレーキでスライドを縮める。
-- **グリップでは決まらない**: 最小回転半径（約4.2〜4.5m）のため、低速のフルロックでは前後の車に当たるか、枠中心から約1m以上ずれる（MISS）。そもそもドリフトなしは上限 A。`tests/stage01.test.ts` で「ガイド通りの入力でドリフト駐車が成立する」「グリップで入るどの走り方でも、接触なしで C 以上にはならない」を確認している。
-- 路面ペイント（6.4）: 左車線 x=1.4 に前向きシェブロン×4（z=29〜43）→ 横断する黄色破線 z=45（ここで Space＋→）→ 右（-X）向きシェブロン×3（z≈46.4）。破線の位置は、スタート速度のまま流してきた場合に合わせてある。
+| パラメータ（`config/boost.ts`） | 値 |
+|---|---|
+| `NEAR_MISS_GAP` / `NEAR_MISS_CLOSE_GAP` | 1.2 m / 0.5 m |
+| `NEAR_MISS_LONG_MARGIN` | 1.0 m |
+| `NEAR_MISS_MIN_SPEED` / `NEAR_MISS_MIN_REL` | 25 m/s / 6 m/s |
+| `NEAR_MISS_COMBO_WINDOW` | 2.5 s |
+| `NEAR_MISS_COMBO_STEP` / `NEAR_MISS_COMBO_MAX_MULT` | 0.25 / 2.0 |
+| `NEAR_MISS_DRIFT_CHARGE` | 0.4 |
+| `NEAR_MISS_REARM` | 8 m |
+- 2 台の間を同時に抜けると 2 回発生する（コンボ ×2）。SE の多重再生は 0.08 s 以内をまとめる（7章）。
+- ドリフト角が大きいほど `e_d` が大きくなり、同じ横位置でもニアミスになりやすい（ドリフトですり抜けると気持ちいい）。
 
-**Stage 2: 交差点ドリフト縦列**
-- 道路A: x=-5〜5、z=-10〜65。交差点中心 (0, 60)、10×10。道路B: z=55〜65、x=-80〜5（右折で -X 方向へ）。
-- 枠: 中心 (-35, 56.15)、heading -π/2、幅2.3×長さ6.0（道路Bの右側＝-Z側の路肩）。
-- 前後の駐車車両: (-27.5, 56.15)、(-42.5, 56.15)。交差点角に建物（ショートカット防止の壁）。
-- 交差点に横断歩道4本。
+### 4.5 接触応答（`physics/Collision.ts: collideCarMoving`）
+```
+候補: abs(Δs) < 15 m の一般車（OBB + 速度 vt_j = t(s_j)·v_j + n(s_j)·dd/dt + 押され速度）
+c = obbContact(playerBox, box_j)（流用 SAT）。なければ次へ
+押し出し: (x, z) += c.n·c.depth                      // n は j → player
+vn = (vp − vt_j)·n。vn ≥ 0 なら次へ
+impact = −vn
+ignore_j > 0 または impact < CONTACT_SPEED:
+   vp −= n·vn                                          // めり込み方向の相対速度だけ消す（罰なし）
+   次へ
+本接触:
+   sev = clamp01(impact / TRAFFIC_FULL_IMPACT)
+   J   = (1 + TRAFFIC_RESTITUTION)·impact               // 相対法線速度の総変化量
+   dT  = min(J·TRAFFIC_SHARE, TRAFFIC_BUMP_MAX_DV)      // 一般車が受ける分（押され速度へ。法線の縦/横成分に分配）
+   dP  = J − dT                                         // プレイヤーが受ける分 → 分離が保証される
+   vp += n·dP
+   接線相対速度 ×(1 − TRAFFIC_FRICTION·sev)
+   vp += n(s)·side·TRAFFIC_SIDE_KICK·sev                // side = sign(d_player − d_j)、0 ならステア方向
+   yawRate += side·TRAFFIC_YAW_KICK·sev
+   ignore_j = TRAFFIC_IGNORE_TIME
+   contact(kind:'traffic', sev, 接触点 = player中心 − n·(車体の n 方向半幅))
+   sev ≥ TRAFFIC_DRIFT_CANCEL_SEV ならドリフト cancel
+```
 
-**Stage 3: 直角スライド・ショップ前**
-- 道路: x=-6〜6、z=-10〜80。左側（+X）に直角駐車枠列 x=6〜11、z=40/42.5/45/47.5/50（各幅2.5）。
-- 目標枠: 中心 (8.5, 45)、heading +π/2（頭から）、allowReverse=true。
-- z=42.5 と 47.5 に駐車車両。x=11.5 にショップの壁。対向側に歩道と木。
-
-**Stage 4: S字クランク狭小枠**
-- 中心線: (0,0)→(0,28)→左カーブ→(10,45)→右カーブ→(12,58)→直進。
-- パイロンゲート（幅5m）: G1 (0,30)、G2 (8,45)、G3 (12,58)。パイロンは接触で減点。
-- 枠: 中心 (12, 70)、heading 0、**2.1×4.6**（左右余裕 15cm／前後 20cm）。両脇にプランター（壁 OBB）が枠線外 0.3m。
-
-**Stage 5: 屋上パーキング**
-- フロア: 高さ 20m、多角形 x=-20〜20、z=-10〜50。地上には縮小した街並み（遠景、衝突なし）。
-- ガードレール: x=±20 の z=-10〜40、z=-10 側。**z=40〜50 の両端と z=50 辺は柵なし**（180°ターン失敗＝落下）。
-- 柱（OBB 0.8×0.8）を 10m 間隔で配置。
-- 枠: 中心 (-17.4, 12)、heading -π/2（屋上の柵なし端 x=-20 方向を向く頭入れ）。その区間（z=8〜16）のみ柵なし→行き過ぎると落下。
-- 想定ルート: 直進→奥で 180° ドリフトターン→戻りながら左へ流し込み。
-
-### 6.4 共通の見た目要素
-- アスファルト `#4a4e5a`、白線 `#f5f5f0`（幅0.15m）、横断歩道（0.5m 幅ストライプ×8、Instanced）、歩道タイル `#d9cfc0`/`#cfc4b3` の市松（1m グリッド、Instanced or 頂点カラー）。
-- （v0.2）**ドリフト目安ペイント**（`render/builders/GuidePaint.ts`、黄 `#ffc21a`、1メッシュに結合）: `chevrons` は「^」形の矢印を `count` 個（腕の太さ 0.32m）、`dashLine` は heading に直交する破線（0.9m 描いて 0.55m 空ける）。初めてでも「ここでサイドを引いて、こっちへ振る」と分かるようにする。交差点部（intersection）の矩形内には白線を引かない（T字路の口を横切る線を出さない）。
-- 木: 幹 Cylinder(6面) `#8b5a3c` + 葉 Icosahedron(detail0) or Cone(6面) `#5cbf6a`/`#3fa35a`。ランダム回転・スケール 0.8〜1.3（seed 固定）。
-- 建物: Box + 窓帯（頂点カラーの帯 or 小さな Box の Instanced）。パステル `#f2a65a #7fc8f8 #ffd166 #ef8a8a #a0d995`。屋上に室外機 Box。
-- 空: 背景グラデーション（`scene.background` に縦グラデの CanvasTexture `#8ecdf7`→`#e8f6ff`）、Fog（near 60, far 180）。
-- ライト: HemisphereLight（空 `#ffffff` / 地 `#b0a48c`, 0.9）+ DirectionalLight（0.9、影 2048、カメラ追従の影範囲 40×40m）。
-- マテリアル: `MeshLambertMaterial({ flatShading: true })` を基本（軽量）。発光要素のみ `MeshBasicMaterial`。
-- **目標マーカー**: 黄 `#ffd400` の Octahedron（半径0.8、Y方向に1.4倍）＋下向き Cone 矢印。枠上空 y=4.0、90°/s 回転、±0.3m を 1Hz で上下。車両が 6m 以内で不透明度→0.2（視界を遮らない）。
-- **枠フレーム**: 4本の細い Box（幅0.15、高さ0.02）を `MeshBasicMaterial` で発光、1.2Hz で明滅（輝度 0.7〜1.0）、色はリアルタイム予測ランク色。
-- 描画コスト目標: ドローコール ≤ 200、三角形 ≤ 150k。
+| パラメータ（`config/tuning.ts`） | 値 |
+|---|---|
+| `TRAFFIC_RESTITUTION` | 0.1 |
+| `TRAFFIC_SHARE` | 0.5 |
+| `TRAFFIC_BUMP_MAX_DV` | 14 m/s |
+| `TRAFFIC_BUMP_TAU` / `TRAFFIC_RETURN_TAU` | 0.6 s / 2.0 s |
+| `TRAFFIC_BUMP_MAX_LAT` | 1.0 m |
+| `TRAFFIC_FRICTION` | 0.15 |
+| `TRAFFIC_FULL_IMPACT` | 15 m/s |
+| `TRAFFIC_SIDE_KICK` | 3 m/s |
+| `TRAFFIC_YAW_KICK` | 0.8 rad/s |
+| `TRAFFIC_IGNORE_TIME` | 0.4 s |
+| `TRAFFIC_DRIFT_CANCEL_SEV` | 0.35 |
+- 目安: 50 m/s で 24 m/s の車に追突 → `impact 26, J 28.6, dT 14, dP 14.6` → プレイヤー **約 35 m/s**（停止しない）、一般車は前へ約 8 m 押し出されて元の速度へ戻る。横からの擦り（横 3 m/s）なら前後速度の損失は 1 m/s 未満。
+- 押され量は同一入力なら決定論的。ゴーストは一般車と干渉しない。
 
 ---
 
-## 7. UI / HUD 設計
+## 5. 加速ゲート・チェックポイント・計測・ゴースト・保存
 
-### 7.1 HUD（PLAYING）
-```
-┌───────────────────────────────────────────────┐
-│ STAGE 2  交差点ドリフト縦列        ⏱ 07.42 / 16.00 │  ← 上部中央: 経過時間（残り3sで赤点滅）
-│                                     BEST 8.91 │
-│              ⟪ DRIFT READY! ⟫                 │  ← (v0.2) ドリフト・フィニッシュ条件成立中だけ表示
-│                                               │
-│                 [ 精度ゲージ ]                 │  ← 枠まで10m以内で中央下に出現
-│         ±  23.4 mm   ∠ 1.82°   IN 100%        │
-│         ■■■■■■■□□□  予測: A                    │
-│                                               │
-│ (ドリフト角メーター)                  [ 87 km/h ] │
-│   ◜ 34° ◝  DRIFT x1.8s                         │
-└───────────────────────────────────────────────┘
-```
-- タイマー: `ss.cc` 形式、等幅フォント。
-- スピード: km/h 整数（`speed*3.6`）。
-- ドリフト角: 半円メーター（0〜70°）、ドリフト中は数値が橙で拡大、累計ドリフト時間表示。
-- 精度ゲージ: 位置ズレ（<1000mm は `xx.x mm`、以上は `x.xx m`）、角度ズレ（0.01°）、収まり率、予測ランク色バー。右側に**ミニ俯瞰図**（枠矩形と車体輪郭を 1:50 で描画した 120×120px の SVG、ズレを誇張表示×5 のトグルあり）。
-- 停止したが insideRatio<0.5 のとき「枠に半分以上入れて停車！」ヒント。
-- （v0.2）**`DRIFT READY!` バッジ**: `DriftFinishTracker.ready`（3.9）の間だけ、タイマーの下中央に表示する。登場時に 1.6→1.0 倍でポップ。背景は青→シアン→金→橙のグラデーションが流れ、外側の発光が青↔金で脈動する（CSS アニメーション）。「このまま枠へ滑り込めば S/GOD が狙える」とひと目で分かるようにするのが目的。条件が切れたら消える。
+### 5.1 加速ゲート（`gameplay/Gates.ts`）
+- 形状: 路面のブーストパッド（長さ `GATE_LENGTH = 6 m`、幅 = `lanes × LANE_WIDTH − 0.4 m`）＋頭上のネオンアーチ（見た目のみ、衝突なし）。
+- 判定: プレイヤー中心が `s ∈ [s_g − 3, s_g + 3]` かつ `d ∈ [d_g − w/2, d_g + w/2]` に入ったステップで発動（`d_g` は覆う車線の中心）。75 m/s でも 1 ステップ 0.63 m なので取りこぼさない。ゲートごとに 1 走行 1 回（lap は 1 周 = 1 回）。
+- 効果: `boost.apply(GATE)`（3.7）。
+- 配置原則（コースデータ作成時のルール）:
+  1. **カーブ出口のイン側**の車線（右カーブなら右端車線）。インを攻めたドリフト → 解放ミニターボ → ゲートの連鎖を狙わせる。
+  2. **遅い一般車が流れる車線**（左端車線）上。リスクとリターンの駆け引き。
+  3. 各コースに 1 つは直線の中央車線に置く（入門用）。
+  4. 連続するゲート同士は 150 m 以上離す。
 
-### 7.2 リザルト画面
-```
-        ★ MILLI-PERFECT!! ★          （ランクスタンプ）
-   [ DRIFT FINISH ×1.25  最大 72° / 進入 65 km/h ]   ← (v0.2) 青→金の帯
-   位置ズレ      3.2 mm   （前後 +2.1 / 左右 -2.4 mm）
-   角度ズレ      0.12°
-   4隅ズレ      FL 4.1  FR 3.0  RL 5.2  RR 2.8 mm
-   収まり率      100.0 %
-   タイム        5.84 s  (PAR 6.00)
-   ─────────────────────
-   精度   5,636 + 2,880
-   タイム 3,000   ドリフト 4,667   ドリフト駐車 ×1.25   GOD +5,000   接触 -0
-   SCORE  25,229      NEW RECORD!
-   BEST   ズレ 3.2mm / タイム 5.84s / スコア 25,229
+### 5.2 計測・チェックポイント・ゴール（`gameplay/Timing.ts` / `RunSession.ts`）
+- タイマー `t` は PLAYING の固定ステップごとに `dt` 加算（ゲーム時間）。
+- 通過時刻はサブステップ補間: `t_cross = t_prev + dt·(s_line − sU_prev)/(sU − sU_prev)`（`sU_prev < s_line ≤ sU` のとき）。チェックポイントは順番どおりにのみ有効。
+- ゴール: sprint は `goalS`、lap は `L`（`startS = 0`）を `sU` が超えた時刻。
+- 内部は ms 整数 `Math.round(t·1000)` で保存・比較（NEW RECORD は `time_ms < best_ms`）。
+- `RunSession`: `elapsed, splits_ms[], cpIndex, finished, dnf, maxSpeed, driftCount, mtCount[3], nearMissCount, maxCombo, gatesHit, contactsTraffic, contactsWall, wrongWayTime`。
 
-   [R] リトライ   [Enter] 次のステージ   [Esc] タイトル
-```
-- （v0.2）ドリフトせずに停車した場合は、帯の代わりに **`NO DRIFT（ドリフト駐車でS/GOD解放！）`**（橙の枠付き）を表示する。このときランクは A が上限（3.6）。
-- 数値は 300ms ずつ順番にカウントアップ表示（Enter で即全表示）。
-- 自己ベスト更新項目は金色＋「NEW」。
-- 背景は 5.6 のリザルトカメラ映像（4隅のズレ線付き）。
+### 5.3 区間差分
+- 比較対象: **PB 走行のスプリット** `best.splits_ms[i]`（ゴールを含む）。
+- `delta = t_cross − best`（s）。表示は 0.01 s 単位に **四捨五入**、符号必須: `−0.24`（緑 `#3ddc84`）/ `+0.18`（赤 `#ff4d4d`）/ `±0.00`（白）。
+- PB が無いときは時刻のみ表示（`CP1 0:12.34`）。
+- 「理論ベスト」= 各区間（スタート→CP1、CP1→CP2、…→ゴール）の歴代最速区間タイムの和。リザルトに表示。
+- タイム表示は `M:SS.cc`（1/100 未満は **切り捨て**）。
 
-### 7.3 タイトル / ステージ選択（Phase 4）
-- タイトル: ロゴ（DOM＋CSSアニメ）「PRESS ANY KEY」。背景でゴースト（またはデモ）走行。
-- ステージ選択: カード5枚（名前、PAR、自己ベストランク・ズレ・スコア）。前ステージ C 以上でアンロック。
+### 5.4 メダル
+- コースデータの `medals`（gold/silver/bronze、s）より速ければ獲得。初期値は 8章（暫定、TASKS 4-12 のプレイテストで確定）。
 
-### 7.4 保存（`SaveStore`）
-- キー: `ldmp.v1.save`
+### 5.5 ゴースト（`gameplay/Ghost.ts`、Phase 4）
+- 記録: PLAYING 中、4 ステップごと（30 Hz、ゲーム時間）に `x, y, z, θ, sU`（Float32）＋ `flags`（Uint8: bit0 drifting, bit1 brake, bit2–3 MT段階, bit4 boost中）を追記。50 s で 1,500 サンプル ≈ 31.5 KB。
+- 保存: PB 更新時のみ。バイナリ（ヘッダ: magic `'HDAG'`, version, courseId, courseVersion, sampleRate, count）→ base64 → localStorage。
+- 再生: `t_render` で隣接サンプルを線形補間（θ は最短角）。PLAYING 中のみ表示・ゴールした時点のサンプルで停止。半透明（opacity 0.35）・水色（`#7fd6ff`）の同型車体、衝突なし、自車と 3 m 以内では opacity を 0.15 に下げる。flags でブレーキランプとドリフト火花（簡易）を再現。
+- ライブ差分: `ghostDelta = t − ghost.timeAt(sU)`（ゴーストが `sU` に達した時刻。`sU` はサンプル内で単調化してから二分探索）。HUD に 10 Hz で更新。
+- `?ghost=0` または設定 OFF で非表示（記録は継続）。
+
+### 5.6 保存（`save/SaveStore.ts`）
+- キー: `hda.v1.save`
 ```json
 { "version": 1,
-  "stages": { "s01": { "bestScore": 0, "bestTime": null, "bestPosErr": null, "bestRank": null, "plays": 0 } },
-  "unlocked": ["s01"],
-  "settings": { "volume": 0.8, "approachSlowMo": true, "commitMode": "auto", "showGhost": true } }
+  "courses": {
+    "bayside": { "courseVersion": 1, "bestMs": null, "bestSplitsMs": null, "bestSectorsMs": null,
+                 "medal": null, "plays": 0 } },
+  "settings": { "volume": 0.8, "showGhost": true, "shake": 1.0, "fovFx": true, "speedLines": true } }
 ```
-- ゴースト: キー `ldmp.v1.ghost.<stageId>`。ベストスコア更新時のみ保存。
-  - 30Hz（ゲーム時間）で `x, z, θ` を Float32Array に記録（最大 20s × 30 = 600 サンプル ≈ 7.2KB）→ base64。
-  - 再生: 経過時間で隣接サンプルを線形補間（θは最短角補間）。半透明（opacity 0.35）の水色車体、衝突なし。
-- localStorage 例外（容量・プライベートモード）は握りつぶしてメモリ保持にフォールバック。
+- ゴースト: キー `hda.v1.ghost.<courseId>`（5.5）。
+- `courseVersion` がコースデータと異なる場合、そのコースの PB・スプリット・ゴーストは破棄（`plays` は残す）。
+- localStorage 例外（容量・プライベートモード）・JSON 破損は握りつぶしてメモリ保持へフォールバック。テストではストレージをスタブ注入。
+- Phase 2 では `bestMs` と `bestSplitsMs` のみ実装し、残りは Phase 4。
+
+### 5.7 DNF
+- `elapsed ≥ timeLimit` で `FINISH`（dnf=true）。リザルトは `DNF` 表示、保存しない。
+
+### 5.8 自動走行（`gameplay/Autopilot.ts`）
+FINISH/RESULT の減速走行、タイトルのデモ（P4）、E2E テストのボットに使う純粋関数。
+```
+look = s + max(25, v·AP_LOOKAHEAD_TIME)
+κmax = [s, look] の abs(kappa) 最大
+vT   = min(AP_CRUISE, sqrt(GRIP_LAT_ACCEL·AP_GRIP_MARGIN / max(κmax, 1e-4)))
+throttle = v < vT − 1 ? 1 : 0;  brake = v > vT + 2 ? clamp01((v − vT)/8) : 0
+targetLane: 既定 = 現在の車線。traffic 回避 ON のときは前方 AP_AVOID_DIST 以内に車がいる車線を避け、
+            空いている隣接車線のうち最も前方が空いている方（同点は左）
+ψdes = clamp(AP_K_D·(d − laneCenter(targetLane)), −0.3, 0.3)          // 正 = 左を向く
+ff   = −atan(kappa(s)·WHEELBASE) / steerMaxRad(v)                     // 曲率フィードフォワード
+steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
+```
+
+| パラメータ（`config/autopilot.ts`） | 値 |
+|---|---|
+| `AP_LOOKAHEAD_TIME` | 1.4 s |
+| `AP_GRIP_MARGIN` | 0.9 |
+| `AP_CRUISE` | 48 m/s（FINISH 時は 18 m/s） |
+| `AP_K_D` / `AP_K_PSI` | 0.08 rad/m / 2.0 |
+| `AP_AVOID_DIST` | 60 m |
 
 ---
 
-## 8. ディレクトリ構成とモジュール設計
+## 6. カメラ・スピード演出（Juice）
 
+### 6.1 チェイスカメラ（`config/camera.ts`、`CameraRig` 改修）
+
+| キー | 値 | 備考 |
+|---|---|---|
+| `offset` | `{ x: 0, y: 2.9, z: −7.0 }` | 車ローカル（旧 3.6 / −7.4） |
+| `lookAhead` | `12 + 0.1·v` m | 速いほど遠くを見る |
+| `lookHeight` | 0.6 m | |
+| `posRate` / `yawRate` / `yawRateDrift` | 9 / 8 / 3.5 1/s | 高速追従のため posRate を上げる |
+| `velocityBlend` / `slideVelocityBlend` / `slideSlip` | 0.35 / 0.6 / 45° | 流用ロジック |
+| `lateralDrift` / `rollPerSlip` / `rollMax` / `rollRate` | 0.9 m / 0.05 / 3° / 5 | 流用 |
+| `bankFollow` | 0.5 | 路面バンクの半分だけカメラを傾ける |
+| `minClearance` | 1.2 m | 2.7 |
+| `near` / `far` | 0.1 / 1200 m | |
+- y は `pose.y + offset.y` へ指数追従（`posRate`）。retry/READY では補間なしスナップ（流用）。
+
+### 6.2 FOV・ドリー
 ```
-/
-├─ index.html                 # #app(canvas) と #ui(DOM オーバーレイ)
-├─ package.json / tsconfig.json / vite.config.ts / vitest.config.ts
-├─ docs/  SPEC.md  TASKS.md
-├─ src/
-│  ├─ main.ts                 # エントリ。Game 生成
-│  ├─ core/
-│  │  ├─ Game.ts              # rAF ループ・固定ステップ・状態ディスパッチ
-│  │  ├─ TimeFx.ts            # timeScale（hitStop/slowMo/approachSlow）
-│  │  ├─ StateMachine.ts      # 汎用 FSM（enter/exit/update/fixedUpdate）
-│  │  ├─ Input.ts             # キー/パッド → アナログ化された InputState
-│  │  └─ EventBus.ts          # 型付きイベント（stop, judge, collide, driftStart...）
-│  ├─ config/
-│  │  ├─ tuning.ts            # 車両物理パラメータ
-│  │  ├─ ranks.ts             # ランク閾値・スコア係数
-│  │  ├─ camera.ts            # カメラパラメータ
-│  │  └─ palette.ts           # 色定義
-│  ├─ physics/                # ★Three非依存
-│  │  ├─ math2d.ts            # Vec2, wrapPi, lerpAngle, OBB, ポリゴン面積/クリップ
-│  │  ├─ CarPhysics.ts        # step(state, input, dt, params): CarState
-│  │  └─ Collision.ts         # SAT・押し出し・応答
-│  ├─ gameplay/               # ★Three非依存
-│  │  ├─ ParkingJudge.ts      # posErr/angleErr/corners/insideRatio
-│  │  ├─ DriftFinish.ts       # (v0.2) ドリフト・フィニッシュ判定（3.9）
-│  │  ├─ Scoring.ts           # rank / score
-│  │  ├─ StopDetector.ts      # 停車確定判定
-│  │  ├─ RunSession.ts        # 1プレイの状態（タイマー、統計、接触数）
-│  │  └─ Ghost.ts             # GhostRecorder / GhostPlayer / encode/decode
-│  ├─ states/                 # 各ゲーム状態（StateMachine に登録）
-│  │  ├─ TitleState.ts  ReadyState.ts  PlayingState.ts  JudgeState.ts
-│  │  ├─ HitStopState.ts  ShowcaseState.ts  FailState.ts  ResultState.ts
-│  ├─ stages/
-│  │  ├─ StageTypes.ts
-│  │  ├─ stage01.ts … stage05.ts
-│  │  └─ index.ts             # STAGES 配列
-│  ├─ render/
-│  │  ├─ Renderer.ts          # WebGLRenderer, scene, lights, resize
-│  │  ├─ CarView.ts           # ローポリ車体・ホイール（舵角/回転）・補間
-│  │  ├─ GhostView.ts
-│  │  ├─ StageBuilder.ts      # StageDef → THREE.Group（キャッシュ）
-│  │  ├─ builders/  Road.ts  Sidewalk.ts  Crosswalk.ts  Buildings.ts  Trees.ts
-│  │  │             ParkingSpot.ts  Marker.ts  Rooftop.ts  Obstacles.ts  GuidePaint.ts(v0.2)
-│  │  ├─ SkidMarks.ts         # リングバッファ帯
-│  │  ├─ Particles.ts         # 煙・紙吹雪・衝撃波リング（Instanced プール）
-│  │  └─ Materials.ts         # 共有マテリアル（使い回し）
-│  ├─ camera/
-│  │  ├─ CameraRig.ts         # モード・ブレンド
-│  │  └─ Shake.ts
-│  ├─ audio/
-│  │  ├─ AudioEngine.ts       # context, master, lowpass, compressor
-│  │  ├─ EngineSound.ts  SkidSound.ts
-│  │  └─ Sfx.ts               # impact, ping, chime, fanfare, countdown, crash, buzzer
-│  ├─ ui/
-│  │  ├─ Hud.ts  PrecisionGauge.ts  ResultScreen.ts  TitleScreen.ts  StageSelect.ts
-│  │  ├─ Overlay.ts           # フラッシュ・ビネット・スタンプ
-│  │  └─ styles.css
-│  ├─ save/SaveStore.ts
-│  └─ debug/DebugPanel.ts     # ?debug=1 で lil-gui、?stage=N で直接起動
-└─ tests/
-   ├─ math2d.test.ts  carPhysics.test.ts  collision.test.ts
-   ├─ parkingJudge.test.ts  scoring.test.ts  stopDetector.test.ts  ghost.test.ts
-   ├─ driftFinish.test.ts  stage01.test.ts（v0.2: ガイド通りの入力でドリフト駐車が成立するかを end-to-end で確認）
+fovT = FOV_BASE + FOV_SPEED·clamp01((v − 20)/(60 − 20)) + FOV_BOOST·boostEnv + (drifting ? FOV_DRIFT : 0) + kick
+kick: boost イベントで kick += KICK[source]、kick ← kick·exp(−dt/KICK_TAU)
+fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
+ドリー: offset.z = −7.0 − DOLLY_BOOST·boostEnv、offset.y = 2.9 − 0.3·boostEnv（低く・後ろへ）
 ```
 
-### 8.1 主要インターフェース
+| パラメータ | 値 |
+|---|---|
+| `FOV_BASE` / `FOV_SPEED` / `FOV_BOOST` / `FOV_DRIFT` / `FOV_MAX` | 62 / 14 / 9 / 3 / 92 |
+| `KICK`（mt1/mt2/mt3/gate/nearMiss） | 3 / 5 / 8 / 10 / 2 |
+| `KICK_TAU` / `FOV_RATE` | 0.35 s / 6 1/s |
+| `DOLLY_BOOST` | 1.2 m |
+
+### 6.3 カメラシェイク（`camera/Shake.ts`）
+- Trauma 方式: `offset = SHAKE_MAX_OFFSET·trauma²·noise(t·SHAKE_FREQ)`、回転 `SHAKE_MAX_ROT·trauma²`、trauma は実時間で `SHAKE_DECAY`/s 減衰。設定 `shake`（0〜1）を乗算。
+
+| 発生源 | trauma 加算 |
+|---|---|
+| 一般車接触 | +0.25 + 0.4·sev |
+| 壁衝突 | +0.1 + 0.35·sev |
+| 壁擦り中 | `max(trauma, 0.15)` |
+| ゲート / mt3 / mt2 | +0.25 / +0.15 / +0.08 |
+| 高速微振動 | `max(trauma, 0.06·clamp01((v − 50)/15))` |
+| パラメータ | `SHAKE_MAX_OFFSET 0.25 m`、`SHAKE_MAX_ROT 1.5°`、`SHAKE_FREQ 25 Hz`、`SHAKE_DECAY 1.6 /s` |
+
+### 6.4 スピードライン（`render/fx/SpeedLines.ts`）
+- 画面全体のオーバーレイ（正射影の全画面クアッド＋ShaderMaterial、加算合成、本描画の後に `autoClear=false` で 1 パス）。
+- 強度 `I = max(clamp01((v − 47)/(62 − 47)), 0.9·boostEnv) + pulse`、`pulse` は boost イベントで +0.4、τ 0.3 s で減衰、`I ≤ 1`。
+- シェーダ: 画面中心からの極座標。角度を `SL_BINS = 180` 分割し、ハッシュ値が `1 − (0.08 + 0.25·I)` を超える bin だけ線を出す。半径方向に `fract(r·3 − time·SL_SPEED + hash·10) < SL_LEN` の帯を流す。内側マスク `smoothstep(SL_INNER, SL_INNER + 0.3, r)`、`SL_INNER = lerp(0.30, 0.18, I)`。色は白 → boost 中はシアン寄り。不透明度 `0.55·I`。
+- パラメータ（`config/fx.ts`）: `SL_BINS 180`、`SL_SPEED 2.4`、`SL_LEN 0.12〜0.3（I で補間）`、`SL_OPACITY 0.55`
+
+### 6.5 アフターファイア（青い炎、`render/fx/Afterfire.ts`）
+- 位置: `CarModel.exhausts`（procedural car にマフラー2本を追加: x=±0.35, y=0.32, z=−L/2）。
+- 形状: 加算合成のコーン 2 層（外炎 `#2f7bff` α0.6 / 芯 `#d6ecff`）、−Z 方向に伸びる。
+- 長さ `len = boostEnv·(0.5 + 0.25·srcLevel)·(1 + 0.25·noise(t·40))` m（srcLevel: mt1=1, mt2=2, mt3/gate=3）。
+- 発動時ポップ: 0 / 70 / 140 ms に閃光スプライト（0.6 m、40 ms）＋破裂音（7章）。ニアミスは 1 発のみ。
+
+### 6.6 火花
+- 共通: `render/fx/Particles.ts`（InstancedMesh プール、加算合成、細長い箱 0.04×0.04×0.25 m を速度方向へ向ける、**ゲーム時間で更新**、retry で全消去）。プール 768。
+- **ドリフト火花**（後輪2輪の接地点: 車ローカル x=±(W/2 − 0.15), z=−WHEELBASE/2）:
+
+  | 段階 | 色 | 発生率（1輪） |
+  |---|---|---|
+  | Lv0（チャージ中） | 灰色の粉塵 `#c8c2b8` | 20/s |
+  | Lv1 | 青 `#3fa9ff` | 70/s |
+  | Lv2 | 橙 `#ff9a1f` | 70/s |
+  | Lv3 | 紫 `#c04bff` | 90/s |
+  - 初速 = 車速×0.6 ＋ 外向き ±1.5 m/s ＋ 上 2〜4 m/s ＋ 後方 3 m/s（ランダム）、重力 12 m/s²、寿命 0.18〜0.35 s、生成時は白→段階色。
+  - 段階が上がった瞬間: 40 粒バースト＋後輪位置にリング閃光（0→2.5 m / 0.2 s）。
+- **衝突火花**: 色 `#ffd36b`→`#ff7a1a`。一般車接触で 30 粒バースト（接触点）。壁擦り中は壁側の前後コーナーから 150/s、初速は接線方向×0.5 ＋ 上＋外向き。
+
+### 6.7 タイヤスモーク・スキッドマーク（Phase 3 後半・任意）
+- スモーク: ドリフト中に後輪から 25/s、`#f4f4f4` α0.5、寿命 0.6 s、サイズ 0.3→1.4 m、上昇 0.6 m/s（旧仕様 4.6 を流用）。
+- スキッドマーク: 後輪2本の帯（幅 0.22 m、y=+0.01、リングバッファ 4000 セグメント、ドリフト中のみ）。
+
+### 6.8 車体表現（流用＋追加）
+- 流用: タイヤ回転、前輪ステア角、サスペンションのロール/ピッチ、ブレーキランプ・バックランプ。
+- 追加: トラックの y・勾配ピッチ・バンクロールを車体ルートへ合成（回転順 `YXZ`: y=θ, x=−atan(grade), z=bank）。
+- ドリフトホップ: ドリフトボタン押下からの経過 `pressAge < HOP_TIME (0.14 s)` の間、車体 y += `HOP_HEIGHT (0.22 m)·sin(π·pressAge/HOP_TIME)`（見た目のみ。ステアなしで押しても跳ねる）。
+- ブースト中はテールランプを `emissiveIntensity 0.8` に（ブレーキ時 1.6 を優先）。
+
+### 6.9 沿道オブジェによる流速感（8.5 で配置）
+- 街灯（両側交互 36 m ごと）、橋脚（32 m ごと）、パラペット上のレール、カーブ外側の矢印板（R < 160 m の区間に 12 m ごと）、ビル群（左右の前列・後列）が一定間隔で流れ去ることで速度を体感させる。
+- 照明・フォグ（`config/lighting.ts` 変更）: `fogNear 150` / `fogFar 650`、`skyRadius 1000`、影は車追従の固定範囲 `shadowHalf 45 m`（`fitStage` 廃止）。
+
+### 6.10 TimeFx
+- PLAYING 中は常に timeScale = 1（タイムの公平性のため）。
+- FINISH で NEW RECORD のとき: 実時間 0.5 s だけ timeScale 0.4 → 0.3 s で 1.0 へ戻す。
+- PAUSED（P4）: 0。
+
+---
+
+## 7. サウンド（Web Audio、すべてプロシージャル）
+
+### 7.1 構成（`src/audio/`）
+- `masterGain(volume)` → `DynamicsCompressor(threshold −18 dB, ratio 4)` → destination。バス: `engineBus 0.9`、`sfxBus 1.0`、`uiBus 0.8`。
+- AudioContext は BOOT で生成（suspended）、最初のキー入力で `resume()`。
+- すべて EventBus 駆動（ループ音は毎フレーム `update(state)` でパラメータを `setTargetAtTime(τ=0.03)`）。
+- ワンショットは同時発音 24 まで（超えたら最古を停止）。同種 SE が 0.08 s 以内に重なったら 1 つにまとめる。
+
+### 7.2 SE 一覧（パラメータは `config/audio.ts`）
+
+| SE | 生成方法 | トリガ |
+|---|---|---|
+| エンジン | sawtooth ＋ square（+7 cent）→ WaveShaper（ソフトクリップ k=2）→ lowpass（Q 0.8）。仮想6速: シフト速度 `[0, 13, 22, 31, 40, 49, 75] m/s`、ギア内 `rpm = 0.42 + 0.58·(v − lo)/(hi − lo)`、`f0 = 40 + 150·rpm` Hz。cutoff `= 600 + 2600·throttle·rpm + 800·boostEnv`、gain `0.07 + 0.07·throttle + 0.03·boostEnv`。シフトアップ時 60 ms だけ gain ×0.6。READY 中は空ぶかし `rpm = 0.3 + 0.6·throttle` | 常時（READY〜RESULT） |
+| ターボ音 | sine `1600 + 1400·boostEnv` Hz、gain `0.035·boostEnv` | ブースト中 |
+| 風切り | ノイズループ → lowpass `300 + 40·v` Hz、gain `0.015 + 0.07·clamp01((v − 25)/40)` | 常時 |
+| スキール | ノイズループ → bandpass `1100·(1 + 0.08·level)` Hz Q 2.2、gain `0.12 + 0.10·k`（attack 40 ms / release 90 ms） | ドリフト中 |
+| チャージ音 | sine、`f = [220, 330, 440, 587][level]·(1 + 0.5·段階内進捗)`、gain 0.025 | ドリフト中 |
+| 段階アップ | triangle 単音 Lv1 C6(1047) / Lv2 E6(1319) / Lv3 G6(1568) 110 ms ＋ 1オクターブ上 sine 30% | `driftLevel` |
+| ブースト炸裂（MT） | ノイズ → lowpass 5000→500 Hz / 0.45 s（gain 0.28 + 0.06·level）＋ sine サンプ 110→45 Hz / 0.22 s（gain 0.5）＋ 破裂音 25 ms × 3（bandpass 900 Hz Q 1.2、0/70/140 ms） | `boost(mt*)` |
+| ゲート | MT と同じ炸裂 ＋ 上昇ウーッシュ（ノイズ bandpass 400→3200 Hz / 0.35 s, 0.25）＋ キラッ（sine 2093+2637 Hz / 0.25 s, 0.08） | `boost(gate)` |
+| ニアミス | ウーッシュ（ノイズ bandpass 2600→700 Hz / 0.3 s, 0.3、StereoPanner `side·0.8 → 0`）＋ ディン（sine `1568·2^((combo−1)/12)`、最大 +7 半音、0.12 s） | `nearMiss` |
+| チェックポイント | PB より速い: 880→1320 Hz（各 90 ms）/ 遅い: 660→440 Hz / PB なし: 880 Hz 単音。sine, 0.15 | `checkpoint` |
+| カウントダウン | square 440 Hz 100 ms ×3 → GO 880 Hz 300 ms（0.12） | `countdown` |
+| 一般車接触 | ノイズ → lowpass 500 Hz / 0.15 s（`0.5·(0.4 + 0.6·sev)`）＋ 金属音（square 190 & 283 Hz / 90 ms, `0.12·sev`）。任意: 相手のクラクション（square 392+494 Hz / 0.35 s, 0.06, パン） | `contact(traffic)` |
+| 壁衝突 / 擦過 | ノイズ → lowpass 350 Hz / 0.12 s（`0.4·sev`）／ 擦過ループ: ノイズ → bandpass 2800 Hz Q 5、gain `0.05 + 0.12·clamp01(v/50)` | `contact(wall)` / `scrape` |
+| ドリフト消失 | ノイズ → highpass 1500 Hz / 0.12 s（0.1） | `driftEnd(cancel)` |
+| ゴール | triangle C5-E5-G5-C6（各 90 ms）→ 和音 0.8 s。NEW RECORD は 1 オクターブ上のアルペジオを追加 | `goal` |
+| 逆走 | square 110 Hz 200 ms ×2 | `wrongWay(on)` |
+- FINISH のスロー中は、エンジン周波数に `timeScale^0.5` を乗算し、master に lowpass（cutoff 2000 Hz）を一時挿入。
+
+---
+
+## 8. コース設計
+
+### 8.1 一覧
+
+| # | id | 名称 | 種別 | 車線 | 全長 L | 計測距離 | 想定タイム（上手い〜初心者） | 解放 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `bayside` | ベイサイド・ハイウェイ（入門） | sprint | 3 | 1963 m | 1690 m（30→1720） | 35〜42 s | Phase 1 |
+| 2 | `midtown` | ミッドタウン・ループ（中級・カーブ連続） | lap | 3 | 1788 m | 1788 m | 40〜47 s | Phase 4 |
+| 3 | `skyline` | スカイライン・ジャンクション（上級） | sprint | 4 | 2236 m | 1956 m（30→1986） | 43〜51 s | Phase 4 |
+- 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。3 コースとも弧長差 550 m 以上の区間同士は 300 m 以上離れている（2.8-5 を満たす）。
+
+### 8.2 ベイサイド・ハイウェイ（入門）
+- 狙い: 広いカーブでドリフトとミニターボを覚える。後半の 90° 右カーブで初めて Lv3 を狙える。合流部で幅を使ったすり抜けを体験。
+- `origin { x:0, y:14, z:0, heading:0 }`、`lanes 3`、`startS 30`、`startLane 1`、`goalS 1720`、`timeLimit 90`
+
+| # | セグメント | 始点 s | 備考 |
+|---|---|---|---|
+| 1 | straight 200 | 0 | スタート直線 |
+| 2 | arc R250 +45°（右） | 200 | グリップでも可 |
+| 3 | straight 120 | 396 | ゲート G1 |
+| 4 | arc R160 −60°（左） | 516 | 最初のドリフトポイント（Lv2〜3） |
+| 5 | straight 90 | 684 | CP1 |
+| 6 | arc R140 +35° | 774 | S 字前半 |
+| 7 | arc R140 −35° | 859 | S 字後半 |
+| 8 | straight 150, rise +4 | 945 | 左合流（加速車線） |
+| 9 | arc R120 +90°（右） | 1095 | 見せ場（Lv3） |
+| 10 | straight 140, rise −4 | 1283 | ゲート G2・CP2 |
+| 11 | arc R200 −40°（左） | 1423 | |
+| 12 | straight 400, rise −2 | 1563 | ゲート G3、ゴール 1720、以降は減速区間 |
+- `extraLanes`: `{ side:'left', sStart:960, sTaper:1020, sEnd:1090 }`
+- `checkpoints [700, 1300]`
+- `gates`: `{ s:470, lane:1 }`（直線中央・入門）、`{ s:1290, lane:2 }`（右90°出口のイン）、`{ s:1575, lane:0 }`（左カーブ出口のイン＝遅い車線）
+- `traffic`: seed 101、`laneChangeProb 0.1`
+
+  | lane | speed | meet | truckRatio |
+  |---|---|---|---|
+  | 0 | 20 m/s | [130, 200] | 0.3 |
+  | 1 | 24 m/s | [150, 230] | 0.1 |
+  | 2 | 28 m/s | [200, 300] | 0 |
+- `medals`（暫定）: gold 35.50 / silver 38.00 / bronze 42.00
+- `scenery`: seed 11、デッキ高 14〜18 m、前列ビル密度 0.9（Phase 4 で s 0〜700 の右側を海辺＝水面＋対岸スカイラインにする）
+
+### 8.3 ミッドタウン・ループ（中級・カーブ連続）
+- 狙い: R70〜90 のきついカーブとシケインが続き、ブレーキ・タイトドリフト・切り返しの判断が問われる。周回なので同じ区間を詰めていく楽しさ。
+- **点対称の半周を 2 回繰り返して閉合**（下表 ×2。後半は始点 s + 894）。`origin { x:0, y:16, z:0, heading:0 }`、`lanes 3`、`startS 0`、`startLane 1`、`timeLimit 90`
+
+| # | セグメント | 始点 s（前半） | 備考 |
+|---|---|---|---|
+| 1 | straight 180 | 0 | スタート/フィニッシュ直線 |
+| 2 | arc R120 −30° | 180 | シケイン（左） |
+| 3 | arc R120 +30° | 243 | シケイン（右） |
+| 4 | straight 100, rise +5 | 306 | 上り |
+| 5 | arc R90 +90° | 406 | |
+| 6 | straight 80 | 547 | |
+| 7 | arc R70 +60° | 627 | 最もきつい（要減速 or タイト） |
+| 8 | arc R150 −30° | 700 | 切り返し |
+| 9 | arc R110 +60°, rise −5 | 779 | 下り |
+- 半周 894.1 m、L = 1788.1 m、累積ヨー −360°（右回り）、閉合誤差 0。
+- `checkpoints [600, 1200]`（ゴール = 1 周）
+- `gates`: `{ s:310, lane:2 }`（シケイン出口のイン）、`{ s:705, lane:2 }`（R70 出口のイン）、`{ s:1215, lane:0 }`（後半シケイン出口・遅い車線）、`{ s:1600, lane:1 }`
+- `traffic`: seed 202、`laneChangeProb 0.2`
+
+  | lane | speed | meet | truckRatio |
+  |---|---|---|---|
+  | 0 | 19 m/s | [90, 150] | 0.25 |
+  | 1 | 23 m/s | [110, 170] | 0.1 |
+  | 2 | 27 m/s | [140, 220] | 0 |
+- `medals`（暫定）: gold 39.50 / silver 42.50 / bronze 47.00
+- `scenery`: seed 22、デッキ高 16〜21 m、ビル密度 1.0（高層多め＝最も「谷間」感が強い）
+
+### 8.4 スカイライン・ジャンクション（上級）
+- 狙い: 4 車線・高密度トラフィック・2 箇所の合流・大きな起伏。長い右スイーパーで Lv3 → ゲート、S 字の連続で切り返し。
+- `origin { x:0, y:14, z:0, heading:0 }`、`lanes 4`、`startS 30`、`startLane 1`、`goalS 1986`、`timeLimit 100`
+
+| # | セグメント | 始点 s | 備考 |
+|---|---|---|---|
+| 1 | straight 160 | 0 | |
+| 2 | arc R200 +30° | 160 | |
+| 3 | arc R100 −75° | 265 | タイト左 → G1 |
+| 4 | straight 140, rise +7 | 396 | 上り・CP1 |
+| 5 | arc R80 +70° | 536 | S 字（右） |
+| 6 | arc R80 −70° | 633 | S 字（左）→ G2 |
+| 7 | straight 200, rise +6 | 731 | 左合流 |
+| 8 | arc R140 +100° | 931 | 長い右スイーパー（Lv3）→ G3・CP2 |
+| 9 | straight 160, rise −8 | 1175 | 下り |
+| 10 | arc R90 −50° | 1335 | |
+| 11 | arc R180 +25° | 1414 | |
+| 12 | straight 180, rise −8 | 1493 | 右合流・CP3 |
+| 13 | arc R110 −80° | 1673 | 最終左 → G4 |
+| 14 | straight 410 | 1826 | ゴール 1986、以降は減速区間 |
+- 標高: 14 → 21 → 27 → 19 → 11 m（ピーク勾配 7.5%）
+- `extraLanes`: `{ side:'left', sStart:760, sTaper:860, sEnd:940 }`、`{ side:'right', sStart:1500, sTaper:1580, sEnd:1660 }`
+- `checkpoints [530, 1180, 1660]`
+- `gates`: `{ s:400, lane:0 }`、`{ s:736, lane:0 }`、`{ s:1180, lane:3 }`、`{ s:1830, lane:0, lanes:2 }`
+- `traffic`: seed 303、`laneChangeProb 0.25`
+
+  | lane | speed | meet | truckRatio |
+  |---|---|---|---|
+  | 0 | 18 m/s | [70, 120] | 0.35 |
+  | 1 | 22 m/s | [80, 130] | 0.15 |
+  | 2 | 26 m/s | [100, 150] | 0.05 |
+  | 3 | 30 m/s | [120, 180] | 0 |
+- `medals`（暫定）: gold 43.00 / silver 46.50 / bronze 51.00
+- `scenery`: seed 33、デッキ高 11〜27 m、後列は超高層（skyscraper）中心
+
+### 8.5 景観生成
+**HighwayDeck（`render/builders/HighwayDeck.ts`）** — `DECK_DS = 2 m` ごとのリングで断面を押し出し、チャンク（200 m）ごとにマージ。
+- 路面: `wallLeft(s)〜wallRight(s)`、`asphaltTexture()` 流用（UV: u = d/4, v = s/8）。
+- 区画線（路面 +0.01 m、`polygonOffset`）: 車線境界は白破線（幅 0.15 m、線 8 m / 間 12 m）、外側線は白実線（幅 0.2 m）、加速車線との境界は太破線（幅 0.3 m、6 m / 6 m）。
+- パラペット: 高さ 1.0 m・天端幅 0.35 m のコンクリート（`#c9c6bf`）＋天端に金属レール（`#dfe4ea`、y 1.0〜1.15）。デッキ側面〜下面（厚さ 1.4 m）。
+- カーブ矢印板: R < 160 m の区間で外側パラペットに 12 m ごと（0.8×0.8 m、黄地に黒の山形、Canvas テクスチャ）。
+- スタート/ゴールライン: 市松模様の帯（幅 2 m）＋頭上ゲート（`START` / `GOAL` パネル）。チェックポイント: 頭上ガントリー（`CP1` パネル、通過時に 0.3 s 発光）。
+- 合流ランプ（装飾）: `sStart` の手前 120 m から外側斜め下に伸びるランプ道路（衝突なし）。
+
+**沿道・地上（Kenney GLB を `config/cityAssets.ts` に追加）**
+
+| 用途 | モデル（`public/models/city/`） | 配置 |
+|---|---|---|
+| 橋脚 | `roads/bridge-pillar-wide`（なければ `bridge-pillar`） | 32 m ごと、デッキ中心の真下。高さはデッキ下端まで Y 方向に伸長（非一様スケール可）。横梁はプロシージャル箱 |
+| 街灯 | `roads/light-curved`（交互に `light-square`） | 左右のパラペット上に交互 36 m（左 s=36k、右 s=36k+18）、腕は路面中央向き |
+| 道路標識 | `roads/sign-highway` / `sign-highway-wide` / `sign-highway-detailed` | CP の 150 m 手前と合流部の手前、路肩外側。高さは実測して 6 m 目安に調整 |
+| 工事資材（任意） | `roads/construction-barrier` / `construction-cone` | 合流部のゼブラ帯 |
+| 前列ビル | `commercial/building-a〜n`（scale 10） | 地上の側道沿い（下記） |
+| 後列ビル | `commercial/building-skyscraper-a〜e`（scale 10） | 前列の背後 |
+| 遠景 | `commercial/low-detail-building-a〜n`（scale 20） | スカイライン散布 |
+
+**HighwayCityLayout（`render/builders/HighwayCityLayout.ts`、純粋TS・テスト対象）**
+- 高架の真下に地上の側道（幅 24 m、`asphaltTexture`）＋歩道（両側 4 m、`sidewalkTexture` 流用）。
+- 前列: 中心線から横 `CORRIDOR_HALF = 16 m` 以遠に、カタログ（GLB 実寸フットプリント）から乱数で選んだビルを店先を道路側に向けて並べる。オフセット曲線上の距離で間隔を詰め（隙間 0.3 m）、`polygonsOverlap`（流用）で既存ビル・コース全体の回廊（全サンプルから 16 m 以内）と重なるものは捨てる（カーブ内側で自然に間引かれる）。密度パラメータで 10% 程度は空き地（広場）にする。
+- 後列: 前列の奥 `ROW_GAP 0.5 m` に超高層。
+- 遠景: コース外接矩形 +400 m の範囲に 260 棟、中心線から 70 m 以上。
+- すべて `mulberry32(scenery.seed)` で決定論的。各ビルに `chunk = floor(s/CHUNK_LENGTH)` を持たせ、`CityModels` はチャンク単位で `bakeStatic`（流用）する。
+
+| パラメータ（`config/highwayCity.ts`） | 値 |
+|---|---|
+| `GROUND_STREET_HALF` / `SIDEWALK` | 12 m / 4 m |
+| `CORRIDOR_HALF` | 16 m |
+| `ROW_GAP` / `BUILDING_GAP` | 0.5 m / 0.3 m |
+| `PLAZA_CHANCE` | 0.1 |
+| `SKYLINE_COUNT` / `SKYLINE_MARGIN` / `SKYLINE_MIN_DIST` | 260 / 400 m / 70 m |
+| `PILLAR_SPACING` / `LAMP_SPACING` / `CHEVRON_SPACING` | 32 / 36 / 12 m |
+
+---
+
+## 9. UI / HUD
+
+### 9.1 レイアウト（PLAYING）
+```
+┌───────────────────────────────────────────────────────────────────────────┐
+│ BAYSIDE HIGHWAY                  0:23.47                 GHOST  −0.32       │
+│ [■■■■■■■■■■■■□□□□□□|□□□□□□□□|□□□□] GOAL   PB 0:35.12                       │
+│                                  CP2  −0.24（緑）                           │
+│                                                                             │
+│                              NEAR MISS!  ×3                                 │
+│                                                                             │
+│                                                          ┌────────────┐     │
+│                      MT ▕███▏▕███▏▕██░▏  SUPER           │   212      │     │
+│                                                          │   km/h     │     │
+│                                                          │ BOOST ▰▰▰▱ │     │
+└──────────────────────────────────────────────────────────┴────────────┴─────┘
+```
+
+### 9.2 要素
+
+| 要素 | 位置 | 仕様 |
+|---|---|---|
+| コース名 | 左上 | 小さめ、`STAGE n` 表記は廃止 |
+| 現在タイム | 上中央 | `M:SS.cc`、等幅、最も大きい文字。DNF 3 s 前から赤点滅 |
+| PB | タイム下 | `PB 0:35.12`（無ければ非表示） |
+| ゴースト差 | 右上 | `GHOST −0.32`（緑/赤、10 Hz 更新、ゴースト無しで非表示） |
+| 区間差分 | タイム下 | CP 通過時 2.5 s 表示、`CP2 −0.24`。色は 5.3。表示開始時に 0.15 s で拡大→等倍 |
+| 進行度バー | 左上 | 横バー、CP の目盛り、自車（赤）とゴースト（水色）のマーカー。`sU / goal` |
+| スピード | 右下 | km/h 整数の大きな数字＋円弧ゲージ（CSS conic-gradient、0〜270 km/h）。ブースト中はシアンに発光 |
+| ブーストゲージ | スピード下 | 残り時間 `remaining / BOOST_MAX_TIME` のバー。フェード中は点滅 |
+| ミニターボゲージ | 下中央 | 3 セグメント（青/橙/紫）。各セグメントは段階内の充填率で満ちる。ドリフト中のみ表示、段階アップ時にフラッシュ。右に段階名 `MINI` / `SUPER` / `ULTRA` |
+| カウントダウン | 中央 | `3` `2` `1` `GO!`（流用） |
+| 逆走 | 中央上 | `WRONG WAY` 赤点滅 |
+| FINISH | 中央 | `FINISH!` ＋ タイム ＋ PB差（`NEW RECORD!` は金色） |
+| デバッグ | 左下 | `?debug=1` のみ（9.6） |
+
+### 9.3 ポップアップ（`ui/Popups.ts`）
+- 中央やや上に最大 3 つ積む。表示 0.8 s（拡大 0.12 s → 保持 → 上へ 20 px 浮きながらフェード）。
+
+| テキスト | 色 | トリガ |
+|---|---|---|
+| `NEAR MISS!` / `CLOSE CALL!!`（コンボ 2 以上で `×n`） | 白 / 黄 | `nearMiss` |
+| `MINI TURBO` / `SUPER TURBO` / `ULTRA TURBO` | 青 / 橙 / 紫 | `boost(mt*)` |
+| `BOOST!` | シアン | `boost(gate)` |
+
+### 9.4 リザルト
+```
+  BAYSIDE HIGHWAY
+  0:34.87        NEW RECORD!  (−0.25)
+  ● GOLD
+  ─ SPLITS ─────────── TIME ──── PB差
+  CP1                  0:14.21   −0.10
+  CP2                  0:26.02   −0.31
+  GOAL                 0:34.87   −0.25
+  理論ベスト 0:34.52
+  ─ STATS ──────────────────────────────
+  最高速 241 km/h ／ ドリフト 7 回 ／ ミニターボ 青2・橙3・紫1
+  ニアミス 9（最大コンボ ×4）／ ゲート 3/3 ／ 接触 一般車 1・壁 2
+  [R] リトライ   [Enter] 次のコース   [G] ゴースト ON/OFF   [Esc] タイトル
+```
+- Phase 1 の MVP はタイム・PB差（メモリ内）・`[R]/[Enter]` のみ。スプリット表は Phase 2、メダル・理論ベスト・統計は Phase 4。
+
+### 9.5 タイトル・コース選択（Phase 4）
+- タイトル: ロゴ `HIGHWAY DRIFT ATTACK`（仮）、背景は自動走行デモ（Autopilot、トラフィックあり）、`PRESS ANY KEY`。
+- コース選択: カード 3 枚（名称・難易度・PB・メダル）、←→ / Enter。
+
+### 9.6 URL パラメータ・デバッグ
+
+| パラメータ | 効果 |
+|---|---|
+| `?course=N` | N 番目（1始まり）のコースで直接 READY（`?stage=N` は互換エイリアス） |
+| `?debug=1` | lil-gui パネル、FPS・draw calls、物理値（v, vF, slip, s, d, ψ_rel, charge, boost）、衝突箱・トラックサンプル・壁線の可視化 |
+| `?ghost=0` | ゴースト非表示 |
+| `?traffic=0` | 一般車なし（デバッグ） |
+| `?bot=1` | 自動走行で走らせる（デバッグ・デモ） |
+- lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`TUNING を JSON 出力`。
+
+---
+
+## 10. ディレクトリ構成・モジュール設計
+
+### 10.1 ツリー（Phase 4 完了時）
+```
+src/
+├─ main.ts
+├─ core/        Game.ts  Input.ts  StateMachine.ts  TimeFx.ts  EventBus.ts
+├─ config/      tuning.ts  track.ts  boost.ts  traffic.ts  camera.ts  fx.ts  audio.ts  hud.ts
+│               autopilot.ts  highwayCity.ts  lighting.ts  palette.ts  cityAssets.ts
+├─ physics/     ★Three非依存
+│  ├─ math2d.ts  CarPhysics.ts  Collision.ts  WallCollision.ts
+│  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts
+├─ gameplay/    ★Three非依存
+│               RunSession.ts  MiniTurbo.ts  Boost.ts  Traffic.ts  NearMiss.ts  Gates.ts
+│               Timing.ts  Ghost.ts  Autopilot.ts
+├─ courses/     CourseTypes.ts  bayside.ts  midtown.ts  skyline.ts  index.ts   ★データのみ
+├─ states/      ReadyState.ts  PlayingState.ts  FinishState.ts  ResultState.ts
+│               (P4) TitleState.ts  CourseSelectState.ts  PausedState.ts
+├─ render/
+│  ├─ Renderer.ts  CarView.ts  GhostView.ts  TrafficView.ts  CourseBuilder.ts
+│  ├─ assetLoader.ts  geometry.ts  textures.ts
+│  ├─ car/      CarMesh.ts  proceduralCar.ts  proceduralTruck.ts
+│  ├─ builders/ HighwayDeck.ts  HighwayProps.ts  HighwayCityLayout.ts  layoutUtils.ts
+│  │            CityModels.ts  Buildings.ts  Props.ts  GateView.ts
+│  └─ fx/       Particles.ts  DriftSparks.ts  ContactSparks.ts  Afterfire.ts  SpeedLines.ts
+│               Smoke.ts  SkidMarks.ts
+├─ camera/      CameraRig.ts  Shake.ts
+├─ audio/       AudioEngine.ts  EngineSound.ts  LoopSounds.ts  Sfx.ts
+├─ ui/          Hud.ts  Popups.ts  ResultScreen.ts  format.ts  styles.css
+│               (P4) TitleScreen.ts  CourseSelect.ts  PauseMenu.ts
+├─ save/        SaveStore.ts
+└─ debug/       DebugPanel.ts
+tests/
+   math2d  collision  carPhysics  drift  wallCollision  catmullRom  pathBuilder  track  tracker  courses
+   miniTurbo  boost  traffic  trafficSim  trafficCollision  nearMiss  gates  timing  ghost  saveStore
+   autopilot  highwayCityLayout  e2e.bayside  e2e.midtown  e2e.skyline  determinism
+```
+
+### 10.2 主要インターフェース
 ```ts
+// physics/math2d.ts
+interface Pose2 { x: number; z: number; heading: number }
+
+// physics/track/Track.ts
+interface TrackPoint { x: number; y: number; z: number; psi: number; kappa: number; grade: number; bank: number }
+interface TrackFrame extends TrackPoint { s: number; d: number }
+class Track {
+  readonly length: number; readonly closed: boolean; readonly ds: number; readonly lanes: number;
+  sampleAt(s: number, out: TrackPoint): TrackPoint;
+  toWorld(s: number, d: number, out: { x: number; y: number; z: number }): typeof out;
+  project(x: number, z: number, hintS: number, out: TrackFrame): TrackFrame;
+  wrapS(s: number): number; deltaS(a: number, b: number): number;   // a − b（closed は折り返し）
+  laneCenter(lane: number): number; wallLeft(s: number): number; wallRight(s: number): number;
+}
+class TrackTracker { s: number; sU: number; d: number; frame: TrackFrame; reset(s0: number): void; update(x: number, z: number): void }
+
 // physics/CarPhysics.ts
-interface CarState { x: number; z: number; heading: number; vx: number; vz: number;
-  yawRate: number; steer: number; drifting: boolean; gripBlend: number; slip: number; }
-interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; }
-function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): void; // in-place（GC回避）
+interface DriveInput { throttle: number; brake: number; steer: number; drift: boolean }
+interface PhysicsMods { capBonus: number; boostAccel: number }
+interface CarState { x; z; heading; vx; vz; yawRate; steer; gripBlend; slip; reverseTimer; reverseEngaged;
+  drifting: boolean; driftDir: -1 | 0 | 1; driftTime: number; driftHeld: boolean; driftArm: number;
+  driftEnd: 'none' | 'release' | 'cancel'; pressAge: number }   // pressAge: ドリフトボタン押下からの経過 s（ホップ表示用）
+function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: PhysicsMods): void;
+function endDrift(s: CarState, reason: 'release' | 'cancel'): void;
+function addSpeed(s: CarState, dv: number, p: Tuning): void;
 
-// gameplay/ParkingJudge.ts
-interface JudgeResult { posErrMm: number; dLongMm: number; dLatMm: number;
-  angleErrDeg: number; cornerErrMm: [number, number, number, number];
-  insideRatio: number; lineTouch: boolean; }
-function judge(car: CarPose, spot: SpotDef, dims: CarDims): JudgeResult;
+// physics/WallCollision.ts
+interface WallHit { side: -1 | 0 | 1; impact: number; sev: number; scraping: boolean }
+function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning, out: WallHit): WallHit;
 
-// gameplay/Scoring.ts
-type Rank = 'GOD' | 'S' | 'A' | 'B' | 'C' | 'MISS';
-function rankOf(j: JudgeResult, contacts: number, driftFinish: boolean, cfg: RankConfig): Rank; // v0.2
-function scoreOf(j: JudgeResult, rank: Rank, run: RunStats, stage: StageDef, cfg: ScoreConfig): ScoreBreakdown;
-// RunStats.finish: DriftFinishResult { ok, maxDeg, entrySpeed }、ScoreBreakdown に driftFinish / driftMult（v0.2）
+// physics/Collision.ts
+interface MovingObb extends Obb { vx: number; vz: number }
+interface BoxHit { index: number; impact: number; sev: number; nx: number; nz: number; px: number; pz: number; dT: number }
+function collideCarMoving(s: CarState, boxes: readonly MovingObb[], ignore: (i: number) => boolean,
+  p: Tuning, out: BoxHit[]): number;   // 本接触の件数
 
-// gameplay/DriftFinish.ts（v0.2）
-class DriftFinishTracker { update(dt, drifting, slipDeg, speed): void; readonly ready: boolean; result(): DriftFinishResult }
-
-// physics/Collision.ts（v0.2）
-function collideCar(s: CarState, boxes: readonly Obb[], p: Tuning): number; // 最大衝突速度 m/s
+// gameplay
+class MiniTurbo { charge: number; level: 0 | 1 | 2 | 3; update(car: CarState, dt: number, scraping: boolean): 1 | 2 | 3 | 0; addCharge(c: number): void; reset(): void }
+class Boost { remaining: number; readonly env: number; apply(src: BoostSourceId, car: CarState, mult?: number): void;
+  nearMiss(tier: 'near' | 'close', mult: number, car: CarState): void; update(dt: number): void; mods(out: PhysicsMods): PhysicsMods; reset(): void }
+function generateTraffic(course: CourseDef, track: Track): TrafficCarDef[];
+class TrafficSim { reset(): void; step(t: number, dt: number): void; nearby(sU: number, range: number, out: TrafficCarState[]): number;
+  boxes(out: MovingObb[]): number; bump(index: number, dvLong: number, dvLat: number): void }
+class NearMissTracker { update(t: number, player: PlayerFrame, cars: readonly TrafficCarState[], touched: ReadonlySet<number>): NearMissEvent | null; reset(): void }
+class Gates { update(sUPrev: number, sU: number, d: number): number /* gate index or -1 */; reset(): void }
+class Timing { update(sUPrev: number, sU: number, tPrev: number, t: number): TimingEvent | null; reset(): void }
+class GhostRecorder { step(t: number, sample: GhostSample): void; encode(meta: GhostMeta): string; clear(): void }
+class GhostPlayer { static decode(b64: string): GhostPlayer | null; sampleAt(t: number, out: GhostSample): GhostSample; timeAt(sU: number): number }
+function autopilot(car: CarState, f: TrackFrame, track: Track, cars: readonly TrafficCarState[] | null, cfg: AutopilotConfig, out: DriveInput): DriveInput;
 ```
 
-### 8.2 依存の向き
-`states → (gameplay, physics, render, camera, audio, ui)`、`render/ui/audio` は `EventBus` を購読するのみ。`physics`・`gameplay` は他モジュールに依存しない。
+### 10.3 依存の向き
+`states → (gameplay, physics, render, camera, audio, ui, save)`。`physics` は他モジュールに依存しない。`gameplay` は `physics` と `config` のみ。`courses` は型だけを `physics/track`・`gameplay` から参照。`render / audio / ui / camera` は `EventBus` を購読し、ゲーム状態は読み取り専用で参照する。
 
-### 8.3 非機能要件
-- 60fps（ミドル帯ノートPCの内蔵GPU、1920×1080、`devicePixelRatio` 上限 2）。
-- 初回ロード < 2s、バンドル < 400KB gzip。
-- GC 抑制: 毎フレームの Vector3 生成禁止（モジュールスコープの一時変数を再利用）。
-- `?stage=N` で該当ステージを直接 READY 起動、`?debug=1` でパラメータパネル・判定ポリゴン可視化・FPS表示。
+### 10.4 非機能要件
+- 60 fps（ミドル帯ノートPC内蔵GPU、1920×1080、`devicePixelRatio` 上限 2）。目安: draw calls ≤ 250、三角形 ≤ 1.2M（チャンクカリング後）。
+- 初回ロード < 3 s（GLB 事前ロード込み）、JS バンドル < 400 KB gzip（three.js 込み）。
+- コース切替時のビルド < 300 ms（キャッシュ後 0 ms）。
+- 即リトライはフレーム落ちなし（リセットは O(一般車数) の値の書き換えのみ、アロケーションなし）。
+
+### 10.5 テスト方針
+- 純粋ロジック（physics / gameplay / track / HighwayCityLayout / SaveStore）は単体テスト必須。
+- E2E（Node 上で固定ステップを回す）: Autopilot ボットで各コースを完走できること、時間が想定範囲内であること、同一入力で 2 回走らせて全状態が一致すること（決定論）。
+- 描画・音は手動確認（`npm run dev`、`?debug=1`）。各タスクの完了条件に確認手順を書く。

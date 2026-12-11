@@ -25,14 +25,11 @@ export function buildRoads(stage: StageDef, city: CityLayout): THREE.Group {
   const asphaltGeos: THREE.BufferGeometry[] = [];
   const lineGeos: THREE.BufferGeometry[] = [];
 
-  // painted lines must not run through parking spots, crosswalks or across a junction mouth
+  // painted lines must not run through crosswalks or across a junction mouth
   const noPaint = [
     ...stage.roads
       .filter((r) => r.kind === 'intersection')
       .map((r) => rectPolygon({ x: r.x, z: r.z, w: r.width, l: r.length, heading: r.heading })),
-    ...[stage.spot, ...stage.dummySpots].map((s) =>
-      rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }, 0.8),
-    ),
     ...stage.roads.filter((r) => r.kind === 'crosswalk').map((c) => rectPolygon({ x: c.x, z: c.z, w: c.width, l: c.length, heading: c.heading }, 0.6)),
   ];
   const paintable = (r: Rect) => !noPaint.some((p) => polygonsOverlap(rectPolygon(r), p));
@@ -57,7 +54,7 @@ export function buildRoads(stage: StageDef, city: CityLayout): THREE.Group {
     asphaltGeos.push(rectGeo(r, 0, 8));
     if (road.kind !== 'road') continue;
 
-    // solid edge lines, split into dashes-sized pieces so spots/crosswalks can cut them
+    // solid edge lines, split into dashes-sized pieces so crosswalks can cut them
     const half = road.length / 2;
     for (const side of [-1, 1]) {
       for (let s = -half; s < half; s += 1) {

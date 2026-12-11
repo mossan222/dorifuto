@@ -1,7 +1,7 @@
 // Procedural city layout from a StageDef (pure TS, no Three.js → unit-testable).
 // Produces sidewalks, building lots lined up flush behind the sidewalks (sized to the GLB
 // footprints of an optional catalogue), a skyline scatter, and street furniture (traffic lights,
-// signs, lamps, trees, café parasols, dumpsters, cones) that never overlaps roads, spots,
+// signs, lamps, trees, café parasols, dumpsters, cones) that never overlaps roads,
 // obstacles or each other.
 import { forwardOf, obbPolygon, rightOf, type Polygon, type Vec2 } from '../../physics/math2d';
 import type { RoadDef, StageDef } from '../../stages/StageTypes';
@@ -204,12 +204,9 @@ export function generateCity(stage: StageDef, cfg = CITY, catalog?: CityCatalog)
   const roadRects = roads.map(roadRect);
   const sw = cfg.sidewalkWidth;
 
-  // Areas no building may overlap: roads (+ sidewalks), spots, obstacles.
+  // Areas no building may overlap: roads (+ sidewalks), obstacles.
   const blockers: Polygon[] = [
     ...roadRects.map((r) => rectPolygon(r, sw)),
-    ...[stage.spot, ...stage.dummySpots].map((s) =>
-      rectPolygon({ x: s.x, z: s.z, w: s.width, l: s.length, heading: s.heading }, 1.5),
-    ),
     ...stage.obstacles.map((o) => rectPolygon({ x: o.x, z: o.z, w: o.width, l: o.length, heading: o.heading }, 1.0)),
   ];
   // placed buildings with a bounding circle for a cheap pre-test before SAT

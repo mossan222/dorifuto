@@ -1,5 +1,4 @@
 // ?debug=1 parameter panel (lil-gui, loaded on demand). Edits the live config objects in place.
-import { DRIFT_FINISH_CONFIG, RANK_CONFIG, SCORE_CONFIG } from '../config/ranks';
 import { TUNING, type Tuning } from '../config/tuning';
 
 type Range = [number, number, number]; // min, max, step
@@ -73,16 +72,6 @@ export async function createDebugPanel(): Promise<void> {
     for (const [key, [min, max, step]] of g.keys) f.add(TUNING, key, min, max, step);
     if (!g.open) f.close();
   }
-
-  const df = gui.addFolder('ドリフト・フィニッシュ');
-  df.add(DRIFT_FINISH_CONFIG, 'windowSec', 0, 5, 0.05);
-  df.add(DRIFT_FINISH_CONFIG, 'minAngleDeg', 0, 90, 1);
-  df.add(DRIFT_FINISH_CONFIG, 'minDurationSec', 0, 2, 0.05);
-  df.add(RANK_CONFIG, 'noDriftCap', ['GOD', 'S', 'A', 'B', 'C']);
-  df.add(SCORE_CONFIG, 'finishBase', 0, 5000, 50);
-  df.add(SCORE_CONFIG, 'finishAngleMax', 0, 5000, 50);
-  df.add(SCORE_CONFIG, 'finishSpeedMax', 0, 5000, 50);
-  df.add(SCORE_CONFIG, 'finishMult', 1, 3, 0.05);
 
   gui.add({ dump: () => console.log(JSON.stringify(TUNING, null, 2)) }, 'dump').name('TUNING を console に出力');
 }

@@ -1,4 +1,5 @@
-// In-game HUD (timer, speed, drift angle, DRIFT READY badge, countdown, hint, debug text).
+// In-game HUD (timer, speed, drift angle, countdown, debug text).
+import { fmtTime } from './format';
 
 function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
   const d = document.createElement('div');
@@ -15,8 +16,6 @@ export class Hud {
   private speed: HTMLDivElement;
   private drift: HTMLDivElement;
   private center: HTMLDivElement;
-  private hint: HTMLDivElement;
-  private ready: HTMLDivElement;
   private debug: HTMLDivElement;
   private last = new Map<HTMLElement, string>();
 
@@ -28,8 +27,6 @@ export class Hud {
     this.speed = el(this.root, 'hud-speed mono');
     this.drift = el(this.root, 'hud-drift mono');
     this.center = el(this.root, 'hud-center hidden');
-    this.hint = el(this.root, 'hud-hint hidden', '枠に半分以上入れて停車！');
-    this.ready = el(this.root, 'hud-ready hidden', 'DRIFT READY!');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -44,9 +41,8 @@ export class Hud {
     this.set(this.stage, `STAGE ${index + 1}　${name}`);
   }
 
-  setTimer(elapsed: number, limit: number): void {
-    this.set(this.timer, `${elapsed.toFixed(2).padStart(5, '0')} <small>/ ${limit.toFixed(2)}</small>`);
-    this.timer.classList.toggle('warn', limit - elapsed <= 3 && elapsed < limit);
+  setTimer(elapsed: number): void {
+    this.set(this.timer, fmtTime(elapsed));
   }
 
   setSpeed(mps: number): void {
@@ -65,15 +61,6 @@ export class Hud {
     this.center.classList.toggle('hidden', text === null);
     this.center.classList.toggle('fail', fail);
     if (text !== null) this.set(this.center, text);
-  }
-
-  showHint(on: boolean): void {
-    this.hint.classList.toggle('hidden', !on);
-  }
-
-  /** Drift-finish condition met: stopping in the spot now unlocks S / GOD (SPEC 3.9). */
-  setDriftReady(on: boolean): void {
-    this.ready.classList.toggle('hidden', !on);
   }
 
   setDebug(text: string | null): void {

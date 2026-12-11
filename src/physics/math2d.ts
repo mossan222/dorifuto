@@ -4,6 +4,13 @@
 export type Vec2 = [number, number];
 export type Polygon = Vec2[];
 
+/** Position + heading on the XZ plane. */
+export interface Pose2 {
+  x: number;
+  z: number;
+  heading: number;
+}
+
 export const DEG = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
 
