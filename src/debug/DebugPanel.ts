@@ -53,6 +53,9 @@ const GROUPS: Group[] = [
       ['DRIFT_STEER_DEADZONE', [0, 1, 0.05]],
       ['LAT_DRIFT_EXIT', [0, 20, 0.5]],
       ['GRIP_RECOVERY_TIME', [0.05, 2, 0.05]],
+      ['DRIFT_EXIT_ALIGN', [0, 30, 0.5]],
+      ['DRIFT_EXIT_STEER_SCALE', [0, 1, 0.05]],
+      ['DRIFT_EXIT_THRUST_HEADING', [0, 1, 0.05]],
     ],
   },
   {

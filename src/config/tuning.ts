@@ -27,6 +27,9 @@ export interface Tuning {
   LAT_GRIP_LOWSPEED: number;
   LAT_DRIFT_EXIT: number;
   GRIP_RECOVERY_TIME: number;
+  DRIFT_EXIT_ALIGN: number;
+  DRIFT_EXIT_STEER_SCALE: number;
+  DRIFT_EXIT_THRUST_HEADING: number;
   MAX_SLIP: number;
   DRIFT_MIN_SPEED: number;
   DRIFT_EXIT_SPEED: number;
@@ -75,8 +78,11 @@ export const TUNING: Tuning = {
   YAW_RESPONSE_GRIP: 10, // 1/s
   LAT_GRIP: 12, // 1/s
   LAT_GRIP_LOWSPEED: 20, // 1/s (|v| < 2)
-  LAT_DRIFT_EXIT: 6, // 1/s: lateral damping right after a drift
-  GRIP_RECOVERY_TIME: 0.25, // s
+  LAT_DRIFT_EXIT: 2.5, // 1/s: lateral damping right after a drift (gripBlend 0, eased up to LAT_GRIP)
+  GRIP_RECOVERY_TIME: 0.5, // s: gripBlend 0 → 1 after a drift (smoothstep-eased where used)
+  DRIFT_EXIT_ALIGN: 7, // 1/s: recovery: the nose turns toward the velocity (×(1 − ease(gripBlend)))
+  DRIFT_EXIT_STEER_SCALE: 0.35, // recovery: grip yaw target ×this at gripBlend 0 (→ 1 with the ease)
+  DRIFT_EXIT_THRUST_HEADING: 0.3, // recovery: share of thrust / boost kick along the nose at gripBlend 0 (rest along the velocity)
   MAX_SLIP: 50, // deg: safety clamp while gripping
   DRIFT_MIN_SPEED: 15, // m/s: needed to start a drift
   DRIFT_EXIT_SPEED: 11, // m/s: below this the drift cancels

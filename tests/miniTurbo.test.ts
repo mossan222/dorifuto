@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MINI_TURBO } from '../src/config/boost';
+import { MINI_TURBO, MT_SOURCES } from '../src/config/boost';
 import { FIXED_DT, TUNING } from '../src/config/tuning';
+import { Boost } from '../src/gameplay/Boost';
 import { MiniTurbo } from '../src/gameplay/MiniTurbo';
 import { createCarState, endDrift, resetCarState, stepCar, type CarState, type DriveInput } from '../src/physics/CarPhysics';
-import { DEG } from '../src/physics/math2d';
+import { DEG, wrapPi } from '../src/physics/math2d';
 
 const input = (o: Partial<DriveInput> = {}): DriveInput => ({ throttle: 0, brake: 0, steer: 0, drift: false, ...o });
 
@@ -99,6 +100,36 @@ describe('MiniTurbo charge (SPEC 3.6)', () => {
     expect(mt.cancelled).toBe(true);
     expect(mt.charge).toBe(0);
     expect(mt.level).toBe(0);
+  });
+
+  it('a fired turbo pushes along the exit line, not into the inside (SPEC 3.3 recovery / 3.7)', () => {
+    // release a tight right drift at LV2, boost applied as in RaceSim, steer neutral
+    const exitTurn = (tuning: typeof TUNING) => {
+      const car = driftingCar(50, 1);
+      const mt = new MiniTurbo();
+      const boost = new Boost(undefined, undefined, tuning);
+      const mods = { capBonus: 0, boostAccel: 0 };
+      for (let i = 0; i < 1.6 / FIXED_DT; i++) {
+        stepCar(car, input({ drift: true, steer: 1, throttle: 1 }), FIXED_DT, tuning);
+        mt.update(car, FIXED_DT, false);
+      }
+      const phi0 = Math.atan2(car.vx, car.vz);
+      const v0 = Math.hypot(car.vx, car.vz);
+      for (let i = 0; i < 0.5 / FIXED_DT; i++) {
+        boost.mods(mods);
+        stepCar(car, input({ throttle: 1 }), FIXED_DT, tuning, mods);
+        const lv = mt.update(car, FIXED_DT, false);
+        if (lv) boost.apply(MT_SOURCES[lv - 1], car);
+        boost.update(FIXED_DT);
+      }
+      expect(Math.hypot(car.vx, car.vz)).toBeGreaterThan(v0 + 3); // the turbo still lands
+      return Math.abs(wrapPi(Math.atan2(car.vx, car.vz) - phi0)) / DEG;
+    };
+    const turn = exitTurn(TUNING);
+    expect(turn).toBeLessThan(18);
+    // without the recovery blend (nose-only thrust, no alignment) the car dives much further in
+    const legacy = exitTurn({ ...TUNING, DRIFT_EXIT_ALIGN: 0, DRIFT_EXIT_THRUST_HEADING: 1, LAT_DRIFT_EXIT: 6, GRIP_RECOVERY_TIME: 0.25 });
+    expect(legacy).toBeGreaterThan(turn + 10);
   });
 
   it('scraping halves the charge rate; charge saturates at LV3', () => {

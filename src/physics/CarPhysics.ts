@@ -96,7 +96,24 @@ export function endDrift(s: CarState, reason: 'release' | 'cancel'): void {
   s.driftEnd = reason;
 }
 
-/** Instant speed kick along the heading (drifting: along the velocity), capped at MAX_SPEED_ABS. */
+/** Smoothstep ease of gripBlend: slow at both ends, so the drift's sideways momentum fades out gently. */
+export function gripEase(g: number): number {
+  const t = clamp01(g);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Share of thrust along the nose (rest along the velocity). 1 in plain grip; right after a drift
+ * it starts at DRIFT_EXIT_THRUST_HEADING so a boost does not shove the car toward the inside.
+ */
+export function thrustHeadingShare(s: CarState, p: Tuning): number {
+  return s.gripBlend >= 1 ? 1 : lerp(p.DRIFT_EXIT_THRUST_HEADING, 1, gripEase(s.gripBlend));
+}
+
+/**
+ * Instant speed kick, capped at MAX_SPEED_ABS. Drifting: along the velocity. Grip: along the heading,
+ * blended toward the velocity while recovering from a drift (thrustHeadingShare).
+ */
 export function addSpeed(s: CarState, dv: number, p: Tuning): void {
   const v = Math.hypot(s.vx, s.vz);
   if (s.drifting && v > 1e-6) {
@@ -105,8 +122,18 @@ export function addSpeed(s: CarState, dv: number, p: Tuning): void {
     s.vz *= k;
     return;
   }
-  s.vx += Math.sin(s.heading) * dv;
-  s.vz += Math.cos(s.heading) * dv;
+  let dx = Math.sin(s.heading);
+  let dz = Math.cos(s.heading);
+  const w = thrustHeadingShare(s, p);
+  if (w < 1 && v > 1e-6 && dx * s.vx + dz * s.vz > 0) {
+    dx = w * dx + ((1 - w) * s.vx) / v;
+    dz = w * dz + ((1 - w) * s.vz) / v;
+    const n = Math.hypot(dx, dz);
+    dx /= n;
+    dz /= n;
+  }
+  s.vx += dx * dv;
+  s.vz += dz * dv;
   const v2 = Math.hypot(s.vx, s.vz);
   if (v2 > p.MAX_SPEED_ABS) {
     const k = p.MAX_SPEED_ABS / v2;
@@ -196,8 +223,11 @@ function stepGrip(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Rea
   let fx = Math.sin(s.heading);
   let fz = Math.cos(s.heading);
   let vF = s.vx * fx + s.vz * fz;
-  const vL0 = s.vx * -fz + s.vz * fx; // right = (-cosθ, sinθ) = (-fz, fx)
+  let vL0 = s.vx * -fz + s.vz * fx; // right = (-cosθ, sinθ) = (-fz, fx)
   const speed = Math.hypot(vF, vL0);
+  const recovering = s.gripBlend < 1; // just left a drift (SPEC 3.3 recovery)
+  const ease = gripEase(s.gripBlend);
+  const vFIn = vF;
 
   // --- 1. longitudinal ---
   if (inp.throttle > 0) {
@@ -211,6 +241,15 @@ function stepGrip(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Rea
   if (mods.boostAccel > 0 && inp.brake < 0.5) {
     const r = clamp01(vF / vCap);
     vF += mods.boostAccel * (1 - r * r) * dt;
+  }
+
+  // recovery: part of the thrust follows the velocity instead of the inward-pointing nose
+  if (recovering && vFIn > 0 && vF > vFIn) {
+    const gain = vF - vFIn;
+    const w = thrustHeadingShare(s, p);
+    const k = (gain * (1 - w)) / speed; // (1 − w)·gain along the unit velocity (vFIn, vL0)/speed
+    vF = vFIn + gain * w + k * vFIn;
+    vL0 += k * vL0;
   }
 
   if (inp.brake > 0) {
@@ -245,25 +284,33 @@ function stepGrip(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Rea
   // --- 2. yaw ---
   const delta = inp.steer * steerMaxRad(vF, p);
   const latCap = p.GRIP_LAT_ACCEL / Math.max(Math.abs(vF), 1);
-  const wTarget = clamp(-(vF * Math.tan(delta)) / p.WHEELBASE, -latCap, latCap);
+  // recovery: steering bites gradually, so a held steer-in does not whip the nose further inside
+  const steerScale = recovering ? lerp(p.DRIFT_EXIT_STEER_SCALE, 1, ease) : 1;
+  const wTarget = clamp(-(vF * Math.tan(delta)) / p.WHEELBASE, -latCap, latCap) * steerScale;
   s.yawRate += (wTarget - s.yawRate) * (1 - Math.exp(-p.YAW_RESPONSE_GRIP * dt));
   // kinematic cap: a gripping car cannot yaw faster than its rolling speed allows
   const cap = (speed * Math.tan(p.STEER_MAX_LOW * DEG)) / p.WHEELBASE;
   if (s.gripBlend >= 1 && Math.abs(s.yawRate) > cap) s.yawRate = Math.sign(s.yawRate) * cap;
   s.heading += s.yawRate * dt;
 
-  // --- 3. lateral (re-decompose on the new heading) ---
   const vx0 = fx * vF + -fz * vL0;
   const vz0 = fz * vF + fx * vL0;
+  // recovery: the nose swings out toward the velocity, so the slip closes from both sides
+  // instead of the velocity snapping onto the inward-pointing nose
+  if (recovering && speed > 1) {
+    const beta = wrapPi(Math.atan2(vx0, vz0) - s.heading);
+    if (Math.abs(beta) < Math.PI / 2) s.heading += beta * (1 - Math.exp(-p.DRIFT_EXIT_ALIGN * (1 - ease) * dt));
+  }
+
+  // --- 3. lateral (re-decompose on the new heading) ---
   fx = Math.sin(s.heading);
   fz = Math.cos(s.heading);
   vF = vx0 * fx + vz0 * fz;
   const vL = vx0 * -fz + vz0 * fx;
 
-  const recovering = s.gripBlend < 1;
   s.gripBlend = Math.min(1, s.gripBlend + dt / p.GRIP_RECOVERY_TIME);
   const grip = speed < 2 ? p.LAT_GRIP_LOWSPEED : p.LAT_GRIP;
-  const mu = lerp(p.LAT_DRIFT_EXIT, grip, s.gripBlend);
+  const mu = lerp(p.LAT_DRIFT_EXIT, grip, gripEase(s.gripBlend));
   let vL2 = vL * Math.exp(-mu * dt);
   if (recovering) {
     // just left a drift: keep the speed, only the direction lines up with the nose

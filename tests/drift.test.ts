@@ -5,12 +5,13 @@ import {
   carSpeed,
   createCarState,
   endDrift,
+  gripEase,
   resetCarState,
   stepCar,
   type CarState,
   type DriveInput,
 } from '../src/physics/CarPhysics';
-import { DEG } from '../src/physics/math2d';
+import { DEG, wrapPi } from '../src/physics/math2d';
 
 const input = (o: Partial<DriveInput> = {}): DriveInput => ({
   throttle: 0,
@@ -204,6 +205,84 @@ describe('drift – end (SPEC 3.4)', () => {
     expect(Math.abs(s.slip)).toBeLessThan(3 * DEG);
   });
 
+  it('gripEase is a smoothstep on [0, 1]', () => {
+    expect(gripEase(-1)).toBe(0);
+    expect(gripEase(0)).toBe(0);
+    expect(gripEase(0.5)).toBeCloseTo(0.5, 12);
+    expect(gripEase(1)).toBe(1);
+    expect(gripEase(2)).toBe(1);
+    expect(gripEase(0.1)).toBeLessThan(0.1); // slow start: the sideways momentum lingers
+  });
+});
+
+describe('drift – exit recovery (SPEC 3.3)', () => {
+  /** Hold a tight drift at 40 m/s, then release into `after` and report the exit. */
+  function exit(tuning: typeof TUNING, after: DriveInput, seconds = 0.5) {
+    const s = carAt(40);
+    for (let i = 0; i < 1.5 / FIXED_DT; i++) stepCar(s, input({ drift: true, steer: 1, throttle: 1 }), FIXED_DT, tuning);
+    const slip0 = Math.abs(s.slip);
+    const phi0 = Math.atan2(s.vx, s.vz);
+    const x0 = s.x;
+    const z0 = s.z;
+    const slipAt: number[] = [];
+    for (let i = 0; i < seconds / FIXED_DT; i++) {
+      stepCar(s, after, FIXED_DT, tuning);
+      slipAt.push(Math.abs(s.slip));
+    }
+    const turn = -wrapPi(Math.atan2(s.vx, s.vz) - phi0) / DEG; // > 0 = toward the inside (right)
+    const inside = (s.x - x0) * -Math.cos(phi0) + (s.z - z0) * Math.sin(phi0); // m right of the release line
+    return { s, slip0, slipAt, turn, inside };
+  }
+  const legacy = { ...TUNING, DRIFT_EXIT_ALIGN: 0, DRIFT_EXIT_STEER_SCALE: 1, DRIFT_EXIT_THRUST_HEADING: 1, LAT_DRIFT_EXIT: 6, GRIP_RECOVERY_TIME: 0.25 };
+
+  it('neutral release: the line keeps most of its direction while the nose swings out to meet it', () => {
+    const r = exit(TUNING, input({ throttle: 1 }));
+    expect(r.slip0).toBeGreaterThan(25 * DEG);
+    expect(r.turn).toBeGreaterThan(0); // still carries through the corner a little
+    expect(r.turn).toBeLessThan(16);
+    expect(r.inside).toBeLessThan(4.5);
+    expect(r.slipAt[Math.round(0.15 / FIXED_DT)]).toBeLessThan(r.slip0 * 0.5); // smooth, quick convergence
+    expect(r.slipAt[r.slipAt.length - 1]).toBeLessThan(1 * DEG);
+    const old = exit(legacy, input({ throttle: 1 }));
+    expect(old.turn).toBeGreaterThan(r.turn + 15);
+    expect(old.inside).toBeGreaterThan(r.inside * 2);
+  });
+
+  it('the nose aligns toward the velocity during recovery (DRIFT_EXIT_ALIGN)', () => {
+    const noAlign = exit({ ...TUNING, DRIFT_EXIT_ALIGN: 0 }, input({ throttle: 1 }), 0.25);
+    const aligned = exit(TUNING, input({ throttle: 1 }), 0.25);
+    expect(aligned.turn).toBeLessThan(noAlign.turn - 5);
+  });
+
+  it('steer held in after the release bites gradually (DRIFT_EXIT_STEER_SCALE)', () => {
+    const soft = exit(TUNING, input({ throttle: 1, steer: 1 }), 0.3);
+    const full = exit({ ...TUNING, DRIFT_EXIT_STEER_SCALE: 1 }, input({ throttle: 1, steer: 1 }), 0.3);
+    expect(soft.turn).toBeLessThan(full.turn);
+    expect(soft.turn).toBeLessThan(18);
+    // after the recovery the steering is back to full grip
+    expect(soft.s.gripBlend).toBeLessThan(1);
+    run(soft.s, input({ throttle: 1, steer: 1 }), TUNING.GRIP_RECOVERY_TIME);
+    expect(soft.s.gripBlend).toBe(1);
+  });
+
+  it('addSpeed right after a release kicks between the velocity and the nose', () => {
+    const s = carAt(40);
+    for (let i = 0; i < 1.5 / FIXED_DT; i++) stepCar(s, input({ drift: true, steer: 1, throttle: 1 }), FIXED_DT, TUNING);
+    stepCar(s, input({ throttle: 1 }), FIXED_DT, TUNING); // release step
+    const phiV = Math.atan2(s.vx, s.vz);
+    const vx = s.vx;
+    const vz = s.vz;
+    addSpeed(s, 5, TUNING);
+    const kick = Math.atan2(s.vx - vx, s.vz - vz);
+    const fromV = Math.abs(wrapPi(kick - phiV));
+    const fromNose = Math.abs(wrapPi(kick - s.heading));
+    expect(Math.hypot(s.vx - vx, s.vz - vz)).toBeCloseTo(5, 9);
+    expect(fromV).toBeLessThan(fromNose); // mostly along the velocity at gripBlend ≈ 0
+    expect(fromV + fromNose).toBeCloseTo(Math.abs(wrapPi(s.heading - phiV)), 9); // in between
+  });
+});
+
+describe('drift – end (SPEC 3.4) cont.', () => {
   it('cancel below DRIFT_EXIT_SPEED; holding the button does not restart it', () => {
     const s = carAt(20);
     startDrift(s, 1);

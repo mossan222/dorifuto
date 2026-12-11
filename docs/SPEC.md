@@ -354,8 +354,11 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 | `GRIP_LAT_ACCEL` | 16 m/s² | 新規 | グリップ旋回の横G上限 |
 | `YAW_RESPONSE_GRIP` | 10 1/s | 流用 | |
 | `LAT_GRIP` / `LAT_GRIP_LOWSPEED` | 12 / 20 1/s | 流用 | |
-| `LAT_DRIFT_EXIT` | 6 1/s | 新規 | ドリフト直後の横速度減衰（旧 `LAT_DRIFT` 置換） |
-| `GRIP_RECOVERY_TIME` | 0.25 s | 変更（0.35→） | |
+| `LAT_DRIFT_EXIT` | 2.5 1/s | 新規（6→2.5） | ドリフト直後の横速度減衰（旧 `LAT_DRIFT` 置換）。`ease(gripBlend)` で `LAT_GRIP` へ |
+| `GRIP_RECOVERY_TIME` | 0.5 s | 変更（0.35→0.25→0.5） | 復帰フェーズの長さ（横の慣性が残る時間） |
+| `DRIFT_EXIT_ALIGN` | 7 1/s | 新規 | 復帰中、車体向きを速度ベクトルへ寄せる速さ（×`1 − ease`） |
+| `DRIFT_EXIT_STEER_SCALE` | 0.35 | 新規 | 復帰直後のヨー目標倍率（`ease` で 1 へ） |
+| `DRIFT_EXIT_THRUST_HEADING` | 0.3 | 新規 | 復帰直後の駆動力・ブースト加算のうち鼻先方向の割合（残りは速度方向。`ease` で 1 へ） |
 | `MAX_SLIP` | 50° | 変更 | グリップ時の安全クランプ |
 | `DRIFT_MIN_SPEED` | 15 m/s | 新規 | ドリフト開始に必要な速度 |
 | `DRIFT_EXIT_SPEED` | 11 m/s | 変更（3→） | これ未満で自動キャンセル |
@@ -376,9 +379,13 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 旧 `stepCar` の構造（前後/横速度へ分解 → 前後 → ヨー → 新しい向きで再分解 → 横減衰 → 積分）を維持し、以下を変更する。
 ```
 vCap = MAX_SPEED_FWD·(1 + mods.capBonus)                     // mods は Boost（3.7）由来（env 込み）
+ease(g) = smoothstep(clamp01(g)) = g²(3 − 2g);  e = ease(gripBlend)（ステップ開始時の値）
+thrustHeadingShare = gripBlend ≥ 1 ? 1 : lerp(DRIFT_EXIT_THRUST_HEADING, 1, e)
 前後:
   throttle > 0 かつ vF ≥ −0.5 かつ vF < vCap:  vF += ENGINE_ACCEL·(1 − (vF/vCap)²)·throttle·dt
   mods.boostAccel > 0 かつ brake < 0.5:        vF += mods.boostAccel·(1 − clamp01(vF/vCap)²)·dt   // アクセル不要
+  復帰中（gripBlend < 1）かつ vF > 0: 上 2 行の増分 gain のうち w = thrustHeadingShare の分だけ鼻先方向、
+    残り (1 − w)·gain は速度ベクトル方向に加える（ミニターボ直後にイン側へ押し込まない）
   ブレーキ・後退: 旧ロジック流用（サイドブレーキ分岐は削除）
   vF = approachZero(vF, (ROLL_DRAG + AIR_DRAG·vF²)·dt)
   vF > vCap なら vF = max(vCap, vF − OVERSPEED_DECEL·dt)
@@ -387,11 +394,15 @@ vCap = MAX_SPEED_FWD·(1 + mods.capBonus)                     // mods は Boost�
   δ   = steer·steerMaxRad(vF)                                  // 旧式流用（LOW→HIGH を速度で補間）
   ωT  = −vF·tan δ / WHEELBASE
   ωT  = clamp(ωT, −GRIP_LAT_ACCEL/max(abs(vF),1), +GRIP_LAT_ACCEL/max(abs(vF),1))   // 横G上限
+  復帰中: ωT ×= lerp(DRIFT_EXIT_STEER_SCALE, 1, e)            // 内ステアを握ったままでも鼻先が急に切れ込まない
   yawRate += (ωT − yawRate)·(1 − exp(−YAW_RESPONSE_GRIP·dt))
   低速の運動学的キャップ（旧式）を維持
+  θ += yawRate·dt
+  復帰中かつ speed > 1 かつ abs(β) < 90°（β = wrapPi(atan2(vx, vz) − θ)）:
+    θ += β·(1 − exp(−DRIFT_EXIT_ALIGN·(1 − e)·dt))            // 鼻先を進行方向へ寄せる（スリップを両側から閉じる）
 横:
   gripBlend = min(1, gripBlend + dt/GRIP_RECOVERY_TIME)
-  μ   = lerp(LAT_DRIFT_EXIT, grip(speed), gripBlend)
+  μ   = lerp(LAT_DRIFT_EXIT, grip(speed), ease(gripBlend))
   vL2 = vL·exp(−μ·dt)
   gripBlend < 1（ドリフト直後の復帰中）: vF = sign(vF)·sqrt(max(0, vF² + vL² − vL2²))   // 速さを保存して向きだけ揃える
   ドリフト外の slip を MAX_SLIP でクランプ（速さ保存、旧式流用）
@@ -435,7 +446,7 @@ aLat = lerp(DRIFT_ALAT_WIDE, DRIFT_ALAT_TIGHT, k)
 | ドリフトボタンを離した | `release` | 段階 ≥1 なら発動 |
 | `speed < DRIFT_EXIT_SPEED` | `cancel` | 消失 |
 | 壁 `sev ≥ WALL_DRIFT_CANCEL_SEV` / 一般車 `sev ≥ TRAFFIC_DRIFT_CANCEL_SEV` | `cancel` | 消失 |
-- 終了ステップで `drifting=false, gripBlend=0, driftEnd=reason`（次ステップ開始時に `'none'` に戻す）。`endDrift` は drifting 中のみ有効（同ステップで release 済みなら衝突による cancel は無視）。以降 3.3 の復帰処理で速さを保ったまま向きが揃う（＝離した瞬間にイン側へ向かって加速する MK 的挙動）。
+- 終了ステップで `drifting=false, gripBlend=0, driftEnd=reason`（次ステップ開始時に `'none'` に戻す）。`endDrift` は drifting 中のみ有効（同ステップで release 済みなら衝突による cancel は無視）。以降 3.3 の復帰処理で速さを保ったまま向きが揃う。復帰フェーズ（`GRIP_RECOVERY_TIME`）では横グリップを smoothstep でゆっくり戻し、鼻先を速度ベクトル側へ振り戻し（`DRIFT_EXIT_ALIGN`）、ステア応答と駆動方向もなめらかに戻すため、解除直後は横の慣性を残して外へ少し流れながら出口ラインへ収束する（イン側の壁へ吸い込まれない）。目安: 40 m/s・タイトドリフトをニュートラルで解除すると、進行方向のイン側への折れは約 13°（旧 34°）、0.4 s 後のイン側へのずれは約 3 m（旧 7 m）。
 
 ### 3.5 旋回半径と速度の目安（テストの期待値にも使う）
 
@@ -493,7 +504,7 @@ driftEnd == 'cancel':                    C=0（driftEnd(cancel)、小さな煙�
 **合成ルール**（加算で青天井にならないこと）
 ```
 apply(src):
-  addSpeed(car, src.dv·mult)                  // 進行方向（ドリフト中は速度ベクトル方向）に加算、MAX_SPEED_ABS でクランプ
+  addSpeed(car, src.dv·mult)                  // 鼻先方向（ドリフト中は速度ベクトル方向、復帰中は thrustHeadingShare で両者をブレンド）に加算、MAX_SPEED_ABS でクランプ
   if !active || src.capBonus ≥ capBonus: capBonus = src.capBonus; accel = src.accel
   remaining = min(BOOST_MAX_TIME, max(remaining, src.duration·mult))
   boost イベント発行
@@ -1150,6 +1161,8 @@ interface CarState { x; z; heading; vx; vz; yawRate; steer; gripBlend; slip; rev
 function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: PhysicsMods): void;
 function endDrift(s: CarState, reason: 'release' | 'cancel'): void;
 function addSpeed(s: CarState, dv: number, p: Tuning): void;
+function gripEase(g: number): number;                       // smoothstep（3.3 復帰）
+function thrustHeadingShare(s: CarState, p: Tuning): number; // 復帰中の駆動方向ブレンド（3.3）
 
 // physics/WallCollision.ts
 interface WallHit { side: -1 | 0 | 1; impact: number; sev: number; scraping: boolean }
