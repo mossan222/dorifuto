@@ -48,4 +48,53 @@ export const HIGHWAY_CITY = {
   LAMP_HEIGHT: 6.5, // m
   GROUND_MARGIN: 700, // m: ground plane beyond the course bounds
   FLOOR_HEIGHT: 3.2, // m: facade texture floor height (procedural fallback buildings)
+  // middle-distance rows (Kenney front / back models) behind the street front
+  MID_ROW_D: [60, 92] as readonly number[], // m: near face of each row from the centre line
+  MID_ROW_CHANCE: 0.85, // lot filled (else a gap / side street)
+  MID_ROW_GAP: [0.5, 5] as readonly [number, number], // m between neighbours along the row
+  MID_ROW_SKIP: [14, 30] as readonly [number, number], // m: side street when a lot is left empty
+  // waterfront: sea beyond the course side with the fewest centre-line samples near it
+  SEA_OFFSET: 130, // m: quay line beyond the course bounds
+  SEA_PROBE: 250, // m: samples this close to a bounds edge count against that side
+  SEA_WIDTH: 700, // m: quay → far shore
+  SEA_SPAN: 1600, // m: sea extends this far beyond the bounds along the quay
+  QUAY_MARGIN: 12, // m: buildings keep off the quay line
+  QUAY_HEIGHT: 1.2, // m: quay wall above the water
+};
+
+/** Far skyline silhouettes (InstancedMesh, SPEC 8.5). */
+export const SILHOUETTE = {
+  COUNT: 520,
+  TRIES: 10,
+  MIN_DIST: 300, // m from every centre-line sample
+  MAX_DIST: 1050, // m: beyond this the camera far plane (1200 m) clips them anyway
+  GAP: 6, // m between towers
+  CLUSTERS: 4, // downtown clusters (taller, denser)
+  CLUSTER_RADIUS: 320, // m
+  CLUSTER_SHARE: 0.45, // share of towers drawn around a cluster centre
+  /** Size classes (one InstancedMesh each): footprint w × d, nominal height h (m). */
+  PROTOTYPES: [
+    { w: 26, d: 26, h: 70 },
+    { w: 34, d: 24, h: 95 },
+    { w: 30, d: 30, h: 125 },
+    { w: 40, d: 28, h: 150 },
+    { w: 24, d: 24, h: 180 },
+    { w: 36, d: 36, h: 220 },
+  ] as readonly { w: number; d: number; h: number }[],
+  /** Selection weights of the prototypes outside / inside a cluster. */
+  WEIGHTS: [5, 5, 4, 2, 1, 0.5] as readonly number[],
+  CLUSTER_WEIGHTS: [1, 2, 3, 4, 3, 2] as readonly number[],
+  SCALE_JITTER: 0.12, // ± per-instance size variation
+  BAY: 4, // m: window bay width (texture repeat)
+  FLOOR: 4, // m: floor height (texture repeat)
+  HAZE_NEAR: 150, // m: own aerial-perspective fade (starts with the scene fog, which ends at 650 m)
+  HAZE_FAR: 1150, // m: fully horizon-coloured before the far plane
+  HAZE_MAX: 1.0,
+};
+
+/** Ground plane city-block texture (one repeat covers 3 × 3 blocks). */
+export const GROUND_BLOCKS = {
+  BLOCK: 90, // m per block incl. half the street on each side
+  STREET: 14, // m
+  SIDEWALK: 3, // m
 };

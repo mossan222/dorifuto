@@ -42,38 +42,38 @@ describe('Track – arc-length table', () => {
 
   it('right curves have kappa < 0, left curves kappa > 0', () => {
     const p = createTrackPoint();
-    expect(bay.sampleAt(300, p).kappa).toBeLessThan(0); // R250 right
-    expect(bay.sampleAt(600, p).kappa).toBeGreaterThan(0); // R160 left
+    expect(bay.sampleAt(270, p).kappa).toBeLessThan(0); // R170 right
+    expect(bay.sampleAt(570, p).kappa).toBeGreaterThan(0); // R100 left
     expect(Math.abs(bay.sampleAt(100, p).kappa)).toBeLessThan(1e-6); // straight
   });
 
-  it('R120 section: 1/|kappa| ≈ 120 ±3%, bank ≈ 7/120 rad (right side down)', () => {
+  it('R90 section: 1/|kappa| ≈ 90 ±3%, bank ≈ 7/90 rad (right side down)', () => {
     const p = createTrackPoint();
-    for (let s = 1095 + 30; s <= 1283 - 30; s += 1) {
+    for (let s = 1175 + 30; s <= 1387 - 30; s += 1) {
       bay.sampleAt(s, p);
-      expect(Math.abs(1 / Math.abs(p.kappa) - 120) / 120).toBeLessThan(0.03);
+      expect(Math.abs(1 / Math.abs(p.kappa) - 90) / 90).toBeLessThan(0.03);
     }
-    bay.sampleAt(1189, p);
+    bay.sampleAt(1281, p);
     expect(p.bank).toBeGreaterThan(0);
-    expect(p.bank).toBeCloseTo(TRACK.BANK_GAIN / 120, 2);
+    expect(p.bank).toBeCloseTo(TRACK.BANK_GAIN / 90, 2);
     expect(p.bank).toBeLessThanOrEqual(TRACK.BANK_MAX * DEG);
   });
 
   it('heading psi rotates by the path angle across an arc', () => {
     const p = createTrackPoint();
-    const a = bay.sampleAt(1095 - 25, p).psi;
-    const b = bay.sampleAt(1283 + 25, p).psi;
-    // bayside heading before the 90° right: 45 − 60 + 35 − 35 = −15° left of start → psi = +15°
-    expect(a / DEG).toBeCloseTo(15, 1);
-    expect(b / DEG).toBeCloseTo(15 - 90, 1);
+    const a = bay.sampleAt(1175 - 25, p).psi;
+    const b = bay.sampleAt(1387 + 25, p).psi;
+    // bayside heading before the 135° right: 50 − 95 + 60 − 60 = −45° left of start → psi = +45°
+    expect(a / DEG).toBeCloseTo(45, 1);
+    expect(b / DEG).toBeCloseTo(45 - 135, 1);
   });
 
   it('elevation follows the rises and grade stays small', () => {
     const p = createTrackPoint();
     expect(bay.sampleAt(900, p).y).toBeCloseTo(14, 6);
-    expect(bay.sampleAt(1150, p).y).toBeCloseTo(18, 3);
+    expect(bay.sampleAt(1260, p).y).toBeCloseTo(18, 3);
     expect(bay.sampleAt(bay.length, p).y).toBeCloseTo(12, 6);
-    expect(bay.sampleAt(1020, p).grade).toBeGreaterThan(0.03); // mid-rise ≈ 1.5·4/150
+    expect(bay.sampleAt(1095, p).grade).toBeGreaterThan(0.03); // mid-rise ≈ 1.5·4/160
   });
 
   it('wrapS / deltaS: open clamps, closed wraps', () => {
@@ -126,14 +126,14 @@ describe('Track – lanes and walls', () => {
   });
 
   it('extra lane width is piecewise linear (step in, taper out)', () => {
-    // { side:'left', sStart:960, sTaper:1020, sEnd:1090 }
-    expect(bay.wallLeft(959.9)).toBeCloseTo(-6.8, 12);
-    expect(bay.wallLeft(960)).toBeCloseTo(-10.4, 12);
-    expect(bay.wallLeft(1000)).toBeCloseTo(-10.4, 12);
-    expect(bay.wallLeft(1020)).toBeCloseTo(-10.4, 12);
-    expect(bay.wallLeft(1055)).toBeCloseTo(-8.6, 12);
-    expect(bay.wallLeft(1090)).toBeCloseTo(-6.8, 12);
-    expect(bay.wallRight(1000)).toBeCloseTo(6.8, 12);
-    expect(bay.extraLaneFactor('left', 1037.5)).toBeCloseTo(0.75, 12);
+    // { side:'left', sStart:1030, sTaper:1100, sEnd:1170 }
+    expect(bay.wallLeft(1029.9)).toBeCloseTo(-6.8, 12);
+    expect(bay.wallLeft(1030)).toBeCloseTo(-10.4, 12);
+    expect(bay.wallLeft(1060)).toBeCloseTo(-10.4, 12);
+    expect(bay.wallLeft(1100)).toBeCloseTo(-10.4, 12);
+    expect(bay.wallLeft(1135)).toBeCloseTo(-8.6, 12);
+    expect(bay.wallLeft(1170)).toBeCloseTo(-6.8, 12);
+    expect(bay.wallRight(1060)).toBeCloseTo(6.8, 12);
+    expect(bay.extraLaneFactor('left', 1117.5)).toBeCloseTo(0.75, 12);
   });
 });

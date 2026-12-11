@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { HIGHWAY_CITY } from '../src/config/highwayCity';
+import { HIGHWAY_CITY, SILHOUETTE } from '../src/config/highwayCity';
 import { TRACK } from '../src/config/track';
 import { COURSES } from '../src/courses';
 import { Track } from '../src/physics/track/Track';
-import { generateHighwayCity, type HighwayCityLayout } from '../src/render/builders/HighwayCityLayout';
+import { generateHighwayCity, seaDistance, type HighwayCityLayout } from '../src/render/builders/HighwayCityLayout';
 import { pointRectDistance, polygonsOverlap, rectPolygon, type CityCatalog } from '../src/render/builders/layoutUtils';
 import { MIDTOWN_SOURCE } from './fixtures';
 
@@ -25,18 +25,27 @@ function minLineDistance(track: Track, b: Parameters<typeof pointRectDistance>[2
 
 function check(name: string, track: Track, layout: HighwayCityLayout): void {
   describe(name, () => {
-    it('produces all three rows', () => {
-      for (const row of ['front', 'back', 'skyline'] as const) {
+    it('produces every row and the far silhouettes', () => {
+      for (const row of ['front', 'back', 'mid', 'skyline'] as const) {
         expect(layout.buildings.filter((b) => b.row === row).length).toBeGreaterThan(10);
+      }
+      expect(layout.buildings.filter((b) => b.row === 'mid').length).toBeGreaterThan(
+        layout.buildings.filter((b) => b.row === 'front').length * 0.8,
+      );
+      expect(layout.towers.length).toBeGreaterThan(SILHOUETTE.COUNT * 0.5);
+      for (const t of layout.towers) {
+        expect(t.proto).toBeGreaterThanOrEqual(0);
+        expect(t.proto).toBeLessThan(SILHOUETTE.PROTOTYPES.length);
       }
     });
 
-    it('no two buildings overlap', () => {
-      const polys = layout.buildings.map((b) => rectPolygon(b));
+    it('no two buildings / towers overlap', () => {
+      const all = [...layout.buildings, ...layout.towers];
+      const polys = all.map((b) => rectPolygon(b));
       for (let i = 0; i < polys.length; i++) {
         for (let j = i + 1; j < polys.length; j++) {
-          const a = layout.buildings[i];
-          const b = layout.buildings[j];
+          const a = all[i];
+          const b = all[j];
           if (Math.hypot(a.x - b.x, a.z - b.z) > (Math.hypot(a.w, a.l) + Math.hypot(b.w, b.l)) / 2) continue;
           expect(polygonsOverlap(polys[i], polys[j])).toBe(false);
         }
@@ -47,6 +56,25 @@ function check(name: string, track: Track, layout: HighwayCityLayout): void {
       for (const b of layout.buildings) {
         const lim = b.row === 'skyline' ? HIGHWAY_CITY.SKYLINE_MIN_DIST : HIGHWAY_CITY.CORRIDOR_HALF;
         expect(minLineDistance(track, b)).toBeGreaterThanOrEqual(lim);
+      }
+    });
+
+    it('silhouettes stay between SILHOUETTE.MIN_DIST and MAX_DIST of the line', () => {
+      for (const t of layout.towers) {
+        const d = minLineDistance(track, t);
+        expect(d).toBeGreaterThanOrEqual(SILHOUETTE.MIN_DIST - 3); // probe stride 4 samples
+        expect(d).toBeLessThanOrEqual(SILHOUETTE.MAX_DIST + 3);
+      }
+    });
+
+    it('the sea keeps SEA_OFFSET from the line and nothing stands on it', () => {
+      const sea = layout.sea!;
+      expect(sea).not.toBeNull();
+      for (let k = 0; k < track.x.length; k++) {
+        expect(seaDistance(sea, track.x[k], track.z[k])).toBeGreaterThanOrEqual(HIGHWAY_CITY.SEA_OFFSET - 1e-6);
+      }
+      for (const b of [...layout.buildings, ...layout.towers]) {
+        expect(seaDistance(sea, b.x, b.z)).toBeGreaterThanOrEqual(Math.hypot(b.w, b.l) / 2 + HIGHWAY_CITY.QUAY_MARGIN);
       }
     });
 

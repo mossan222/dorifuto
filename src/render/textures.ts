@@ -148,3 +148,100 @@ export function glowTexture(): THREE.Texture {
   g.fillRect(0, 0, 64, 64);
   return finish(key, c, false);
 }
+
+/**
+ * Far skyline tower facade: one bay × one floor (SILHOUETTE.BAY × FLOOR). Glass with a light
+ * spandrel band; the bottom-left corner is plain band colour (roofs sample it). White-ish so the
+ * per-instance tint shows through.
+ */
+export function towerTexture(): THREE.Texture {
+  const key = 'tower';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(32, 32);
+  g.fillStyle = PALETTE.towerBand;
+  g.fillRect(0, 0, 32, 32);
+  const grad = g.createLinearGradient(0, 0, 0, 24);
+  grad.addColorStop(0, PALETTE.windowGlint);
+  grad.addColorStop(0.5, PALETTE.towerGlass);
+  grad.addColorStop(1, PALETTE.towerGlass);
+  g.fillStyle = grad;
+  g.fillRect(3, 0, 29, 24);
+  return finish(key, c);
+}
+
+/**
+ * Ground plane city blocks: 3 × 3 blocks of `blockPx` px (streets, sidewalks, and plazas /
+ * parking lots / parks). Deterministic.
+ */
+export function cityBlockTexture(blockM: number, streetM: number, sidewalkM: number): THREE.Texture {
+  const key = `blocks:${blockM}:${streetM}:${sidewalkM}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const N = 3;
+  const size = 1024;
+  const pxm = size / (N * blockM);
+  const [c, g] = canvas(size, size);
+  g.fillStyle = PALETTE.groundStreet;
+  g.fillRect(0, 0, size, size);
+  let seed = 23;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const kinds = ['plaza', 'parking', 'park', 'plaza', 'parking', 'plaza', 'park', 'plaza', 'parking'];
+  const st = (streetM / 2) * pxm;
+  const sw = sidewalkM * pxm;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const x0 = i * blockM * pxm + st;
+      const y0 = j * blockM * pxm + st;
+      const w = blockM * pxm - 2 * st;
+      g.fillStyle = PALETTE.groundSidewalk;
+      g.fillRect(x0, y0, w, w);
+      const ix = x0 + sw;
+      const iy = y0 + sw;
+      const iw = w - 2 * sw;
+      const kind = kinds[i * N + j];
+      if (kind === 'park') {
+        g.fillStyle = PALETTE.groundPark;
+        g.fillRect(ix, iy, iw, iw);
+        g.fillStyle = PALETTE.groundParkDark;
+        for (let k = 0; k < 40; k++) {
+          g.beginPath();
+          g.arc(ix + rnd() * iw, iy + rnd() * iw, (1.5 + rnd() * 2) * pxm, 0, Math.PI * 2);
+          g.fill();
+        }
+      } else if (kind === 'parking') {
+        g.fillStyle = PALETTE.groundParking;
+        g.fillRect(ix, iy, iw, iw);
+        g.strokeStyle = 'rgba(255,255,255,0.55)';
+        g.lineWidth = Math.max(1, 0.15 * pxm);
+        const stall = 2.6 * pxm;
+        for (let row = 0; row < 3; row++) {
+          const ry = iy + (row + 0.5) * (iw / 3);
+          g.beginPath();
+          for (let x = ix + stall; x < ix + iw - stall; x += stall) {
+            g.moveTo(x, ry - 2.5 * pxm);
+            g.lineTo(x, ry + 2.5 * pxm);
+          }
+          g.stroke();
+        }
+      } else {
+        g.fillStyle = PALETTE.ground;
+        g.fillRect(ix, iy, iw, iw);
+      }
+    }
+  }
+  // dashed centre lines
+  g.strokeStyle = 'rgba(255,255,255,0.45)';
+  g.lineWidth = Math.max(1, 0.15 * pxm);
+  g.setLineDash([3 * pxm, 6 * pxm]);
+  g.beginPath();
+  for (let i = 0; i < N; i++) {
+    const v = i * blockM * pxm;
+    g.moveTo(v, 0);
+    g.lineTo(v, size);
+    g.moveTo(0, v);
+    g.lineTo(size, v);
+  }
+  g.stroke();
+  return finish(key, c);
+}

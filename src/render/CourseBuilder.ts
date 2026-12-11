@@ -1,16 +1,20 @@
-// CourseDef → THREE.Group (cached per course): ground, ground street, elevated deck, pillars, lamps
-// and the city around it. Build once per course; switching back is free (SPEC 10.4).
+// CourseDef → THREE.Group (cached per course): ground (city blocks), sea, elevated deck, pillars,
+// lamps and the city around it (Kenney rows + far instanced silhouettes). Build once per course;
+// switching back is free (SPEC 10.4).
 import * as THREE from 'three';
-import { HIGHWAY_CITY } from '../config/highwayCity';
+import { GROUND_BLOCKS, HIGHWAY_CITY } from '../config/highwayCity';
 import { PALETTE } from '../config/palette';
 import type { CourseDef } from '../courses/CourseTypes';
 import type { Track } from '../physics/track/Track';
 import { buildBuildings } from './builders/Buildings';
 import { buildHighwayCityModels, cityCatalog } from './builders/CityModels';
 import { buildHighwayDeck } from './builders/HighwayDeck';
-import { generateHighwayCity } from './builders/HighwayCityLayout';
+import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
 import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
 import { buildProps } from './builders/Props';
+import { buildSkylineTowers } from './builders/SkylineTowers';
+import { scaleUV } from './geometry';
+import { cityBlockTexture } from './textures';
 
 export interface CourseView {
   group: THREE.Group;
@@ -23,6 +27,59 @@ export interface CourseViewOptions {
 }
 
 const cache = new Map<string, CourseView>();
+
+interface Bounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** Ground plane with city-block texture, clipped at the quay so the sea needs no depth offset. */
+function buildGround(b: Bounds, sea: SeaArea | null): THREE.Mesh {
+  const r = { ...b };
+  if (sea) {
+    if (sea.side === 'maxX') r.maxX = Math.min(r.maxX, sea.quay);
+    else if (sea.side === 'minX') r.minX = Math.max(r.minX, sea.quay);
+    else if (sea.side === 'maxZ') r.maxZ = Math.min(r.maxZ, sea.quay);
+    else r.minZ = Math.max(r.minZ, sea.quay);
+  }
+  const w = r.maxX - r.minX;
+  const l = r.maxZ - r.minZ;
+  const tile = GROUND_BLOCKS.BLOCK * 3;
+  const geo = scaleUV(new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2), w / tile, l / tile);
+  const tex = cityBlockTexture(GROUND_BLOCKS.BLOCK, GROUND_BLOCKS.STREET, GROUND_BLOCKS.SIDEWALK);
+  const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+  ground.position.set((r.minX + r.maxX) / 2, -0.02, (r.minZ + r.maxZ) / 2);
+  ground.receiveShadow = true;
+  return ground;
+}
+
+/** Water below the ground level plus the quay wall along its course-facing edge. */
+function buildSea(sea: SeaArea): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'sea';
+  const depth = HIGHWAY_CITY.QUAY_HEIGHT;
+  const w = sea.maxX - sea.minX;
+  const l = sea.maxZ - sea.minZ;
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2),
+    new THREE.MeshPhongMaterial({ color: PALETTE.sea, shininess: 80, specular: 0x6688aa }),
+  );
+  water.position.set((sea.minX + sea.maxX) / 2, -depth, (sea.minZ + sea.maxZ) / 2);
+  g.add(water);
+  const alongX = sea.side === 'maxZ' || sea.side === 'minZ';
+  const thick = 1.5;
+  const out = sea.side === 'maxX' || sea.side === 'maxZ' ? 1 : -1; // quay sits on the water side
+  const quay = new THREE.Mesh(
+    new THREE.BoxGeometry(alongX ? w : thick, depth + 0.1, alongX ? thick : l),
+    new THREE.MeshLambertMaterial({ color: PALETTE.quay }),
+  );
+  const c = sea.quay + (out * thick) / 2;
+  quay.position.set(alongX ? (sea.minX + sea.maxX) / 2 : c, (0.1 - depth) / 2, alongX ? c : (sea.minZ + sea.maxZ) / 2);
+  g.add(quay);
+  return g;
+}
 
 function build(course: CourseDef, track: Track, opts: CourseViewOptions): CourseView {
   const group = new THREE.Group();
@@ -40,22 +97,20 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     maxZ = Math.max(maxZ, track.z[k]);
   }
   const m = HIGHWAY_CITY.GROUND_MARGIN;
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(maxX - minX + 2 * m, maxZ - minZ + 2 * m).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: PALETTE.ground }),
-  );
-  ground.position.set((minX + maxX) / 2, -0.02, (minZ + maxZ) / 2);
-  ground.receiveShadow = true;
-  group.add(ground);
+  const groundBounds = { minX: minX - m, maxX: maxX + m, minZ: minZ - m, maxZ: maxZ + m };
 
   group.add(buildHighwayDeck(course, track));
   group.add(buildHighwayProps(track));
 
   const lamps = lampPlacements(track);
   if (opts.noCity) {
+    group.add(buildGround(groundBounds, null));
     group.add(buildProps({ trees: [], lamps, cones: [] }, course.scenery.seed));
   } else {
     const layout = generateHighwayCity(track, course.scenery, cityCatalog());
+    group.add(buildGround(groundBounds, layout.sea));
+    if (layout.sea) group.add(buildSea(layout.sea));
+    group.add(buildSkylineTowers(layout.towers));
     const models = buildHighwayCityModels(layout, lamps);
     group.add(models.group);
     if (models.fallbackLots.length) group.add(buildBuildings(models.fallbackLots, course.scenery.seed));

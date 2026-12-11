@@ -9,7 +9,7 @@ import type { DriveInput } from '../src/physics/CarPhysics';
 
 const bayside = getCourseById('bayside')!;
 
-function runBot(sim: RaceSim, maxTime = 90) {
+function runBot(sim: RaceSim, maxTime = 120) {
   const inp: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
   let hardHits = 0;
   let maxAbsD = 0;
@@ -23,13 +23,14 @@ function runBot(sim: RaceSim, maxTime = 90) {
 }
 
 describe('E2E bayside bot (TASKS 1-15)', () => {
-  it('finishes within 50 s without any hard wall hit (sev > 0.5)', () => {
+  it('finishes within 68 s without any wall contact', () => {
     const sim = new RaceSim(bayside);
     const r = runBot(sim);
     expect(sim.timing.finished).toBe(true);
-    expect(sim.timing.finishTime).toBeLessThan(50);
+    expect(sim.timing.finishTime).toBeLessThan(68);
     expect(sim.timing.splits.length).toBe(bayside.checkpoints.length + 1);
     expect(r.hardHits).toBe(0);
+    expect(sim.run.contactsWall).toBe(0);
     expect(sim.run.wrongWay).toBe(false);
     expect(r.maxAbsD).toBeLessThan(sim.track.wallRight(0));
   });

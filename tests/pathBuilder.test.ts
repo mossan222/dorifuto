@@ -9,7 +9,7 @@ const O = { x: 0, y: 14, z: 0, heading: 0 };
 
 // SPEC 8.2 (bayside) segment start s
 const BAYSIDE = bayside.path;
-const BAYSIDE_SEG_S = [0, 200, 396, 516, 684, 774, 859, 945, 1095, 1283, 1423, 1563];
+const BAYSIDE_SEG_S = [0, 200, 348, 488, 654, 774, 895, 1015, 1175, 1387, 1537, 1646, 1755, 1895, 2060, 2190, 2294];
 
 describe('PathBuilder', () => {
   it('R100 90° right ends at (−100, 100) facing ψ = −90°', () => {
@@ -59,10 +59,10 @@ describe('PathBuilder', () => {
     expect(r.end.y).toBe(14);
   });
 
-  it('bayside: segment lengths sum to L = 1963 ± 0.1 m and boundaries match SPEC 8.2', () => {
+  it('bayside: segment lengths sum to L = 2734 ± 0.1 m and boundaries match SPEC 8.2', () => {
     const r = buildPath(O, BAYSIDE, 'sprint');
     expect(r.closed).toBe(false);
-    expect(Math.abs(r.length - 1963)).toBeLessThan(0.1);
+    expect(Math.abs(r.length - 2734)).toBeLessThan(0.1);
     expect(r.segS.length).toBe(BAYSIDE.length + 1);
     BAYSIDE_SEG_S.forEach((s, i) => expect(Math.abs(r.segS[i] - s)).toBeLessThan(1));
     expect(r.segS[r.segS.length - 1]).toBeCloseTo(r.length, 9);

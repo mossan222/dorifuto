@@ -5,6 +5,16 @@ export const PALETTE = {
   skyHorizon: '#dff1ff', // also the fog colour
   skySunGlow: '#fff3d9',
   ground: '#b3aea6', // paved plaza / lots between buildings
+  groundStreet: '#8d8a86',
+  groundSidewalk: '#c9c3b8',
+  groundParking: '#a19d97',
+  groundPark: '#9fc48a',
+  groundParkDark: '#86b375',
+  sea: '#3f8fc9',
+  quay: '#c4bfb5',
+  towerTints: ['#d7e3ee', '#c9d6e6', '#e6e1d8', '#bfcad6', '#dcd4e8', '#cfe0dc'],
+  towerGlass: '#5d7fa6',
+  towerBand: '#eef3f8',
 
   asphalt: '#3d414b',
   lineWhite: '#f4f4ee',

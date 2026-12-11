@@ -158,7 +158,7 @@ describe('WallCollision (SPEC 2.9)', () => {
   });
 
   it('merge lane: the left wall is one lane further out', () => {
-    const { car, f } = carOnTrack(bay, 1000, -8.5, 0, 40);
+    const { car, f } = carOnTrack(bay, 1060, -8.5, 0, 40);
     expect(collideWalls(car, f, bay, P, createWallHit()).side).toBe(0);
     const o = carOnTrack(bay, 1200, -8.5, 0, 40); // after the taper: hits
     expect(collideWalls(o.car, o.f, bay, P, createWallHit()).side).toBe(-1);
