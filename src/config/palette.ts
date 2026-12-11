@@ -67,6 +67,8 @@ export const PALETTE = {
   gantry: '#5b6470',
   signPanel: '#1f6f43', // highway sign green
   signText: '#ffffff',
+  curveSign: '#ffd21f', // curve arrow board (yellow) …
+  curveSignArrow: '#1d1f23', // … with black chevrons
   checkerDark: '#1d1f23',
   checkerLight: '#f4f4ee',
   pillar: '#bdb8ae',

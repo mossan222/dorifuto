@@ -3,6 +3,7 @@
 // switching back is free (SPEC 10.4).
 import * as THREE from 'three';
 import { GROUND_BLOCKS, HIGHWAY_CITY } from '../config/highwayCity';
+import { DECK } from '../config/highwayCity';
 import { PALETTE } from '../config/palette';
 import type { CourseDef } from '../courses/CourseTypes';
 import type { Track } from '../physics/track/Track';
@@ -21,6 +22,10 @@ export interface CourseView {
   group: THREE.Group;
   /** Acceleration gates (flash on fire, reset on retry). */
   gates: GateView;
+  /** Checkpoint i passed: its gantry panel glows (SPEC 8.5). */
+  checkpointGlow(i: number): void;
+  /** Clear the glows (retry). */
+  reset(): void;
   update(time: number): void;
 }
 
@@ -102,7 +107,8 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   const m = HIGHWAY_CITY.GROUND_MARGIN;
   const groundBounds = { minX: minX - m, maxX: maxX + m, minZ: minZ - m, maxZ: maxZ + m };
 
-  group.add(buildHighwayDeck(course, track));
+  const deck = buildHighwayDeck(course, track);
+  group.add(deck.group);
   group.add(buildHighwayProps(track));
   const gates = buildGateView(course, track);
   group.add(gates.group);
@@ -124,7 +130,32 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     }
   }
 
-  return { group, gates, update: (time) => gates.update(time) };
+  // checkpoint panel glow: visual time of the pass (−Infinity = idle)
+  const glowAt = deck.checkpointPanels.map(() => -Infinity);
+  let now = 0;
+  return {
+    group,
+    gates,
+    checkpointGlow(i) {
+      if (i >= 0 && i < glowAt.length) glowAt[i] = now;
+    },
+    reset() {
+      gates.reset();
+      for (let i = 0; i < glowAt.length; i++) {
+        glowAt[i] = -Infinity;
+        deck.checkpointPanels[i].color.setScalar(1);
+      }
+    },
+    update(time) {
+      now = time;
+      gates.update(time);
+      for (let i = 0; i < glowAt.length; i++) {
+        const u = (time - glowAt[i]) / DECK.CP_GLOW_TIME;
+        if (u < 0 || u > 1.5) continue;
+        deck.checkpointPanels[i].color.setScalar(1 + (DECK.CP_GLOW_BRIGHTNESS - 1) * Math.max(0, 1 - u));
+      }
+    },
+  };
 }
 
 export function getCourseView(course: CourseDef, track: Track, opts: CourseViewOptions = {}): CourseView {

@@ -1,6 +1,7 @@
 // In-game HUD (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), checkpoint split, speed
 // with arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, popups (9.3), WRONG WAY, FINISH
 // block, debug text. DOM writes are skipped when nothing changed.
+import { HUD_FX } from '../config/hud';
 import { RACE } from '../config/race';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 import { Popups, type PopupKind } from './Popups';
@@ -131,6 +132,16 @@ export class Hud {
       `conic-gradient(from 225deg, var(--arc) 0deg ${deg.toFixed(0)}deg, rgba(255,255,255,0.14) ${deg.toFixed(0)}deg 270deg, transparent 270deg)`,
     );
     this.speedBox.classList.toggle('boost', boosting);
+    this.speedBox.classList.toggle('fast', Math.abs(mps) >= HUD_FX.SPEED_GLOW_FROM);
+  }
+
+  /** Boost fired: the boost gauge and the speedometer flash (SPEC 9.2). */
+  flashBoost(): void {
+    for (const e of [this.boostBar, this.speedBox]) {
+      e.classList.remove('flash');
+      void e.offsetWidth; // restart the animation
+      e.classList.add('flash');
+    }
   }
 
   /** Boost remaining as a fraction of BOOST_MAX_TIME; fading blinks. */

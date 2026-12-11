@@ -26,6 +26,14 @@ export const DECK = {
   RAMP_OFFSET: 10, // m: extra lateral offset of the ramp foot
   RAMP_THICKNESS: 1.0, // m
   END_WALL_HEIGHT: 1.2, // m: barrier across a sprint deck end
+  // curve arrow boards on the outer parapet (SPEC 8.5 / 6.9)
+  CHEVRON_MAX_R: 160, // m: boards where the radius is below this
+  CHEVRON_SPACING: 12, // m
+  CHEVRON_SIZE: 0.8, // m square
+  CHEVRON_Y: 1.65, // m: board centre above the road (on top of the parapet rail)
+  // checkpoint gantry panel glow when passed
+  CP_GLOW_TIME: 0.3, // s
+  CP_GLOW_BRIGHTNESS: 2.6, // panel colour multiplier at the start of the glow
 };
 
 export const HIGHWAY_CITY = {

@@ -1,5 +1,6 @@
 // WebGL renderer (ACES Filmic), scene, lighting (sun with stable follow shadows + hemisphere),
-// gradient sky dome with sun glow, distance fog matching the horizon.
+// gradient sky dome with sun glow, distance fog matching the horizon, and an optional full-screen
+// overlay pass after the scene (speed lines, SPEC 6.4: autoClear off, one extra draw).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { LIGHTING } from '../config/lighting';
@@ -9,6 +10,13 @@ import { clamp } from '../physics/math2d';
 
 const SUN_DIR = new THREE.Vector3(...LIGHTING.sunDirection).normalize(); // towards the sun
 const tmp = new THREE.Vector3();
+
+/** Full-screen overlay drawn after the scene when visible. */
+export interface OverlayPass {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.Camera;
+  readonly visible: boolean;
+}
 
 export interface RendererOptions {
   /** devicePixelRatio cap (DISPLAY.PIXEL_RATIO_MAX on desktop, lower on mobile). */
@@ -24,6 +32,8 @@ export class Renderer {
   private shadowHalf: number = LIGHTING.shadowHalf;
   private lightRight = new THREE.Vector3();
   private lightUp = new THREE.Vector3();
+  /** Drawn after the scene (speed lines). */
+  overlay: OverlayPass | null = null;
 
   constructor(container: HTMLElement, opts: RendererOptions = {}) {
     const maxRatio = opts.maxPixelRatio ?? DISPLAY.PIXEL_RATIO_MAX;
@@ -131,6 +141,15 @@ export class Renderer {
   }
 
   render(): void {
+    // info counts both passes (debug draw calls)
+    this.gl.info.autoReset = false;
+    this.gl.info.reset();
     this.gl.render(this.scene, this.camera);
+    const o = this.overlay;
+    if (o && o.visible) {
+      this.gl.autoClear = false;
+      this.gl.render(o.scene, o.camera);
+      this.gl.autoClear = true;
+    }
   }
 }

@@ -278,6 +278,42 @@ body {
 .hud-boost.fading .hud-boost-fill {
   animation: blink 0.16s steps(2, start) infinite;
 }
+/* high speed: the speedometer glows (SPEC 9.2) */
+.hud-speed.fast .hud-speed-num {
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.75), 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+.hud-speed.fast .hud-speed-arc {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.7));
+}
+.hud-speed.boost.fast .hud-speed-arc {
+  filter: drop-shadow(0 0 8px var(--boost));
+}
+/* boost fired: speedometer punch + gauge flash */
+.hud-speed.flash {
+  animation: speed-punch 0.3s ease-out;
+}
+/* the individual `scale` property composes with the touch layout's transform */
+@keyframes speed-punch {
+  from {
+    scale: 1.12;
+  }
+  to {
+    scale: 1;
+  }
+}
+.hud-boost.flash {
+  animation: boost-flash 0.35s ease-out;
+}
+@keyframes boost-flash {
+  from {
+    background: rgba(220, 252, 255, 0.95);
+    box-shadow: 0 0 16px var(--boost), inset 0 0 0 1px #ffffff;
+  }
+  to {
+    background: rgba(14, 18, 28, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  }
+}
 
 /* ---- HUD: mini-turbo gauge (bottom centre) ---- */
 .hud-mt {

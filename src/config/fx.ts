@@ -96,3 +96,48 @@ export const AFTERFIRE = {
   SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1 },
   TAIL_BOOST_EMISSIVE: 0.8, // tail lamps while boosting (SPEC 6.8; braking 1.6 wins)
 };
+
+/** Speed lines: full-screen additive overlay (SPEC 6.4). */
+export const SPEED_LINES = {
+  FROM: 47, // m/s: I = max(clamp01((v − FROM) / (TO − FROM)), BOOST_I·boostEnv) + pulse
+  TO: 62,
+  BOOST_I: 0.9,
+  PULSE: 0.4, // added on a boost event
+  PULSE_TAU: 0.3, // s
+  BINS: 180, // angular bins
+  SPEED: 2.4, // radial scroll speed
+  LEN_MIN: 0.12, // band length, lerped by I
+  LEN_MAX: 0.3,
+  INNER_MIN: 0.18, // inner mask radius = lerp(INNER_MAX, INNER_MIN, I)
+  INNER_MAX: 0.3,
+  INNER_SOFT: 0.3,
+  DENSITY_BASE: 0.08, // share of bins drawn = DENSITY_BASE + DENSITY_I·I
+  DENSITY_I: 0.25,
+  OPACITY: 0.55,
+  COLOR: '#ffffff',
+  BOOST_COLOR: '#9ff4ff', // cyan tint while boosting
+};
+
+/** Tyre smoke while drifting (SPEC 6.7). */
+export const SMOKE = {
+  POOL: 160,
+  RATE: 25, // puffs per second per rear wheel
+  COLOR: '#f4f4f4',
+  OPACITY: 0.5,
+  LIFE: 0.6, // s
+  SIZE_START: 0.3, // m
+  SIZE_END: 1.4,
+  RISE: 0.6, // m/s
+  CAR_VEL: 0.25, // × car velocity
+  JITTER: 0.6, // m/s random spread
+};
+
+/** Skid marks while drifting (SPEC 6.7). */
+export const SKID = {
+  SEGMENTS: 4000, // ring buffer (both wheels together)
+  WIDTH: 0.22, // m
+  Y: 0.01, // m above the road (+ polygonOffset)
+  MIN_STEP: 0.4, // m between strip points
+  COLOR: '#15161a',
+  OPACITY: 0.45,
+};

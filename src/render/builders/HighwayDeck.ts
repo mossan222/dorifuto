@@ -1,5 +1,6 @@
 // Elevated highway deck (SPEC 8.5): road surface, lane markings, parapets + rails, deck sides / underside,
-// start / goal checker bands, overhead gantries and decorative merge ramps. The cross-section is swept
+// start / goal checker bands, overhead gantries (checkpoint panels glow when passed), curve arrow
+// boards on the outer parapet (R < CHEVRON_MAX_R) and decorative merge ramps. The cross-section is swept
 // along the track every DECK_DS and merged per CHUNK_LENGTH chunk (frustum culling per chunk).
 import * as THREE from 'three';
 import { DECK } from '../../config/highwayCity';
@@ -8,7 +9,7 @@ import { TRACK } from '../../config/track';
 import type { CourseDef } from '../../courses/CourseTypes';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
-import { asphaltTexture, checkerTexture, signPanelTexture } from '../textures';
+import { asphaltTexture, checkerTexture, curveSignTexture, signPanelTexture } from '../textures';
 
 /** One cross-section station along a swept strip. */
 export interface Ring {
@@ -249,8 +250,17 @@ function addChecker(buf: MeshBuf, track: Track, s: number): void {
   }
 }
 
-/** Overhead gantry (poles on both parapets, beam, sign panel facing the approaching car). */
-function gantry(track: Track, s: number, text: string, structure: THREE.BufferGeometry[], group: THREE.Group): void {
+/**
+ * Overhead gantry (poles on both parapets, beam, sign panel facing the approaching car).
+ * @returns the panel material (checkpoint glow)
+ */
+function gantry(
+  track: Track,
+  s: number,
+  text: string,
+  structure: THREE.BufferGeometry[],
+  group: THREE.Group,
+): THREE.MeshBasicMaterial {
   const r = ringAt(track, s);
   const pw = DECK.PARAPET_WIDTH;
   const top = DECK.GANTRY_HEIGHT;
@@ -275,13 +285,47 @@ function gantry(track: Track, s: number, text: string, structure: THREE.BufferGe
   structure.push(
     place(painted(new THREE.BoxGeometry(DECK.PANEL_W, DECK.PANEL_H, 0.08), PALETTE.signPanel), pc.x, pc.y, pc.z, r.psi),
   );
-  const panel = new THREE.Mesh(
-    new THREE.PlaneGeometry(DECK.PANEL_W, DECK.PANEL_H),
-    new THREE.MeshBasicMaterial({ map: signPanelTexture(text), toneMapped: false }),
-  );
+  const mat = new THREE.MeshBasicMaterial({ map: signPanelTexture(text), toneMapped: false });
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(DECK.PANEL_W, DECK.PANEL_H), mat);
   panel.position.set(pc.x - Math.sin(r.psi) * 0.05, pc.y, pc.z - Math.cos(r.psi) * 0.05);
   panel.rotation.y = r.psi + Math.PI;
   group.add(panel);
+  return mat;
+}
+
+/**
+ * Curve arrow boards (SPEC 8.5): every CHEVRON_SPACING m where the radius is below CHEVRON_MAX_R,
+ * on the outer parapet, facing the approaching car, chevrons pointing into the turn. One mesh.
+ */
+function buildCurveSigns(track: Track): THREE.Mesh | null {
+  const p = createTrackPoint();
+  const size = DECK.CHEVRON_SIZE;
+  const pw = DECK.PARAPET_WIDTH;
+  const geos: THREE.BufferGeometry[] = [];
+  for (let s = DECK.CHEVRON_SPACING / 2; s < track.length; s += DECK.CHEVRON_SPACING) {
+    track.sampleAt(s, p);
+    if (Math.abs(p.kappa) < 1 / DECK.CHEVRON_MAX_R) continue;
+    const right = p.kappa < 0; // right-hand curve: board on the left, arrows point right
+    const d = right ? track.wallLeft(s) - pw / 2 : track.wallRight(s) + pw / 2;
+    const g = new THREE.PlaneGeometry(size, size);
+    if (!right) {
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    }
+    geos.push(
+      place(
+        g,
+        p.x - Math.cos(p.psi) * d,
+        p.y - d * Math.sin(p.bank) + DECK.CHEVRON_Y,
+        p.z + Math.sin(p.psi) * d,
+        p.psi + Math.PI,
+      ),
+    );
+  }
+  if (!geos.length) return null;
+  const m = new THREE.Mesh(merge(geos), new THREE.MeshBasicMaterial({ map: curveSignTexture(), side: THREE.DoubleSide }));
+  m.name = 'curveSigns';
+  return m;
 }
 
 /** Barrier box across the deck at s (sprint ends). */
@@ -353,7 +397,13 @@ function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number): void
 }
 
 /** Build the deck of a course. Chunks of CHUNK_LENGTH metres are separate meshes. */
-export function buildHighwayDeck(course: CourseDef, track: Track): THREE.Group {
+export interface HighwayDeckView {
+  group: THREE.Group;
+  /** Checkpoint sign panel materials (index = checkpoint), for the pass glow. */
+  checkpointPanels: THREE.MeshBasicMaterial[];
+}
+
+export function buildHighwayDeck(course: CourseDef, track: Track): HighwayDeckView {
   const group = new THREE.Group();
   group.name = 'deck';
   const m = materials();
@@ -407,9 +457,11 @@ export function buildHighwayDeck(course: CourseDef, track: Track): THREE.Group {
     endWall(track, 0.3, structure);
     endWall(track, L - 0.3, structure);
   }
-  course.checkpoints.forEach((s, i) => gantry(track, s, `CP${i + 1}`, structure, group));
+  const checkpointPanels = course.checkpoints.map((s, i) => gantry(track, s, `CP${i + 1}`, structure, group));
+  const signs = buildCurveSigns(track);
+  if (signs) group.add(signs);
   const sm = new THREE.Mesh(merge(structure), lambert({ vertexColors: true }));
   sm.castShadow = sm.receiveShadow = true;
   group.add(sm);
-  return group;
+  return { group, checkpointPanels };
 }

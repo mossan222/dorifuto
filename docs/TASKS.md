@@ -177,12 +177,12 @@
 - [x] **3-4 ドリフト火花（段階色・バースト）＋ホップ**（SPEC 6.6, 6.8） — 対象: `fx/DriftSparks.ts`, `CarView.ts`（1-14 の簡易表示を置換）。完了条件: Lv0 粉塵→青→橙→紫、段階アップでバースト＋リング。
 - [x] **3-5 衝突火花**（SPEC 6.6） — 対象: `fx/ContactSparks.ts`。完了条件: 一般車接触点で 30 粒、壁擦り中に継続発生。
 - [x] **3-6 アフターファイア**（SPEC 6.5） — 対象: `fx/Afterfire.ts`, `render/car/CarMesh.ts` `proceduralCar.ts`（exhausts 追加）。完了条件: ブースト中に青い炎が env に応じて伸縮、発動時に 3 連ポップ。
-- [ ] **3-7 スピードライン**（SPEC 6.4） — 対象: `fx/SpeedLines.ts`, `Renderer.ts`。完了条件: 47 m/s 未満で非表示、ブースト時に集中線が強まる、描画コスト 1 パス。
-- [ ] **3-8 （任意）スモーク・スキッドマーク**（SPEC 6.7） — 対象: `fx/Smoke.ts` `SkidMarks.ts`。完了条件: ドリフト中のみ発生、retry で消去。
-- [ ] **3-9 オーディオ基盤・エンジン・風・ターボ**（SPEC 7.1, 7.2） — 対象: `src/audio/AudioEngine.ts` `EngineSound.ts` `LoopSounds.ts`, `config/audio.ts`。完了条件: 初回キーで鳴り始め、仮想6速のシフト感、retry でループ音が 30 ms で消える。
-- [ ] **3-10 ドリフト系 SE**（SPEC 7.2） — 対象: `audio/LoopSounds.ts` `Sfx.ts`。完了条件: スキール・チャージ音・段階アップ音・MT 炸裂・ゲート音・ドリフト消失音がイベントどおり鳴る。
-- [ ] **3-11 その他 SE**（SPEC 7.2） — 対象: `audio/Sfx.ts`。完了条件: ニアミス（パン・コンボで音程上昇）、CP（速/遅で上昇/下降）、カウントダウン、接触、擦過、ゴール、逆走。同時発音上限と 0.08 s まとめが効く。
-- [ ] **3-12 HUD・沿道の演出仕上げ**（SPEC 9.2, 8.5） — 対象: `ui/styles.css` `Hud.ts`, `builders/HighwayDeck.ts`（カーブ矢印板・CP ガントリー発光）。完了条件: 速度計の発光、ゲージフラッシュ、矢印板が R<160 区間に並ぶ。
+- [x] **3-7 スピードライン**（SPEC 6.4） — 対象: `fx/SpeedLines.ts`, `Renderer.ts`。完了条件: 47 m/s 未満で非表示、ブースト時に集中線が強まる、描画コスト 1 パス。
+- [x] **3-8 （任意）スモーク・スキッドマーク**（SPEC 6.7） — 対象: `fx/Smoke.ts` `SkidMarks.ts`。完了条件: ドリフト中のみ発生、retry で消去。
+- [x] **3-9 オーディオ基盤・エンジン・風・ターボ**（SPEC 7.1, 7.2） — 対象: `src/audio/AudioEngine.ts` `EngineSound.ts` `LoopSounds.ts`, `config/audio.ts`。完了条件: 初回キーで鳴り始め、仮想6速のシフト感、retry でループ音が 30 ms で消える。
+- [x] **3-10 ドリフト系 SE**（SPEC 7.2） — 対象: `audio/LoopSounds.ts` `Sfx.ts`。完了条件: スキール・チャージ音・段階アップ音・MT 炸裂・ゲート音・ドリフト消失音がイベントどおり鳴る。
+- [x] **3-11 その他 SE**（SPEC 7.2） — 対象: `audio/Sfx.ts`。完了条件: ニアミス（パン・コンボで音程上昇）、CP（速/遅で上昇/下降）、カウントダウン、接触、擦過、ゴール、逆走。同時発音上限と 0.08 s まとめが効く。
+- [x] **3-12 HUD・沿道の演出仕上げ**（SPEC 9.2, 8.5） — 対象: `ui/styles.css` `Hud.ts`, `builders/HighwayDeck.ts`（カーブ矢印板・CP ガントリー発光）。完了条件: 速度計の発光、ゲージフラッシュ、矢印板が R<160 区間に並ぶ。
 
 ---
 

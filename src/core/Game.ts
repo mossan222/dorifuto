@@ -1,8 +1,9 @@
 // Main loop: rAF + fixed timestep + interpolation (SPEC 1.1), instant retry (SPEC 1.3),
 // course loading and the READY → PLAYING → FINISH → RESULT flow (SPEC 1.2).
+import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
-import { BOOST, BOOST_SOURCES } from '../config/boost';
+import { BOOST, BOOST_SOURCES, MINI_TURBO } from '../config/boost';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { DISPLAY, TOUCH } from '../config/touch';
@@ -86,6 +87,8 @@ export class Game {
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
   readonly fx: FxLayer;
+  /** Procedural sound (null without Web Audio). */
+  readonly audio: GameAudio | null;
   readonly hud: Hud;
   readonly resultScreen: ResultScreen;
   readonly touchUi: TouchControls;
@@ -116,6 +119,18 @@ export class Game {
   private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
   private lightState: CarLights = { brake: false, reverse: false, boost: false };
   private readonly scrapeInfo: ScrapeInfo = { on: false, nx: 0, nz: 0 };
+  private readonly audioFrame: AudioFrame = {
+    speed: 0,
+    boostEnv: 0,
+    drifting: false,
+    driftK: 0,
+    mtLevel: 0,
+    chargeProgress: 0,
+    scraping: false,
+    throttle: 0,
+    revving: true,
+    timeScale: 1,
+  };
   private lastDrive: DriveInput | null = null;
   private acc = 0;
   private lastNow = 0;
@@ -144,7 +159,9 @@ export class Game {
     this.renderer.scene.add(this.trafficView.root);
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
+    this.renderer.overlay = this.fx.speedLines;
     this.cameraRig.subscribe(this.events);
+    this.audio = GameAudio.tryCreate(this.events);
     this.hud = new Hud(ui);
     // on-screen buttons go through Input, so the states see them exactly like R / Enter
     this.resultScreen = new ResultScreen(ui, {
@@ -221,7 +238,7 @@ export class Game {
     this.computePose(0);
     this.cameraRig.snap(this.pose, this.surface);
     this.carView.reset(0);
-    this.courseView?.gates.reset();
+    this.courseView?.reset();
     this.carView.sync(this.pose, c, this.lights(), 0);
     this.trafficView.update(sim.traffic, 0, tr.sU);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
@@ -284,12 +301,16 @@ export class Game {
   private subscribeHud(): void {
     const hud = this.hud;
     const bus = this.events;
-    bus.on('checkpoint', (e) => hud.showSplit(`CP${e.index + 1}`, e.time, e.delta));
+    bus.on('checkpoint', (e) => {
+      hud.showSplit(`CP${e.index + 1}`, e.time, e.delta);
+      this.courseView?.checkpointGlow(e.index);
+    });
     bus.on('nearMiss', (e) => {
       const text = e.tier === 'close' ? 'CLOSE CALL!!' : 'NEAR MISS!';
       hud.popup(e.combo >= 2 ? `${text} ×${e.combo}` : text, e.tier);
     });
     bus.on('boost', (e) => {
+      hud.flashBoost();
       if (e.source === 'nearMiss') return; // the nearMiss popup already says it
       const id = e.source;
       hud.popup(BOOST_SOURCES[id].label, id);
@@ -453,10 +474,14 @@ export class Game {
       boostSource: sim.boost.source,
       scrape: this.scrape(),
       dt: simDt,
+      realDt,
+      aspect: this.renderer.camera.aspect,
+      viewportH: this.renderer.gl.domElement.height,
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU);
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
+    this.updateAudio();
     this.visualTime += realDt;
     this.courseView?.update(this.visualTime);
     this.updateHud();
@@ -464,6 +489,28 @@ export class Game {
 
     if (this.debug) this.updateDebug(realDt, steps);
     this.input.endFrame();
+  }
+
+  /** Feed the sound with this frame's state (SPEC 7). */
+  private updateAudio(): void {
+    if (!this.audio) return;
+    const sim = this.sim;
+    const car = sim.car;
+    const mt = sim.miniTurbo;
+    const a = this.audioFrame;
+    const d = this.lastDrive ?? this.input.drive;
+    const lv = mt.level;
+    a.speed = carSpeed(car);
+    a.boostEnv = sim.boost.env;
+    a.drifting = car.drifting;
+    a.driftK = (Math.abs(car.slip) / DEG - MINI_TURBO.CHARGE_ANGLE_FROM) / (MINI_TURBO.CHARGE_ANGLE_TO - MINI_TURBO.CHARGE_ANGLE_FROM);
+    a.mtLevel = lv;
+    a.chargeProgress = lv < 3 ? mt.segmentFill((lv + 1) as 1 | 2 | 3) : 0;
+    a.scraping = sim.scraping;
+    a.throttle = this.fsm.current === 'ready' ? this.input.drive.throttle : d.throttle;
+    a.revving = this.fsm.current === 'ready';
+    a.timeScale = this.timeFx.timeScale;
+    this.audio.update(a);
   }
 
   /** Touch pads only while driving; auto-accel only while PLAYING with the touch UI on (SPEC 3.8). */
@@ -506,7 +553,7 @@ export class Game {
     this.hud.setDebug(
       [
         `FPS ${this.fps.toFixed(0)}  steps/s ${this.stepsPerSec.toFixed(0)}  draw ${info.calls}  tri ${info.triangles}`,
-        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}  fov ${this.cameraRig.fovNow.toFixed(1)}  shake ${this.cameraRig.shake.trauma.toFixed(2)}  fx ${this.fx.particles.count}`,
+        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}  fov ${this.cameraRig.fovNow.toFixed(1)}  shake ${this.cameraRig.shake.trauma.toFixed(2)}  fx ${this.fx.particles.count}/${this.fx.smoke.count}/${this.fx.skidMarks.count}  SL ${this.fx.speedLines.intensity.toFixed(2)}`,
         `in  thr ${d.throttle.toFixed(2)} brk ${d.brake.toFixed(2)} str ${d.steer.toFixed(2)} dr ${d.drift ? 1 : 0}`,
         `v ${carSpeed(c).toFixed(2)} vF ${forwardSpeed(c).toFixed(2)} slip ${(c.slip / DEG).toFixed(1)}° drift ${c.drifting ? c.driftDir : 0}`,
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,

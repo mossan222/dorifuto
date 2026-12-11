@@ -134,6 +134,32 @@ export function signPanelTexture(text: string): THREE.Texture {
   return finish(key, c, false);
 }
 
+/** Curve arrow board: yellow with two black chevrons pointing to +u (right). */
+export function curveSignTexture(): THREE.Texture {
+  const key = 'curveSign';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = PALETTE.curveSign;
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = PALETTE.curveSignArrow;
+  for (const x0 of [18, 62]) {
+    g.beginPath();
+    g.moveTo(x0, 14);
+    g.lineTo(x0 + 22, 14);
+    g.lineTo(x0 + 50, 64);
+    g.lineTo(x0 + 22, 114);
+    g.lineTo(x0, 114);
+    g.lineTo(x0 + 28, 64);
+    g.closePath();
+    g.fill();
+  }
+  g.strokeStyle = PALETTE.curveSignArrow;
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, 122, 122);
+  return finish(key, c, false);
+}
+
 /** Soft white radial glow (additive sprites: sparks). */
 export function glowTexture(): THREE.Texture {
   const key = 'glow';

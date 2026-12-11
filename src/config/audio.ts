@@ -1,0 +1,132 @@
+// Procedural sound parameters (SPEC 7). Gains are linear, times in seconds, frequencies in Hz.
+
+export const AUDIO = {
+  MASTER_VOLUME: 0.8, // user setting `volume` (SPEC 5.6) multiplies this
+  COMP_THRESHOLD: -18, // dB
+  COMP_RATIO: 4,
+  BUS_ENGINE: 0.9,
+  BUS_SFX: 1.0,
+  BUS_UI: 0.8,
+  PARAM_TAU: 0.03, // setTargetAtTime time constant of the loop parameters
+  RETRY_TAU: 0.01, // loops fade out on retry (≈ 30 ms to silence)
+  MAX_VOICES: 24, // one-shots playing at once (oldest stopped beyond)
+  MERGE_WINDOW: 0.08, // same SE within this → played once
+  NOISE_SECONDS: 2,
+  // FINISH slow-mo (SPEC 7.2 note): engine pitch × timeScale^0.5 and a master lowpass
+  SLOW_LOWPASS: 2000,
+  OPEN_LOWPASS: 20000,
+};
+
+/** Engine (SPEC 7.2): virtual 6-speed gearbox. */
+export const ENGINE = {
+  SHIFT: [0, 13, 22, 31, 40, 49, 75], // m/s gear boundaries
+  RPM_LOW: 0.42, // rpm = RPM_LOW + RPM_SPAN·(v − lo)/(hi − lo)
+  RPM_SPAN: 0.58,
+  READY_RPM: 0.3, // READY revs: READY_RPM + READY_THROTTLE·throttle
+  READY_THROTTLE: 0.6,
+  F0_BASE: 40, // f0 = F0_BASE + F0_RPM·rpm
+  F0_RPM: 150,
+  DETUNE: 7, // cent (square layer)
+  SHAPER_K: 2, // soft clip
+  CUTOFF_BASE: 600, // cutoff = BASE + THROTTLE·throttle·rpm + BOOST·boostEnv
+  CUTOFF_THROTTLE: 2600,
+  CUTOFF_BOOST: 800,
+  FILTER_Q: 0.8,
+  GAIN_BASE: 0.07, // gain = BASE + THROTTLE·throttle + BOOST·boostEnv
+  GAIN_THROTTLE: 0.07,
+  GAIN_BOOST: 0.03,
+  SHIFT_DIP: 0.6, // gain × this …
+  SHIFT_DIP_TIME: 0.06, // … for this long after an upshift
+};
+
+/** Loops (SPEC 7.2). */
+export const LOOPS = {
+  TURBO_F: 1600, // + TURBO_F_BOOST·boostEnv
+  TURBO_F_BOOST: 1400,
+  TURBO_GAIN: 0.035, // × boostEnv
+  WIND_CUTOFF: 300, // + WIND_CUTOFF_V·v
+  WIND_CUTOFF_V: 40,
+  WIND_GAIN: 0.015, // + WIND_GAIN_V·clamp01((v − WIND_FROM)/WIND_RANGE)
+  WIND_GAIN_V: 0.07,
+  WIND_FROM: 25,
+  WIND_RANGE: 40,
+  SQUEAL_F: 1100, // × (1 + SQUEAL_F_LEVEL·level)
+  SQUEAL_F_LEVEL: 0.08,
+  SQUEAL_Q: 2.2,
+  SQUEAL_GAIN: 0.12, // + SQUEAL_GAIN_K·k (k = drift angle 0..1)
+  SQUEAL_GAIN_K: 0.1,
+  SQUEAL_ATTACK: 0.04,
+  SQUEAL_RELEASE: 0.09,
+  CHARGE_F: [220, 330, 440, 587], // × (1 + CHARGE_F_PROGRESS·progress)
+  CHARGE_F_PROGRESS: 0.5,
+  CHARGE_GAIN: 0.025,
+  SCRAPE_F: 2800,
+  SCRAPE_Q: 5,
+  SCRAPE_GAIN: 0.05, // + SCRAPE_GAIN_V·clamp01(v / SCRAPE_V)
+  SCRAPE_GAIN_V: 0.12,
+  SCRAPE_V: 50,
+};
+
+/** One-shots (SPEC 7.2). */
+export const SFX = {
+  LEVEL_NOTES: [0, 1047, 1319, 1568], // driftLevel 1..3 (triangle) + octave sine at LEVEL_OCTAVE
+  LEVEL_TIME: 0.11,
+  LEVEL_GAIN: 0.12,
+  LEVEL_OCTAVE: 0.3,
+  BURST_NOISE_F: [5000, 500], // lowpass sweep
+  BURST_NOISE_TIME: 0.45,
+  BURST_NOISE_GAIN: 0.28, // + BURST_NOISE_GAIN_LV·level
+  BURST_NOISE_GAIN_LV: 0.06,
+  BURST_THUMP_F: [110, 45],
+  BURST_THUMP_TIME: 0.22,
+  BURST_THUMP_GAIN: 0.5,
+  BURST_POP_TIMES: [0, 0.07, 0.14],
+  BURST_POP_TIME: 0.025,
+  BURST_POP_F: 900,
+  BURST_POP_Q: 1.2,
+  BURST_POP_GAIN: 0.35,
+  GATE_WHOOSH_F: [400, 3200],
+  GATE_WHOOSH_TIME: 0.35,
+  GATE_WHOOSH_GAIN: 0.25,
+  SPARKLE_F: [2093, 2637],
+  SPARKLE_TIME: 0.25,
+  SPARKLE_GAIN: 0.08,
+  NEAR_WHOOSH_F: [2600, 700],
+  NEAR_WHOOSH_TIME: 0.3,
+  NEAR_WHOOSH_GAIN: 0.3,
+  NEAR_PAN: 0.8, // side·NEAR_PAN → 0
+  NEAR_DING_F: 1568, // × 2^((combo − 1)/12), at most +NEAR_DING_MAX_SEMI
+  NEAR_DING_MAX_SEMI: 7,
+  NEAR_DING_TIME: 0.12,
+  NEAR_DING_GAIN: 0.12,
+  CP_FAST: [880, 1320],
+  CP_SLOW: [660, 440],
+  CP_NONE: [880],
+  CP_NOTE_TIME: 0.09,
+  CP_GAIN: 0.15,
+  COUNT_F: 440,
+  COUNT_TIME: 0.1,
+  GO_F: 880,
+  GO_TIME: 0.3,
+  COUNT_GAIN: 0.12,
+  TRAFFIC_NOISE_F: 500,
+  TRAFFIC_NOISE_TIME: 0.15,
+  TRAFFIC_NOISE_GAIN: 0.5, // × (0.4 + 0.6·sev)
+  TRAFFIC_METAL_F: [190, 283],
+  TRAFFIC_METAL_TIME: 0.09,
+  TRAFFIC_METAL_GAIN: 0.12, // × sev
+  WALL_NOISE_F: 350,
+  WALL_NOISE_TIME: 0.12,
+  WALL_NOISE_GAIN: 0.4, // × sev
+  CANCEL_F: 1500, // highpass
+  CANCEL_TIME: 0.12,
+  CANCEL_GAIN: 0.1,
+  GOAL_NOTES: [523.25, 659.25, 783.99, 1046.5], // C5 E5 G5 C6
+  GOAL_NOTE_TIME: 0.09,
+  GOAL_CHORD_TIME: 0.8,
+  GOAL_GAIN: 0.1,
+  WRONG_F: 110,
+  WRONG_TIME: 0.2,
+  WRONG_GAP: 0.3, // second beep starts after this
+  WRONG_GAIN: 0.1,
+};
