@@ -1,6 +1,8 @@
-// Arcade car physics (SPEC 2.3). Pure TS, in-place updates (no allocation per step).
+// Arcade car physics (SPEC 3.3 grip / 3.4 button drift). Pure TS, in-place updates (no allocation per step).
 import type { Tuning } from '../config/tuning';
-import { approachZero, clamp01, DEG, lerp } from './math2d';
+import { approachZero, clamp, clamp01, DEG, lerp, wrapPi } from './math2d';
+
+export type DriftEnd = 'none' | 'release' | 'cancel';
 
 export interface CarState {
   x: number;
@@ -10,37 +12,40 @@ export interface CarState {
   vz: number;
   yawRate: number;
   steer: number; // applied steer input (-1..1, +1 = right)
-  drifting: boolean;
-  gripBlend: number; // 0 = drift friction, 1 = full grip
-  slip: number; // rad, signed slip angle β
-  driftExitTimer: number;
+  gripBlend: number; // 0 = just left a drift, 1 = full grip
+  slip: number; // rad, signed slip angle β (right drift → < 0)
   reverseTimer: number; // time brake has been held at standstill
   reverseEngaged: boolean;
+  drifting: boolean;
+  driftDir: -1 | 0 | 1; // +1 = right drift
+  driftTime: number; // s since driftStart
+  driftHeld: boolean; // drift button state of the previous step
+  driftArm: number; // s left in the steer input buffer after a press
+  driftEnd: DriftEnd; // set on the step a drift ends, back to 'none' next step
+  pressAge: number; // s since the last drift button press (hop visual)
 }
 
 export interface DriveInput {
   throttle: number; // 0..1
   brake: number; // 0..1
   steer: number; // -1..1 (+1 = right)
-  handbrake: boolean;
+  drift: boolean; // drift button held
 }
 
+/** Boost-derived modifiers (SPEC 3.7, envelope already applied). */
+export interface PhysicsMods {
+  capBonus: number; // speed cap multiplier bonus (0.2 → cap ×1.2)
+  boostAccel: number; // m/s², applied without throttle
+}
+
+export const NO_MODS: Readonly<PhysicsMods> = Object.freeze({ capBonus: 0, boostAccel: 0 });
+
+const PRESS_AGE_IDLE = 99;
+
 export function createCarState(): CarState {
-  return {
-    x: 0,
-    z: 0,
-    heading: 0,
-    vx: 0,
-    vz: 0,
-    yawRate: 0,
-    steer: 0,
-    drifting: false,
-    gripBlend: 1,
-    slip: 0,
-    driftExitTimer: 0,
-    reverseTimer: 0,
-    reverseEngaged: false,
-  };
+  const s = {} as CarState;
+  resetCarState(s, 0, 0, 0, 0);
+  return s;
 }
 
 export function resetCarState(s: CarState, x: number, z: number, heading: number, speed: number): void {
@@ -51,12 +56,17 @@ export function resetCarState(s: CarState, x: number, z: number, heading: number
   s.vz = Math.cos(heading) * speed;
   s.yawRate = 0;
   s.steer = 0;
-  s.drifting = false;
   s.gripBlend = 1;
   s.slip = 0;
-  s.driftExitTimer = 0;
   s.reverseTimer = 0;
   s.reverseEngaged = false;
+  s.drifting = false;
+  s.driftDir = 0;
+  s.driftTime = 0;
+  s.driftHeld = false;
+  s.driftArm = 0;
+  s.driftEnd = 'none';
+  s.pressAge = PRESS_AGE_IDLE;
 }
 
 export function carSpeed(s: CarState): number {
@@ -76,10 +86,113 @@ export function steerMaxRad(vF: number, p: Tuning): number {
   return lerp(p.STEER_MAX_LOW, p.STEER_MAX_HIGH, clamp01(Math.abs(vF) / p.MAX_SPEED_FWD)) * DEG;
 }
 
-export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): void {
-  s.steer = inp.steer;
+/** End the current drift (no-op when not drifting). */
+export function endDrift(s: CarState, reason: 'release' | 'cancel'): void {
+  if (!s.drifting) return;
+  s.drifting = false;
+  s.driftDir = 0;
+  s.driftArm = 0;
+  s.gripBlend = 0;
+  s.driftEnd = reason;
+}
 
-  // --- decompose velocity into local frame ---
+/** Instant speed kick along the heading (drifting: along the velocity), capped at MAX_SPEED_ABS. */
+export function addSpeed(s: CarState, dv: number, p: Tuning): void {
+  const v = Math.hypot(s.vx, s.vz);
+  if (s.drifting && v > 1e-6) {
+    const k = Math.min(Math.max(0, v + dv), p.MAX_SPEED_ABS) / v;
+    s.vx *= k;
+    s.vz *= k;
+    return;
+  }
+  s.vx += Math.sin(s.heading) * dv;
+  s.vz += Math.cos(s.heading) * dv;
+  const v2 = Math.hypot(s.vx, s.vz);
+  if (v2 > p.MAX_SPEED_ABS) {
+    const k = p.MAX_SPEED_ABS / v2;
+    s.vx *= k;
+    s.vz *= k;
+  }
+}
+
+export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Readonly<PhysicsMods> = NO_MODS): void {
+  s.steer = inp.steer;
+  s.driftEnd = 'none';
+
+  // --- drift button: press edge, input buffer, start / end (SPEC 3.4) ---
+  const pressed = inp.drift && !s.driftHeld;
+  s.driftHeld = inp.drift;
+  s.pressAge += dt;
+  if (pressed) {
+    s.driftArm = p.DRIFT_INPUT_BUFFER;
+    s.pressAge = 0;
+  }
+  const speed = Math.hypot(s.vx, s.vz);
+  if (s.drifting) {
+    if (!inp.drift) endDrift(s, 'release');
+    else if (speed < p.DRIFT_EXIT_SPEED) endDrift(s, 'cancel');
+  } else if (s.driftArm > 0) {
+    s.driftArm = Math.max(0, s.driftArm - dt);
+    if (
+      inp.drift &&
+      speed >= p.DRIFT_MIN_SPEED &&
+      forwardSpeed(s) > 0 &&
+      Math.abs(inp.steer) >= p.DRIFT_STEER_DEADZONE
+    ) {
+      s.drifting = true;
+      s.driftDir = inp.steer > 0 ? 1 : -1;
+      s.driftTime = 0;
+      s.driftArm = 0;
+      s.reverseEngaged = false;
+    }
+  }
+
+  const vCap = p.MAX_SPEED_FWD * (1 + mods.capBonus);
+  if (s.drifting) stepDrift(s, inp, dt, p, mods, vCap);
+  else stepGrip(s, inp, dt, p, mods, vCap);
+}
+
+/** Drift: rotate the velocity direction by a steer-selected lateral g; the body follows at a target angle. */
+function stepDrift(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Readonly<PhysicsMods>, vCap: number): void {
+  const dir = s.driftDir;
+  let v = Math.hypot(s.vx, s.vz);
+  let phi = Math.atan2(s.vx, s.vz);
+  const k = clamp01((inp.steer * dir + 1) / 2); // 0 = counter-steer (wide), 1 = steer in (tight)
+  const aLat = lerp(p.DRIFT_ALAT_WIDE, p.DRIFT_ALAT_TIGHT, k);
+
+  if (v < vCap) {
+    const r = v / vCap;
+    v += p.ENGINE_ACCEL * p.DRIFT_THRUST_SCALE * (1 - r * r) * inp.throttle * dt;
+  }
+  if (mods.boostAccel > 0) {
+    const r = clamp01(v / vCap);
+    v += mods.boostAccel * (1 - r * r) * dt;
+  }
+  v -= (p.ROLL_DRAG + p.AIR_DRAG * v * v + p.DRIFT_DRAG) * dt + brakeDecel(v, p) * inp.brake * dt;
+  if (v > vCap) v = Math.max(vCap, v - p.OVERSPEED_DECEL * dt);
+  v = clamp(v, 0, p.MAX_SPEED_ABS);
+
+  phi += ((-dir * aLat) / Math.max(v, p.DRIFT_MIN_SPEED)) * dt;
+  const betaT = -dir * lerp(p.DRIFT_SLIP_WIDE, p.DRIFT_SLIP_TIGHT, k) * DEG;
+  const dTheta = wrapPi(phi + betaT - s.heading) * (1 - Math.exp(-p.DRIFT_YAW_RESPONSE * dt));
+  s.heading += dTheta;
+  s.yawRate = dTheta / dt;
+
+  s.vx = v * Math.sin(phi);
+  s.vz = v * Math.cos(phi);
+  const fx = Math.sin(s.heading);
+  const fz = Math.cos(s.heading);
+  const vF = s.vx * fx + s.vz * fz;
+  const vL = s.vx * -fz + s.vz * fx;
+  s.slip = Math.atan2(vL, vF);
+  s.driftTime += dt;
+  s.reverseTimer = 0;
+  s.x += s.vx * dt;
+  s.z += s.vz * dt;
+}
+
+/** Grip driving (SPEC 3.3): longitudinal → yaw → re-decompose → lateral damping → integrate. */
+function stepGrip(s: CarState, inp: DriveInput, dt: number, p: Tuning, mods: Readonly<PhysicsMods>, vCap: number): void {
   let fx = Math.sin(s.heading);
   let fz = Math.cos(s.heading);
   let vF = s.vx * fx + s.vz * fz;
@@ -90,14 +203,18 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): vo
   if (inp.throttle > 0) {
     if (vF < -0.5) {
       vF = approachZero(vF, brakeDecel(vF, p) * inp.throttle * dt);
-    } else {
-      const r = vF / p.MAX_SPEED_FWD;
-      vF += p.ENGINE_ACCEL * Math.max(-1, 1 - r * Math.abs(r)) * inp.throttle * dt;
+    } else if (vF < vCap) {
+      const r = vF / vCap;
+      vF += p.ENGINE_ACCEL * (1 - r * r) * inp.throttle * dt;
     }
+  }
+  if (mods.boostAccel > 0 && inp.brake < 0.5) {
+    const r = clamp01(vF / vCap);
+    vF += mods.boostAccel * (1 - r * r) * dt;
   }
 
   if (inp.brake > 0) {
-    // still sliding (e.g. sideways after a handbrake turn, vF ≈ 0): keep braking, never engage reverse
+    // still rolling or sliding: keep braking, never engage reverse
     if (!s.reverseEngaged && (vF > 0.05 || speed > p.REVERSE_MAX_SLIDE)) {
       vF = approachZero(vF, brakeDecel(vF, p) * inp.brake * dt);
       s.reverseTimer = 0;
@@ -119,92 +236,46 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning): vo
   if (inp.throttle > 0 && vF >= 0) s.reverseEngaged = false;
 
   vF = approachZero(vF, (p.ROLL_DRAG + p.AIR_DRAG * vF * vF) * dt);
-  if (inp.handbrake) {
-    vF = approachZero(vF, (speed < 3 ? p.HANDBRAKE_DECEL_LOW : p.HANDBRAKE_DECEL) * dt);
-  }
+  if (vF > vCap) vF = Math.max(vCap, vF - p.OVERSPEED_DECEL * dt);
+  if (vF > p.MAX_SPEED_ABS) vF = p.MAX_SPEED_ABS;
   if (inp.throttle === 0 && inp.brake === 0 && speed < 0.3) {
     vF = approachZero(vF, p.LOW_SPEED_FRICTION * dt);
   }
 
-  // --- 2. drift state ---
-  const beta = Math.atan2(vL0, Math.max(Math.abs(vF), 0.5));
-  const absBeta = Math.abs(beta);
-  if (!s.drifting) {
-    if (
-      (inp.handbrake && speed > p.DRIFT_HANDBRAKE_SPEED) ||
-      (absBeta > p.DRIFT_ENTER_SLIP * DEG && speed > p.DRIFT_ENTER_SPEED)
-    ) {
-      s.drifting = true;
-      s.driftExitTimer = 0;
-    }
-  } else {
-    if (speed < p.DRIFT_EXIT_SPEED) {
-      s.drifting = false;
-    } else if (!inp.handbrake && absBeta < p.DRIFT_EXIT_SLIP * DEG) {
-      s.driftExitTimer += dt;
-      if (s.driftExitTimer >= p.DRIFT_EXIT_TIME) s.drifting = false;
-    } else {
-      s.driftExitTimer = 0;
-    }
-  }
-  if (s.drifting) s.gripBlend = 0;
-  else s.gripBlend = Math.min(1, s.gripBlend + dt / p.GRIP_RECOVERY_TIME);
-
-  // --- 3. yaw ---
-  let wTarget: number;
-  let k: number;
-  if (inp.handbrake) {
-    // handbrake turn: the nose swings toward the steer at a rate set by total speed (not vF), so the
-    // car keeps rotating past 90° while it slides sideways. No self-align → the angle is the player's.
-    wTarget = -inp.steer * p.HANDBRAKE_YAW_RATE * DEG * clamp01(speed / p.HANDBRAKE_YAW_SPEED);
-    k = p.HANDBRAKE_YAW_RESPONSE;
-  } else {
-    const delta = inp.steer * steerMaxRad(vF, p);
-    wTarget = -(vF * Math.tan(delta)) / p.WHEELBASE;
-    if (s.drifting) {
-      wTarget *= p.DRIFT_STEER_GAIN;
-      // self-align: heading rotates toward the velocity direction
-      wTarget += -beta * p.DRIFT_ALIGN * Math.sign(vF || 1);
-    }
-    k = lerp(p.YAW_RESPONSE_DRIFT, p.YAW_RESPONSE_GRIP, s.gripBlend);
-  }
-  s.yawRate += (wTarget - s.yawRate) * (1 - Math.exp(-k * dt));
-  if (!s.drifting) {
-    // kinematic cap: a gripping car cannot yaw faster than its rolling speed allows
-    let cap = (speed * Math.tan(p.STEER_MAX_LOW * DEG)) / p.WHEELBASE;
-    if (inp.handbrake) cap *= p.HANDBRAKE_YAW_GAIN;
-    if (s.gripBlend >= 1 && Math.abs(s.yawRate) > cap) s.yawRate = Math.sign(s.yawRate) * cap;
-  }
+  // --- 2. yaw ---
+  const delta = inp.steer * steerMaxRad(vF, p);
+  const latCap = p.GRIP_LAT_ACCEL / Math.max(Math.abs(vF), 1);
+  const wTarget = clamp(-(vF * Math.tan(delta)) / p.WHEELBASE, -latCap, latCap);
+  s.yawRate += (wTarget - s.yawRate) * (1 - Math.exp(-p.YAW_RESPONSE_GRIP * dt));
+  // kinematic cap: a gripping car cannot yaw faster than its rolling speed allows
+  const cap = (speed * Math.tan(p.STEER_MAX_LOW * DEG)) / p.WHEELBASE;
+  if (s.gripBlend >= 1 && Math.abs(s.yawRate) > cap) s.yawRate = Math.sign(s.yawRate) * cap;
   s.heading += s.yawRate * dt;
 
-  // --- 4. lateral (re-decompose on the new heading) ---
-  const vx0 = fx * vF + -fz * vL0; // world velocity after longitudinal update
+  // --- 3. lateral (re-decompose on the new heading) ---
+  const vx0 = fx * vF + -fz * vL0;
   const vz0 = fz * vF + fx * vL0;
   fx = Math.sin(s.heading);
   fz = Math.cos(s.heading);
   vF = vx0 * fx + vz0 * fz;
   const vL = vx0 * -fz + vz0 * fx;
 
+  const recovering = s.gripBlend < 1;
+  s.gripBlend = Math.min(1, s.gripBlend + dt / p.GRIP_RECOVERY_TIME);
   const grip = speed < 2 ? p.LAT_GRIP_LOWSPEED : p.LAT_GRIP;
-  const mu = inp.handbrake ? p.LAT_HANDBRAKE : lerp(p.LAT_DRIFT, grip, s.gripBlend);
+  const mu = lerp(p.LAT_DRIFT_EXIT, grip, s.gripBlend);
   let vL2 = vL * Math.exp(-mu * dt);
-  // sliding friction: the handbrake scrubs the sideways slide at a constant rate, the foot brake harder
-  let slideDecel = inp.handbrake ? p.SLIDE_DECEL : 0;
-  if ((inp.handbrake || s.drifting) && !s.reverseEngaged) slideDecel += p.SLIDE_BRAKE_DECEL * inp.brake;
-  if (slideDecel > 0) vL2 = approachZero(vL2, slideDecel * dt);
-  // power-drift only: lost sideways speed is carried forward (a locked rear axle carries nothing)
-  if (s.drifting && !inp.handbrake && vF !== 0) {
-    vF += Math.sign(vF) * Math.abs(vL - vL2) * p.DRIFT_MOMENTUM_TRANSFER;
+  if (recovering) {
+    // just left a drift: keep the speed, only the direction lines up with the nose
+    vF = (vF < 0 ? -1 : 1) * Math.sqrt(Math.max(0, vF * vF + vL * vL - vL2 * vL2));
   }
 
-  // clamp slip angle while drifting, preserving speed (spin prevention; free while the handbrake is
-  // held). Not below drift speed: there lateral grip simply stops a sideways car, it does not push it.
-  const maxSlip = (inp.handbrake ? p.MAX_SLIP_HANDBRAKE : p.MAX_SLIP) * DEG;
-  const b2 = Math.atan2(Math.abs(vL2), Math.max(Math.abs(vF), 1e-6));
-  if (s.drifting && b2 > maxSlip) {
+  // spin safety clamp (speed preserved). Only when rolling forward at speed: a slow sideways car
+  // is simply stopped by lateral grip, not pushed along its nose.
+  const maxSlip = p.MAX_SLIP * DEG;
+  if (vF > 0 && speed > p.DRIFT_EXIT_SPEED && Math.atan2(Math.abs(vL2), vF) > maxSlip) {
     const sp = Math.hypot(vF, vL2);
-    const sf = vF < 0 ? -1 : 1;
-    vF = sf * sp * Math.cos(maxSlip);
+    vF = sp * Math.cos(maxSlip);
     vL2 = Math.sign(vL2) * sp * Math.sin(maxSlip);
   }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, TUNING } from '../src/config/tuning';
 import {
+  addSpeed,
   carSpeed,
   createCarState,
   forwardSpeed,
@@ -8,6 +9,7 @@ import {
   stepCar,
   type CarState,
   type DriveInput,
+  type PhysicsMods,
 } from '../src/physics/CarPhysics';
 import { DEG } from '../src/physics/math2d';
 
@@ -15,13 +17,13 @@ const input = (o: Partial<DriveInput> = {}): DriveInput => ({
   throttle: 0,
   brake: 0,
   steer: 0,
-  handbrake: false,
+  drift: false,
   ...o,
 });
 
-function run(s: CarState, inp: DriveInput, seconds: number): void {
+function run(s: CarState, inp: DriveInput, seconds: number, mods?: PhysicsMods): void {
   const n = Math.round(seconds / FIXED_DT);
-  for (let i = 0; i < n; i++) stepCar(s, inp, FIXED_DT, TUNING);
+  for (let i = 0; i < n; i++) stepCar(s, inp, FIXED_DT, TUNING, mods);
 }
 
 function carAt(speed: number): CarState {
@@ -30,22 +32,111 @@ function carAt(speed: number): CarState {
   return s;
 }
 
-describe('CarPhysics – grip', () => {
-  it('full throttle for 10s stays at or below max speed', () => {
+/** Path radius over `seconds`: travelled distance / change of the velocity direction. */
+function measureRadius(s: CarState, inp: DriveInput, seconds: number): number {
+  let phiPrev = Math.atan2(s.vx, s.vz);
+  let turned = 0;
+  let dist = 0;
+  const n = Math.round(seconds / FIXED_DT);
+  for (let i = 0; i < n; i++) {
+    stepCar(s, inp, FIXED_DT, TUNING);
+    const phi = Math.atan2(s.vx, s.vz);
+    let d = phi - phiPrev;
+    if (d > Math.PI) d -= 2 * Math.PI;
+    if (d < -Math.PI) d += 2 * Math.PI;
+    turned += d;
+    phiPrev = phi;
+    dist += carSpeed(s) * FIXED_DT;
+  }
+  return dist / Math.abs(turned);
+}
+
+describe('CarPhysics – high-speed grip (SPEC 3.3)', () => {
+  it('full throttle for 10 s reaches the steady speed 50.1 ± 0.5 m/s', () => {
     const s = carAt(0);
-    let max = 0;
-    for (let i = 0; i < 10 / FIXED_DT; i++) {
+    run(s, input({ throttle: 1 }), 10);
+    expect(Math.abs(carSpeed(s) - 50.1)).toBeLessThan(0.5);
+  });
+
+  it('0 → 45 m/s in about 3.8 s', () => {
+    const s = carAt(0);
+    let t = 0;
+    while (carSpeed(s) < 45 && t < 10) {
       stepCar(s, input({ throttle: 1 }), FIXED_DT, TUNING);
+      t += FIXED_DT;
+    }
+    expect(t).toBeGreaterThan(3.3);
+    expect(t).toBeLessThan(4.3);
+  });
+
+  it('full steer at 50 m/s turns no tighter than R 150 m (lateral-g limit)', () => {
+    const s = carAt(50);
+    run(s, input({ throttle: 1, steer: 1 }), 0.5); // settle
+    const r = measureRadius(s, input({ throttle: 1, steer: 1 }), 2);
+    expect(r).toBeGreaterThanOrEqual(150);
+    expect(r).toBeLessThan(175);
+    expect(s.drifting).toBe(false);
+  });
+
+  it('capBonus 0.2 lifts the cap to 62.4 m/s; removing it decays at OVERSPEED_DECEL', () => {
+    const mods: PhysicsMods = { capBonus: 0.2, boostAccel: 0 };
+    const s = carAt(0);
+    addSpeed(s, 70, TUNING);
+    // above the cap: overspeed decel + drag every step, stopping exactly at the cap
+    let t = 0;
+    while (carSpeed(s) > 62.4 + 1e-9) {
+      const prev = carSpeed(s);
+      stepCar(s, input({ throttle: 1 }), FIXED_DT, TUNING, mods);
+      expect(prev - carSpeed(s)).toBeGreaterThanOrEqual(TUNING.OVERSPEED_DECEL * FIXED_DT - 1e-9);
+      t += FIXED_DT;
+    }
+    expect(t).toBeLessThan(1.5);
+    expect(carSpeed(s)).toBeCloseTo(62.4, 6);
+    // then never above the boosted cap; throttle alone settles a bit below it (drag)
+    let max = 0;
+    for (let i = 0; i < 3 / FIXED_DT; i++) {
+      stepCar(s, input({ throttle: 1 }), FIXED_DT, TUNING, mods);
       max = Math.max(max, carSpeed(s));
     }
-    expect(max).toBeLessThanOrEqual(TUNING.MAX_SPEED_FWD);
-    expect(max).toBeGreaterThan(20);
+    expect(max).toBeLessThanOrEqual(62.4 + 1e-9);
+    expect(carSpeed(s)).toBeGreaterThan(59);
+    // with boost accel (Lv3 values) the steady speed is ≈ 61 m/s (SPEC 3.5)
+    run(s, input({ throttle: 1 }), 4, { capBonus: 0.2, boostAccel: 20 });
+    expect(Math.abs(carSpeed(s) - 61)).toBeLessThan(0.5);
+
+    // boost over: back toward the base cap at ≈ 6 m/s² (+ drag), not instantly
+    const v0 = carSpeed(s);
+    run(s, input({ throttle: 1 }), 0.5);
+    const drop = v0 - carSpeed(s);
+    expect(drop).toBeGreaterThan(TUNING.OVERSPEED_DECEL * 0.5);
+    expect(drop).toBeLessThan((TUNING.OVERSPEED_DECEL + 2.5) * 0.5);
+    run(s, input({ throttle: 1 }), 6);
+    expect(Math.abs(carSpeed(s) - 50.1)).toBeLessThan(0.5);
+  });
+
+  it('boostAccel pushes the car without throttle, and is ignored while braking hard', () => {
+    const mods: PhysicsMods = { capBonus: 0.2, boostAccel: 20 };
+    const a = carAt(40);
+    run(a, input(), 1, mods);
+    expect(carSpeed(a)).toBeGreaterThan(45);
+    const b = carAt(40);
+    run(b, input({ brake: 1 }), 0.5, mods);
+    expect(carSpeed(b)).toBeLessThan(30);
+  });
+
+  it('addSpeed adds along the heading and clamps at MAX_SPEED_ABS', () => {
+    const s = carAt(30);
+    addSpeed(s, 5, TUNING);
+    expect(forwardSpeed(s)).toBeCloseTo(35, 9);
+    addSpeed(s, 100, TUNING);
+    expect(carSpeed(s)).toBeCloseTo(TUNING.MAX_SPEED_ABS, 9);
+    run(s, input({ throttle: 1 }), 0.1);
+    expect(carSpeed(s)).toBeLessThanOrEqual(TUNING.MAX_SPEED_ABS);
   });
 
   it('braking never makes the car go backwards on its own', () => {
     const s = carAt(20);
     let minVF = Infinity;
-    // brake until stop, then release immediately
     for (let i = 0; i < 5 / FIXED_DT && forwardSpeed(s) > 0.05; i++) {
       stepCar(s, input({ brake: 1 }), FIXED_DT, TUNING);
       minVF = Math.min(minVF, forwardSpeed(s));
@@ -82,146 +173,10 @@ describe('CarPhysics – grip', () => {
     expect(Math.abs(s.yawRate)).toBeLessThan(1 * DEG);
   });
 
-  it('normal cornering does not start a drift', () => {
-    const s = carAt(12);
-    run(s, input({ throttle: 0.5, steer: 0.5 }), 2);
+  it('cornering without the drift button never drifts', () => {
+    const s = carAt(50);
+    run(s, input({ throttle: 1, steer: 1 }), 3);
     expect(s.drifting).toBe(false);
-  });
-});
-
-describe('CarPhysics – drift', () => {
-  it('handbrake + full steer at 15 m/s for 0.5s starts a big drift', () => {
-    const s = carAt(15);
-    run(s, input({ handbrake: true, steer: 1 }), 0.5);
-    expect(s.drifting).toBe(true);
-    expect(Math.abs(s.slip)).toBeGreaterThan(20 * DEG);
-  });
-
-  it('a short handbrake flick drift ends within 1.2s after releasing all inputs', () => {
-    const s = carAt(15);
-    run(s, input({ handbrake: true, steer: 1 }), 0.25);
-    expect(s.drifting).toBe(true);
-    let endedAt = -1;
-    for (let i = 0; i < 2 / FIXED_DT; i++) {
-      stepCar(s, input(), FIXED_DT, TUNING);
-      if (!s.drifting) {
-        endedAt = i * FIXED_DT;
-        break;
-      }
-    }
-    expect(endedAt).toBeGreaterThanOrEqual(0);
-    expect(endedAt).toBeLessThanOrEqual(1.2); // v0.2: stronger handbrake yaw → bigger slip to recover
-  });
-
-  it('power drift: slip angle never exceeds MAX_SLIP once the handbrake is released', () => {
-    const s = carAt(25);
-    run(s, input({ handbrake: true, steer: 1 }), 0.2);
-    let maxSlip = 0;
-    for (let i = 0; i < 3 / FIXED_DT; i++) {
-      stepCar(s, input({ steer: 1, throttle: 1 }), FIXED_DT, TUNING);
-      maxSlip = Math.max(maxSlip, Math.abs(s.slip));
-    }
-    expect(maxSlip).toBeLessThanOrEqual(TUNING.MAX_SLIP * DEG + 1e-6);
-  });
-
-  it('with the handbrake held the slip is bounded by MAX_SLIP_HANDBRAKE', () => {
-    const s = carAt(25);
-    let maxSlip = 0;
-    for (let i = 0; i < 3 / FIXED_DT; i++) {
-      stepCar(s, input({ handbrake: true, steer: 1, throttle: 1 }), FIXED_DT, TUNING);
-      maxSlip = Math.max(maxSlip, Math.abs(s.slip));
-    }
-    expect(maxSlip).toBeLessThanOrEqual(TUNING.MAX_SLIP_HANDBRAKE * DEG + 1e-6);
-  });
-
-  it('grip fully recovers after the drift', () => {
-    const s = carAt(15);
-    run(s, input({ handbrake: true, steer: 1 }), 0.4);
-    run(s, input({ throttle: 0.5 }), 2);
-    expect(s.drifting).toBe(false);
-    expect(s.gripBlend).toBe(1);
-  });
-});
-
-/** Run until stopped (or `max` s); returns elapsed time. */
-function runToStop(s: CarState, inp: (t: number) => DriveInput, max = 6, onStep?: (s: CarState) => void): number {
-  let t = 0;
-  while (t < max) {
-    stepCar(s, inp(t), FIXED_DT, TUNING);
-    t += FIXED_DT;
-    onStep?.(s);
-    if (carSpeed(s) < 0.05 && Math.abs(s.yawRate) < 1 * DEG) break;
-  }
-  return t;
-}
-
-describe('CarPhysics – handbrake turn & sideways slide (drift parking)', () => {
-  it('Space + full steer swings the nose 90° in well under a second while the car keeps sliding straight on', () => {
-    const s = carAt(15);
-    let t = 0;
-    while (s.heading > -85 * DEG && t < 2) {
-      stepCar(s, input({ handbrake: true, steer: 1 }), FIXED_DT, TUNING);
-      t += FIXED_DT;
-    }
-    expect(t).toBeLessThan(0.8);
-    // still travelling mostly along the original direction (+Z) → sideways relative to the car
-    expect(s.vz).toBeGreaterThan(3 * Math.abs(s.vx));
-    expect(Math.abs(s.slip)).toBeGreaterThan(75 * DEG);
-  });
-
-  it('holding the steer longer keeps rotating to 180°', () => {
-    const s = carAt(15);
-    let t = 0;
-    while (s.heading > -175 * DEG && t < 3) {
-      stepCar(s, input({ handbrake: true, steer: 1 }), FIXED_DT, TUNING);
-      t += FIXED_DT;
-    }
-    expect(t).toBeLessThan(1.6);
-  });
-
-  it('releasing the steer (handbrake held) stops the rotation quickly', () => {
-    const s = carAt(15);
-    run(s, input({ handbrake: true, steer: 1 }), 0.4);
-    const before = s.heading;
-    run(s, input({ handbrake: true }), 0.4);
-    expect(Math.abs(s.yawRate)).toBeLessThan(10 * DEG);
-    expect(Math.abs(s.heading - before)).toBeLessThan(25 * DEG); // overshoot after letting go
-  });
-
-  it('the sideways slide stops by itself; the foot brake shortens it and never engages reverse', () => {
-    const slide = (brake: boolean) => {
-      const s = carAt(15);
-      run(s, input({ handbrake: true, steer: 1 }), 0.45);
-      const z0 = s.z;
-      let minVF = Infinity;
-      const t = runToStop(
-        s,
-        () => input({ handbrake: true, brake: brake ? 1 : 0 }),
-        6,
-        (c) => (minVF = Math.min(minVF, forwardSpeed(c))),
-      );
-      return { s, dist: s.z - z0, t, minVF };
-    };
-    const free = slide(false);
-    const braked = slide(true);
-    expect(carSpeed(free.s)).toBeLessThan(0.05);
-    expect(free.t).toBeLessThan(3);
-    expect(braked.dist).toBeLessThan(free.dist * 0.8);
-    expect(braked.s.reverseEngaged).toBe(false);
-    expect(braked.minVF).toBeGreaterThan(-0.5);
-  });
-
-  it('a slow sideways slide is not pushed along the nose when the handbrake is released', () => {
-    const s = carAt(15);
-    run(s, input({ handbrake: true, steer: 1 }), 0.45);
-    while (carSpeed(s) > 2.5) stepCar(s, input({ handbrake: true }), FIXED_DT, TUNING);
-    const hx = Math.sin(s.heading);
-    const hz = Math.cos(s.heading);
-    const x0 = s.x;
-    const z0 = s.z;
-    runToStop(s, () => input());
-    const alongNose = (s.x - x0) * hx + (s.z - z0) * hz;
-    expect(Math.abs(alongNose)).toBeLessThan(0.15);
-    expect(carSpeed(s)).toBeLessThan(0.05);
+    expect(Math.abs(s.slip)).toBeLessThan(TUNING.MAX_SLIP * DEG);
   });
 });

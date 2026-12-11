@@ -1,23 +1,13 @@
-// GLB city dressing: street-front / back-row / skyline buildings, stage building obstacles and street
-// furniture, cloned from the asset cache and baked into a few static meshes. Anything whose model
-// is missing is handed back so the caller can draw the procedural fallback instead.
+// GLB city dressing for the highway courses (SPEC 8.5): front / back-row buildings and parapet lamps
+// baked per render chunk, skyline baked once. Anything whose model is missing is handed back so the
+// caller can draw the procedural fallback instead.
 import * as THREE from 'three';
 import { CITY_MODELS, CITY_MODEL_FILES, type CityModelSet, type ModelSetDef } from '../../config/cityAssets';
-import { forwardOf, rightOf } from '../../physics/math2d';
-import type { ObstacleDef, StageDef } from '../../stages/StageTypes';
 import { bakeStatic, cloneModel, modelSize, preloadModels } from '../assetLoader';
-import {
-  CITY,
-  mulberry32,
-  yawToward,
-  type BuildingLot,
-  type CityCatalog,
-  type CityLayout,
-  type ModelFootprint,
-  type PropPlacement,
-} from './CityLayout';
+import type { BuildingLot, CityCatalog, ModelFootprint, PropPlacement } from './layoutUtils';
+import type { HighwayCityLayout } from './HighwayCityLayout';
 
-/** Fetch every city model (call before the first stage is built). Never rejects. */
+/** Fetch every city model (call before the first course is built). Never rejects. */
 export function preloadCityAssets(onProgress?: (loaded: number, total: number) => void): Promise<void> {
   return preloadModels(CITY_MODEL_FILES, onProgress);
 }
@@ -45,119 +35,54 @@ export function cityCatalog(): CityCatalog {
   return { front: fp('front'), back: fp('back'), skyline: fp('skyline') };
 }
 
-export interface CityModelsResult {
+export interface HighwayCityModels {
+  /** One baked group per render chunk (front / back rows + lamps), then the skyline. */
   group: THREE.Group;
-  /** Lots / props that still need procedural meshes. */
   fallbackLots: BuildingLot[];
   fallbackLamps: PropPlacement[];
-  fallbackCones: PropPlacement[];
 }
 
-export function buildCityModels(city: CityLayout, stage: StageDef): CityModelsResult {
-  const root = new THREE.Group();
-  const rnd = mulberry32(stage.decor.seed * 613 + 11);
+/**
+ * Highway city (SPEC 8.5): GLB buildings baked per chunk (so frustum culling drops whole chunks),
+ * skyline baked once. Missing models are returned for the procedural fallbacks.
+ */
+export function buildHighwayCityModels(
+  layout: HighwayCityLayout,
+  lamps: readonly (PropPlacement & { chunk: number })[],
+): HighwayCityModels {
   const byId = new Map<string, Loaded>();
-  const sets = {} as Record<CityModelSet, Loaded[]>;
-  for (const key of Object.keys(CITY_MODELS) as CityModelSet[]) {
-    sets[key] = loadedModels(key);
-    for (const m of sets[key]) byId.set(m.id, m);
-  }
-  const res: CityModelsResult = { group: new THREE.Group(), fallbackLots: [], fallbackLamps: [], fallbackCones: [] };
+  for (const key of ['front', 'back', 'skyline'] as const) for (const m of loadedModels(key)) byId.set(m.id, m);
+  const lampModels = loadedModels('highwayLamp');
+  const chunkRoots = Array.from({ length: layout.chunkCount }, () => new THREE.Group());
+  const skyline = new THREE.Group();
+  const res: HighwayCityModels = { group: new THREE.Group(), fallbackLots: [], fallbackLamps: [] };
 
-  const place = (m: Loaded, x: number, y: number, z: number, rot: number, scale = 1): boolean => {
+  const place = (root: THREE.Group, m: Loaded, x: number, y: number, z: number, rot: number): boolean => {
     const obj = cloneModel(m.id, m.set.anchor);
     if (!obj) return false;
     obj.position.set(x, y, z);
     obj.rotation.y = rot + m.set.faceYaw;
-    obj.scale.setScalar(m.scale * scale);
+    obj.scale.setScalar(m.scale);
     root.add(obj);
     return true;
   };
 
-  // buildings sized for a model fill their lot exactly (centred, grounded, front to the street)
-  for (const lot of city.buildings) {
-    const m = lot.model ? byId.get(lot.model) : undefined;
-    if (!m || !place(m, lot.x, 0, lot.z, lot.face)) res.fallbackLots.push(lot);
+  for (const b of layout.buildings) {
+    const m = b.model ? byId.get(b.model) : undefined;
+    const root = b.row === 'skyline' ? skyline : chunkRoots[b.chunk];
+    if (!m || !place(root, m, b.x, 0, b.z, b.face)) res.fallbackLots.push(b);
   }
-
-  // stage building obstacles: GLB blocks stretched to the exact footprint
-  stage.obstacles.forEach((o, i) => {
-    if (o.kind !== 'building') return;
-    if (!fillObstacle(o, stage, sets.block, root, rnd)) {
-      res.fallbackLots.push({
-        x: o.x,
-        z: o.z,
-        w: o.width,
-        l: o.length,
-        heading: o.heading,
-        h: o.height ?? 8,
-        color: i,
-        face: o.heading,
-      });
-    }
+  lamps.forEach((p, i) => {
+    const m = lampModels.length ? lampModels[i % lampModels.length] : undefined;
+    if (!m || !place(chunkRoots[p.chunk], m, p.x, p.y ?? 0, p.z, p.rot)) res.fallbackLamps.push(p);
   });
 
-  // street furniture on the sidewalk
-  const swY = CITY.sidewalkHeight;
-  const lampModel = sets.lamp[Math.floor(rnd() * sets.lamp.length)]; // one lamp style per stage
-  for (const p of city.lamps) if (!lampModel || !place(lampModel, p.x, swY, p.z, p.rot)) res.fallbackLamps.push(p);
-  for (const p of city.cones) {
-    const m = sets.cone[0];
-    if (!m || !place(m, p.x, swY, p.z, p.rot)) res.fallbackCones.push(p);
-  }
-  const optional: [PropPlacement[], Loaded[]][] = [
-    [city.trafficLights, sets.trafficLight],
-    [city.signs, sets.sign],
-    [city.parasols, sets.parasol],
-    [city.dumpsters, sets.dumpster],
-  ];
-  for (const [items, models] of optional) {
-    for (const p of items) {
-      const m = models[Math.floor(rnd() * models.length)];
-      if (m) place(m, p.x, swY, p.z, p.rot, p.scale); // no procedural fallback: simply omitted
-    }
-  }
-
-  res.group = bakeStatic(root);
+  chunkRoots.forEach((root, i) => {
+    if (!root.children.length) return;
+    const baked = bakeStatic(root);
+    baked.name = `city-chunk-${i}`;
+    res.group.add(baked);
+  });
+  if (skyline.children.length) res.group.add(bakeStatic(skyline));
   return res;
-}
-
-/**
- * Fill a stage-defined building obstacle with block models, fronts facing the stage start.
- * The row is stretched to the obstacle's exact footprint (future collision shape).
- */
-function fillObstacle(o: ObstacleDef, stage: StageDef, models: Loaded[], root: THREE.Group, rnd: () => number): boolean {
-  if (!models.length) return false;
-  const [fx, fz] = forwardOf(o.heading);
-  const [rx, rz] = rightOf(o.heading);
-  const dx = stage.start.x - o.x;
-  const dz = stage.start.z - o.z;
-  const along = dx * fx + dz * fz;
-  const across = dx * rx + dz * rz;
-  // front faces along local Z (length) or local X (width), whichever points more at the start
-  const faceZ = Math.abs(along) / o.length >= Math.abs(across) / o.width;
-  const sign = (faceZ ? along : across) >= 0 ? 1 : -1;
-  const face: [number, number] = faceZ ? [fx * sign, fz * sign] : [rx * sign, rz * sign];
-  const run: [number, number] = faceZ ? [rx, rz] : [fx, fz]; // frontage direction
-  const frontage = faceZ ? o.width : o.length;
-  const depth = faceZ ? o.length : o.width;
-  const height = o.height ?? 8;
-
-  const first = models[Math.floor(rnd() * models.length)];
-  const n = Math.max(1, Math.round(frontage / ((first.size.x * depth) / first.size.z)));
-  const segW = frontage / n;
-  const yaw = yawToward(face[0], face[1]) + first.set.faceYaw;
-  const objs: THREE.Group[] = [];
-  for (let i = 0; i < n; i++) {
-    const m = models[Math.floor(rnd() * models.length)];
-    const obj = cloneModel(m.id, 'center');
-    if (!obj) return false;
-    const off = -frontage / 2 + segW * (i + 0.5);
-    obj.position.set(o.x + run[0] * off, 0, o.z + run[1] * off);
-    obj.rotation.y = yaw;
-    obj.scale.set(segW / m.size.x, height / m.size.y, depth / m.size.z);
-    objs.push(obj);
-  }
-  root.add(...objs);
-  return true;
 }

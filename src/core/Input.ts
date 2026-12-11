@@ -1,4 +1,4 @@
-// Keyboard input with analog smoothing (SPEC 2.1).
+// Keyboard input with analog smoothing (SPEC 3.1).
 import type { DriveInput } from '../physics/CarPhysics';
 
 export interface InputRates {
@@ -26,7 +26,7 @@ const KEYS = {
   brake: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
-  handbrake: ['Space'],
+  drift: ['Space', 'ShiftLeft', 'ShiftRight'],
 };
 
 const PREVENT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
@@ -38,7 +38,7 @@ function ramp(v: number, target: number, upTime: number, downTime: number, dt: n
 }
 
 export class Input {
-  readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
   private held = new Set<string>();
   private pressed = new Set<string>();
 
@@ -74,7 +74,7 @@ export class Input {
     const d = this.drive;
     d.throttle = ramp(d.throttle, this.any(KEYS.throttle) ? 1 : 0, r.throttleUp, r.throttleDown, dt);
     d.brake = ramp(d.brake, this.any(KEYS.brake) ? 1 : 0, r.brakeUp, r.brakeDown, dt);
-    d.handbrake = this.any(KEYS.handbrake);
+    d.drift = this.any(KEYS.drift);
 
     const target = (this.any(KEYS.right) ? 1 : 0) - (this.any(KEYS.left) ? 1 : 0);
     let rate: number;
@@ -91,7 +91,7 @@ export class Input {
     this.drive.throttle = 0;
     this.drive.brake = 0;
     this.drive.steer = 0;
-    this.drive.handbrake = false;
+    this.drive.drift = false;
   }
 
   endFrame(): void {

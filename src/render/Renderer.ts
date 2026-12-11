@@ -15,7 +15,7 @@ export class Renderer {
   readonly gl: THREE.WebGLRenderer;
   private sun: THREE.DirectionalLight;
   private sky: THREE.Mesh;
-  private shadowHalf = 32;
+  private shadowHalf: number = LIGHTING.shadowHalf;
   private lightRight = new THREE.Vector3();
   private lightUp = new THREE.Vector3();
 
@@ -31,7 +31,7 @@ export class Renderer {
     container.appendChild(this.gl.domElement);
 
     this.camera = new THREE.PerspectiveCamera(
-      CAMERA.chase.fov,
+      CAMERA.fov.base,
       container.clientWidth / container.clientHeight,
       CAMERA.near,
       CAMERA.far,
@@ -55,7 +55,7 @@ export class Renderer {
     // light-space basis for texel snapping
     this.lightRight.crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
     this.lightUp.crossVectors(SUN_DIR, this.lightRight).normalize();
-    this.setShadowHalf(LIGHTING.shadowHalfMin);
+    this.setShadowHalf(LIGHTING.shadowHalf);
 
     this.sky = this.createSky();
     this.scene.add(this.sky);
@@ -106,16 +106,11 @@ export class Renderer {
     cam.updateProjectionMatrix();
   }
 
-  /** Fit the shadow box to the stage size (smaller stages → sharper shadows). */
-  fitStage(bounds: { minX: number; maxX: number; minZ: number; maxZ: number }): void {
-    const diag = Math.hypot(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
-    this.setShadowHalf(clamp(diag * LIGHTING.shadowStageFrac, LIGHTING.shadowHalfMin, LIGHTING.shadowHalfMax));
-  }
 
   /** Move sun shadow box (texel-snapped to avoid shimmering) and sky dome. */
-  follow(x: number, z: number, heading: number): void {
+  follow(x: number, y: number, z: number, heading: number): void {
     const lead = this.shadowHalf * LIGHTING.shadowLead;
-    tmp.set(x + Math.sin(heading) * lead, 0, z + Math.cos(heading) * lead);
+    tmp.set(x + Math.sin(heading) * lead, y, z + Math.cos(heading) * lead);
     const texel = (this.shadowHalf * 2) / LIGHTING.shadowMapSize;
     const a = Math.round(tmp.dot(this.lightRight) / texel) * texel;
     const b = Math.round(tmp.dot(this.lightUp) / texel) * texel;

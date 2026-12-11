@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { PALETTE } from '../../config/palette';
 import { merge, place } from '../geometry';
 import { facadeTexture } from '../textures';
-import { CITY, mulberry32, type BuildingLot } from './CityLayout';
+import { HIGHWAY_CITY } from '../../config/highwayCity';
+import { mulberry32, type BuildingLot } from './layoutUtils';
 
 const BAY_W = 3; // m per window bay
 const ROOF_UV = 0.05; // texture corner that is plain wall
@@ -19,7 +20,7 @@ function buildingGeo(b: BuildingLot): THREE.BufferGeometry {
       continue;
     }
     const width = face < 2 ? b.l : b.w;
-    uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(width / BAY_W)), uv.getY(i) * (b.h / CITY.floorHeight));
+    uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(width / BAY_W)), uv.getY(i) * (b.h / HIGHWAY_CITY.FLOOR_HEIGHT));
   }
   return place(g, b.x, b.h / 2, b.z, b.heading);
 }

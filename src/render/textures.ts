@@ -97,3 +97,54 @@ export function blobShadowTexture(): THREE.Texture {
   g.fillRect(0, 0, 128, 128);
   return finish(key, c, false);
 }
+
+/** Start / goal checker band: 8 × 2 squares across one repeat (u = lateral, v = along). */
+export function checkerTexture(): THREE.Texture {
+  const key = 'checker';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(256, 64);
+  for (let i = 0; i < 8; i++) {
+    for (let j = 0; j < 2; j++) {
+      g.fillStyle = (i + j) % 2 ? PALETTE.checkerDark : PALETTE.checkerLight;
+      g.fillRect(i * 32, j * 32, 32, 32);
+    }
+  }
+  const t = finish(key, c);
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+
+/** Overhead highway sign panel (green, white border and text). */
+export function signPanelTexture(text: string): THREE.Texture {
+  const key = `sign:${text}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(512, 128);
+  g.fillStyle = PALETTE.signPanel;
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = PALETTE.signText;
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, 496, 112);
+  g.fillStyle = PALETTE.signText;
+  g.font = 'bold 72px "Segoe UI", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 256, 68);
+  return finish(key, c, false);
+}
+
+/** Soft white radial glow (additive sprites: sparks). */
+export function glowTexture(): THREE.Texture {
+  const key = 'glow';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(64, 64);
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.8)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return finish(key, c, false);
+}

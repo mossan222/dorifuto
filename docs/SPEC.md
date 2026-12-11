@@ -426,6 +426,7 @@ aLat = lerp(DRIFT_ALAT_WIDE, DRIFT_ALAT_TIGHT, k)
 (vx, vz) = v·(sin φ, cos φ);  slip = atan2(vL, vF)（新しい θ で再計算）;  driftTime += dt
 ```
 - 規約確認: `θ = φ + β`。右ドリフトで `β < 0` → 鼻先が進行方向より右（イン側）。
+- 定常ドリフト角: θ は回転する目標 `φ + βT` を一次遅れで追うため、`ω/DRIFT_YAW_RESPONSE`（`ω = aLat/v`）だけ目標より浅い角度で落ち着く（先読み補正は入れない）。50 m/s 付近で 外 ≈ 13.0° / 中立 ≈ 21.8° / 内 ≈ 30.7°（目標 14 / 24 / 34°）。
 
 **終了**
 
@@ -468,13 +469,13 @@ driftEnd == 'cancel':                    C=0（driftEnd(cancel)、小さな煙�
 | `CHARGE_SCRAPE_MULT` | 0.5 |
 | `LV1_THRESHOLD` / `LV2_THRESHOLD` / `LV3_THRESHOLD` | 1.0 / 2.1 / 3.4 |
 
-段階到達時間の目安（v ≥ 40 m/s、ドリフト角が目標に収束後）:
+段階到達時間の目安（50 m/s でドリフト開始・アクセル全開・ステア保持。**ドリフト開始からの実測値**で、角度の立ち上がりを含む。`tests/miniTurbo.test.ts` の基準値 ±0.05 s）:
 
-| ステア | ドリフト角 | rate | Lv1（青） | Lv2（橙） | Lv3（紫） |
+| ステア | 定常ドリフト角（3.4） | 定常 rate | Lv1（青） | Lv2（橙） | Lv3（紫） |
 |---|---|---|---|---|---|
-| 外（k=0） | 14° | 0.69/s | 1.45 s | 3.04 s | 4.93 s |
-| ニュートラル（k=0.5） | 24° | 1.14/s | 0.88 s | 1.84 s | 2.98 s |
-| 内（k=1） | 34° | 1.50/s | 0.67 s | 1.40 s | 2.27 s |
+| 外（k=0） | 13.0° | 0.64/s | 1.58 s | 3.29 s | 5.31 s |
+| ニュートラル（k=0.5） | 21.8° | 1.04/s | 1.04 s | 2.10 s | 3.34 s |
+| 内（k=1） | 30.7° | 1.44/s | 0.79 s | 1.55 s | 2.46 s |
 - 直線での小刻みドリフト（スネーク）は、外ステアだと Lv1 前に壁へ寄り、内ステアは向きが 30° 以上ずれるため実利が小さい。プレイテストで強すぎれば `CHARGE_RATE_BASE` を下げる。
 
 ### 3.7 ブースト（`gameplay/Boost.ts`）
@@ -704,6 +705,7 @@ FINISH/RESULT の減速走行、タイトルのデモ（P4）、E2E テストの
 look = s + max(25, v·AP_LOOKAHEAD_TIME)
 κmax = [s, look] の abs(kappa) 最大
 vT   = min(AP_CRUISE, sqrt(GRIP_LAT_ACCEL·AP_GRIP_MARGIN / max(κmax, 1e-4)))
+sprint: vT = min(vT, sqrt(2·AP_STOP_DECEL·max(0, L − AP_STOP_MARGIN − s)))   // 減速区間の端で止まる
 throttle = v < vT − 1 ? 1 : 0;  brake = v > vT + 2 ? clamp01((v − vT)/8) : 0
 targetLane: 既定 = 現在の車線。traffic 回避 ON のときは前方 AP_AVOID_DIST 以内に車がいる車線を避け、
             空いている隣接車線のうち最も前方が空いている方（同点は左）
@@ -719,6 +721,7 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | `AP_CRUISE` | 48 m/s（FINISH 時は 18 m/s） |
 | `AP_K_D` / `AP_K_PSI` | 0.08 rad/m / 2.0 |
 | `AP_AVOID_DIST` | 60 m |
+| `AP_STOP_MARGIN` / `AP_STOP_DECEL` | 15 m / 6 m/s² |
 
 ---
 
@@ -1064,6 +1067,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?ghost=0` | ゴースト非表示 |
 | `?traffic=0` | 一般車なし（デバッグ） |
 | `?bot=1` | 自動走行で走らせる（デバッグ・デモ） |
+| `?city=0` | ビル群なしでコースを構築（描画負荷の確認用） |
 - lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`TUNING を JSON 出力`。
 
 ---
@@ -1076,13 +1080,13 @@ src/
 ├─ main.ts
 ├─ core/        Game.ts  Input.ts  StateMachine.ts  TimeFx.ts  EventBus.ts
 ├─ config/      tuning.ts  track.ts  boost.ts  traffic.ts  camera.ts  fx.ts  audio.ts  hud.ts
-│               autopilot.ts  highwayCity.ts  lighting.ts  palette.ts  cityAssets.ts
+│               autopilot.ts  highwayCity.ts  lighting.ts  palette.ts  cityAssets.ts  race.ts
 ├─ physics/     ★Three非依存
 │  ├─ math2d.ts  CarPhysics.ts  Collision.ts  WallCollision.ts
 │  └─ track/    CatmullRom.ts  PathBuilder.ts  Track.ts  TrackTracker.ts
 ├─ gameplay/    ★Three非依存
 │               RunSession.ts  MiniTurbo.ts  Boost.ts  Traffic.ts  NearMiss.ts  Gates.ts
-│               Timing.ts  Ghost.ts  Autopilot.ts
+│               Timing.ts  Ghost.ts  Autopilot.ts  RaceSim.ts（1.4 の処理順。ゲームと E2E で共用）
 ├─ courses/     CourseTypes.ts  bayside.ts  midtown.ts  skyline.ts  index.ts   ★データのみ
 ├─ states/      ReadyState.ts  PlayingState.ts  FinishState.ts  ResultState.ts
 │               (P4) TitleState.ts  CourseSelectState.ts  PausedState.ts

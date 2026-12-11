@@ -4,9 +4,13 @@
 import * as THREE from 'three';
 import { PALETTE } from '../../config/palette';
 import { merge, painted, place } from '../geometry';
-import { CITY, mulberry32, type CityLayout, type PropPlacement } from './CityLayout';
+import { mulberry32, type PropPlacement } from './layoutUtils';
 
-export type ProceduralProps = Pick<CityLayout, 'trees' | 'lamps' | 'cones'>;
+export interface ProceduralProps {
+  trees: (PropPlacement & { kind: 0 | 1 })[];
+  lamps: PropPlacement[];
+  cones: PropPlacement[];
+}
 
 let geoCache: Record<string, THREE.BufferGeometry> | null = null;
 
@@ -59,7 +63,7 @@ function instanced(
   const mesh = new THREE.InstancedMesh(geo, material, items.length);
   items.forEach((p, i) => {
     q.setFromAxisAngle(up, p.rot);
-    m4.compose(v.set(p.x, y, p.z), q, sc.setScalar(p.scale));
+    m4.compose(v.set(p.x, p.y ?? y, p.z), q, sc.setScalar(p.scale));
     mesh.setMatrixAt(i, m4);
     if (tint) {
       tint(i, col);
@@ -73,12 +77,13 @@ function instanced(
   return mesh;
 }
 
-export function buildProps(props: ProceduralProps, seed: number): THREE.Group {
+/** @param baseY default base height for placements without their own y */
+export function buildProps(props: ProceduralProps, seed: number, baseY = 0): THREE.Group {
   const group = new THREE.Group();
   const g = propGeometries();
   const rnd = mulberry32(seed * 131 + 3);
   const tint = (_: number, c: THREE.Color) => c.setRGB(0.85 + rnd() * 0.25, 0.9 + rnd() * 0.15, 0.85 + rnd() * 0.2);
-  const swY = CITY.sidewalkHeight;
+  const swY = baseY;
 
   const parts = [
     instanced(g.treeCone, props.trees.filter((t) => t.kind === 0), swY, tint),

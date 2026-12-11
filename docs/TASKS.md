@@ -36,82 +36,82 @@
 
 ## Phase 1: MVP（高架コース1本＋ビル群＋ドリフト＆ミニターボ＋ゴール＆即リトライ）
 
-- [ ] **1-1 Catmull-Rom スプライン**（SPEC 2.3）
+- [x] **1-1 Catmull-Rom スプライン**（SPEC 2.3）
   - 対象: `src/physics/track/CatmullRom.ts`（新規）, `src/config/track.ts`（新規）, `tests/catmullRom.test.ts`
   - 実装: centripetal 非一様 Hermite 形式、open（端点外挿）/ closed（巡回）、x・y・z 評価。
   - 完了条件: 制御点を通過する。`THREE.CatmullRomCurve3(points, closed, 'centripetal')` とテスト内で比較し、各区間 u=0,0.25,0.5,0.75 で誤差 < 1e-9。
 
-- [ ] **1-2 パスビルダー（タートル法）**（SPEC 2.2）
+- [x] **1-2 パスビルダー（タートル法）**（SPEC 2.2）
   - 対象: `src/physics/track/PathBuilder.ts`, `tests/pathBuilder.test.ts`
   - 実装: straight / arc（+右）／rise（smoothstep）→ 20 m 間隔の制御点、セグメント境界 s、lap の閉合検証。
   - 完了条件: R100・90° 右で終端が `(−100, 100)`・ψ=−90°。SPEC 8.3 の半周×2 で閉合誤差 < 0.01 m。セグメント長の合計が SPEC 8.1 の L と ±0.1 m。
 
-- [ ] **1-3 Track（弧長テーブル・路幅）**（SPEC 2.4, 2.6）
+- [x] **1-3 Track（弧長テーブル・路幅）**（SPEC 2.4, 2.6）
   - 対象: `src/physics/track/Track.ts`, `tests/track.test.ts`
   - 実装: 弧長再サンプル（SoA）、psi/kappa/grade/bank、`sampleAt` `toWorld` `wrapS` `deltaS` `laneCenter` `wallLeft/Right`（extraLanes）。
   - 完了条件: 隣接サンプル間距離が ds ±0.5%。右カーブで kappa<0、R120 区間で `1/abs(kappa)` ≈ 120 ±3%。`laneCenter(-1, N=3) = −7.2`。extraLanes の区分線形をテスト。
 
-- [ ] **1-4 射影と TrackTracker**（SPEC 2.5）
+- [x] **1-4 射影と TrackTracker**（SPEC 2.5）
   - 対象: `src/physics/track/TrackTracker.ts`（Track.project を含む）, `tests/tracker.test.ts`
   - 実装: ヒント窓探索、(s, d, ψ_rel)、アンラップ `sU`。
   - 完了条件: `project(toWorld(s,d))` が d∈[−12,12] で (s,d) を 1e-3 m 以内で復元。closed コースで L を跨ぐと `sU` が単調増加。
 
-- [ ] **1-5 コース型とベイサイド・データ／妥当性テスト**（SPEC 2.1, 2.8, 8.2）
+- [x] **1-5 コース型とベイサイド・データ／妥当性テスト**（SPEC 2.1, 2.8, 8.2）
   - 対象: `src/courses/CourseTypes.ts` `bayside.ts` `index.ts`, `tests/courses.test.ts`
   - 実装: SPEC 8.2 の path・lanes・extraLanes・startS・goalS・checkpoints・medals（gates / traffic は空で可）。
   - 完了条件: SPEC 2.8 の 1〜6 を全コースに対して自動検証（以後コース追加時も同テストが走る）。
 
-- [ ] **1-6 車両物理の高速化とサイドブレーキ旋回の撤去**（SPEC 3.1〜3.3）
+- [x] **1-6 車両物理の高速化とサイドブレーキ旋回の撤去**（SPEC 3.1〜3.3）
   - 対象: `src/physics/CarPhysics.ts`, `src/config/tuning.ts`, `src/core/Input.ts`, `tests/carPhysics.test.ts`
   - 実装: パラメータ表の差し替え、`GRIP_LAT_ACCEL` 上限、`OVERSPEED_DECEL`、`PhysicsMods`、`DriveInput.drift`（Space/Shift）、`addSpeed`。
   - 完了条件: 全開 10 s で定常速度 50.1 ±0.5 m/s。50 m/s 全開ステアの旋回半径 ≥ 150 m。`capBonus=0.2` で上限 62.4 まで伸び、解除後は 6 m/s² で戻る。旧サイドブレーキ系テストは削除済み。
 
-- [ ] **1-7 ボタン式ドリフト（横G指定型）**（SPEC 3.4, 3.5）
+- [x] **1-7 ボタン式ドリフト（横G指定型）**（SPEC 3.4, 3.5）
   - 対象: `src/physics/CarPhysics.ts`, `tests/drift.test.ts`
   - 実装: 開始（入力バッファ・デッドゾーン・最低速度）、維持（φ 回転・目標ドリフト角追従）、終了（release / cancel・`endDrift`）、復帰時の速さ保存、`pressAge`。
   - 完了条件: 50 m/s で内/中立/外ステアの旋回半径が SPEC 3.5 の表 ±5%。右ドリフトで slip<0。ボタンを離した前後で速さの低下 ≤ 2%。15 m/s 未満では開始しない。ステアなし押下ではドリフトしない。
 
-- [ ] **1-8 ガードレール判定**（SPEC 2.9）
+- [x] **1-8 ガードレール判定**（SPEC 2.9）
   - 対象: `src/physics/WallCollision.ts`, `tests/wallCollision.test.ts`
   - 実装: e_d、押し戻し、反射・擦り・整列、scraping、sev による drift cancel、sprint 端部。
   - 完了条件: 50 m/s・10° 接触で速度 42 ±1.5 m/s・壁外に出ない。正面に近い角度でも速度 > 0。300 ステップ壁へ押し付けても `abs(d) + e_d ≤ wall`。
 
-- [ ] **1-9 ミニターボとブースト（MT ソースのみ）**（SPEC 3.6, 3.7）
+- [x] **1-9 ミニターボとブースト（MT ソースのみ）**（SPEC 3.6, 3.7）
   - 対象: `src/gameplay/MiniTurbo.ts` `Boost.ts`, `src/config/boost.ts`, `tests/miniTurbo.test.ts` `boost.test.ts`
   - 実装: チャージ式・段階・release で発動 / cancel で消失、合成ルール（max・上限 3 s）、env、mods。
   - 完了条件: SPEC 3.6 到達時間表 ±0.05 s。cancel で charge=0・発動なし。連続 apply でも remaining ≤ 3.0、capBonus は最大値を採用。
 
-- [ ] **1-10 高架デッキ描画と CourseBuilder**（SPEC 8.5 HighwayDeck, 6.9）
+- [x] **1-10 高架デッキ描画と CourseBuilder**（SPEC 8.5 HighwayDeck, 6.9）
   - 対象: `src/render/CourseBuilder.ts`（新規）, `src/render/builders/HighwayDeck.ts`（新規）, `src/render/Renderer.ts`, `src/config/lighting.ts` `palette.ts`
   - 実装: 路面・区画線・パラペット＋レール・デッキ側面・スタート/ゴールライン、チャンク(200 m)マージ、フォグ/影範囲変更、`follow(x,y,z,heading)`。
   - 完了条件: `?debug=1` でベイサイド全線が途切れず描画、draw calls ≤ 80（ビル無し時）。
 
-- [ ] **1-11 高架周辺の街並み**（SPEC 8.5）
+- [x] **1-11 高架周辺の街並み**（SPEC 8.5）
   - 対象: `src/render/builders/layoutUtils.ts`（CityLayout から汎用関数を移動）, `HighwayCityLayout.ts`（新規・純粋TS）, `CityModels.ts`, `HighwayProps.ts`（新規：橋脚・街灯）, `src/config/cityAssets.ts` `highwayCity.ts`, `tests/highwayCityLayout.test.ts`
   - 実装: 地上側道＋前列/後列/遠景、チャンク単位 bake、橋脚 32 m・街灯 36 m 交互。GLB 欠落時は既存フォールバック。
   - 完了条件: テストで「決定論」「ビル同士・回廊(16 m)と非重複」「チャンク番号が有効」。目視でビルの谷間を高架が抜ける絵になり 60 fps。
 
-- [ ] **1-12 ゲーム統合（コース走行）**（SPEC 1.1, 1.3, 1.4, 2.7, 6.8）
+- [x] **1-12 ゲーム統合（コース走行）**（SPEC 1.1, 1.3, 1.4, 2.7, 6.8）
   - 対象: `src/core/Game.ts`, `src/states/PlayingState.ts` `ReadyState.ts`, `src/render/CarView.ts`, `src/camera/CameraRig.ts`
   - 実装: コース読込、固定ステップ順序（traffic/nearMiss/gates はまだ無し）、描画ポーズの y・ピッチ・バンク・ホップ、カメラ y 追従と路面クリアランス、即リトライ項目。
   - 完了条件: ベイサイドをスタートから走り、ドリフト→ミニターボ発動を体感できる。`R` で 1 フレーム内に READY（カメラのワープ補間なし）。
 
-- [ ] **1-13 計測・状態遷移**（SPEC 1.2, 2.10, 5.2, 5.7）
+- [x] **1-13 計測・状態遷移**（SPEC 1.2, 2.10, 5.2, 5.7）
   - 対象: `src/gameplay/Timing.ts` `RunSession.ts`, `src/states/FinishState.ts` `ResultState.ts`（新規）, `tests/timing.test.ts`
   - 実装: ゴール交差のサブステップ補間、ms 整数化、DNF、逆走判定、READY→PLAYING→FINISH→RESULT。
   - 完了条件: 既知の sU 列で交差時刻を 1e-6 s 精度で再現。ゴール後にタイマーが止まり 1.2 s で RESULT。
 
-- [ ] **1-14 HUD / リザルト MVP ＋ ミニターボ簡易表示**（SPEC 9.1〜9.4 の MVP 範囲）
+- [x] **1-14 HUD / リザルト MVP ＋ ミニターボ簡易表示**（SPEC 9.1〜9.4 の MVP 範囲）
   - 対象: `src/ui/Hud.ts` `ResultScreen.ts` `format.ts` `styles.css`, `src/render/CarView.ts`（簡易スパーク）
   - 実装: タイム（M:SS.cc 切り捨て）・速度・ブーストバー・MT 3 セグメントゲージ・進行度バー・カウントダウン・FINISH。リザルトはタイム＋セッション内ベスト差＋[R]/[Enter]。後輪付近に段階色の加算スプライト（Phase 3 で本実装に置換）。
   - 完了条件: 目視で段階色が青→橙→紫に変わり、ゲージと一致する。`format` の単体テスト（切り捨て・符号付き差分）。
 
-- [ ] **1-15 自動走行ボットと E2E**（SPEC 5.8, 10.5）
+- [x] **1-15 自動走行ボットと E2E**（SPEC 5.8, 10.5）
   - 対象: `src/gameplay/Autopilot.ts`, `src/config/autopilot.ts`, `tests/autopilot.test.ts` `e2e.bayside.test.ts` `determinism.test.ts`
   - 実装: 曲率先読み速度・FF＋P 制御ステア（トラフィック回避はオプション引数）。FINISH の減速走行に接続。
   - 完了条件: Node 上でボットがベイサイドを 50 s 以内に完走、sev>0.5 の壁衝突 0 回。同一入力列 2 回で最終 CarState が完全一致。
 
-- [ ] **1-16 旧ステージ系の撤去とパラメータ整備**
+- [x] **1-16 旧ステージ系の撤去とパラメータ整備**
   - 対象: 削除 `src/stages/*` `render/StageBuilder.ts` `render/builders/Road.ts` `CityLayout.ts` `tests/cityLayout.test.ts`、改修 `src/main.ts` `debug/DebugPanel.ts` `CLAUDE.md`（`?stage=N` → `?course=N`）
   - 実装: `?course=N`（`?stage=N` 互換）、lil-gui を 走行/グリップ/ドリフト/ミニターボ/ブースト/壁 の各グループへ差し替え。
   - 完了条件: `grep -r "stages/\|StageDef" src tests` が 0 件。デバッグパネルの値変更が即時反映。

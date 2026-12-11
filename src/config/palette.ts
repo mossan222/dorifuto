@@ -40,6 +40,28 @@ export const PALETTE = {
   taillightOn: '#ff2a2a',
   reverseLight: '#f2f2f2',
 
+  // elevated highway (SPEC 8.5)
+  deckParapet: '#c9c6bf',
+  deckSide: '#b4b0a8',
+  deckBottom: '#8f8b84',
+  deckRail: '#dfe4ea',
+  rampTop: '#55595f',
+  gantry: '#5b6470',
+  signPanel: '#1f6f43', // highway sign green
+  signText: '#ffffff',
+  checkerDark: '#1d1f23',
+  checkerLight: '#f4f4ee',
+  pillar: '#bdb8ae',
+
+  // mini-turbo stages / boost / deltas (SPEC 5.3 / 6.6 / 9.2)
+  sparkDust: '#c8c2b8',
+  mt1: '#3fa9ff',
+  mt2: '#ff9a1f',
+  mt3: '#c04bff',
+  boost: '#33e6ff',
+  deltaGood: '#3ddc84',
+  deltaBad: '#ff4d4d',
+
   sun: '#fff1d6',
   hemiSky: '#e3f3ff',
   hemiGround: '#c8b693',

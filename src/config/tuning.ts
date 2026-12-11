@@ -1,4 +1,4 @@
-// Vehicle physics parameters (SPEC 2.2). Angles in degrees here, converted at use site.
+// Vehicle physics parameters (SPEC 3.2 / 2.9). Angles in degrees here, converted at use site.
 // Mutable object so the debug panel can tweak values at runtime.
 
 export interface Tuning {
@@ -6,97 +6,98 @@ export interface Tuning {
   CAR_WIDTH: number;
   WHEELBASE: number;
   MAX_SPEED_FWD: number;
+  MAX_SPEED_ABS: number;
   MAX_SPEED_REV: number;
-  ENGINE_ACCEL: number;
   REVERSE_ACCEL: number;
   REVERSE_ENGAGE_DELAY: number;
+  REVERSE_MAX_SLIDE: number;
+  ENGINE_ACCEL: number;
   BRAKE_DECEL_HIGH: number;
   BRAKE_DECEL_LOW: number;
   BRAKE_ASSIST_SPEED: number;
   ROLL_DRAG: number;
   AIR_DRAG: number;
+  OVERSPEED_DECEL: number;
   LOW_SPEED_FRICTION: number;
   STEER_MAX_LOW: number;
   STEER_MAX_HIGH: number;
+  GRIP_LAT_ACCEL: number;
   YAW_RESPONSE_GRIP: number;
-  YAW_RESPONSE_DRIFT: number;
   LAT_GRIP: number;
   LAT_GRIP_LOWSPEED: number;
-  LAT_DRIFT: number;
-  LAT_HANDBRAKE: number;
-  HANDBRAKE_DECEL: number;
-  HANDBRAKE_DECEL_LOW: number;
-  HANDBRAKE_YAW_GAIN: number;
-  HANDBRAKE_YAW_RATE: number;
-  HANDBRAKE_YAW_SPEED: number;
-  HANDBRAKE_YAW_RESPONSE: number;
-  SLIDE_DECEL: number;
-  SLIDE_BRAKE_DECEL: number;
-  REVERSE_MAX_SLIDE: number;
-  DRIFT_STEER_GAIN: number;
-  DRIFT_ALIGN: number;
-  DRIFT_ENTER_SLIP: number;
-  DRIFT_ENTER_SPEED: number;
-  DRIFT_HANDBRAKE_SPEED: number;
-  DRIFT_EXIT_SLIP: number;
-  DRIFT_EXIT_TIME: number;
-  DRIFT_EXIT_SPEED: number;
+  LAT_DRIFT_EXIT: number;
   GRIP_RECOVERY_TIME: number;
-  DRIFT_MOMENTUM_TRANSFER: number;
   MAX_SLIP: number;
-  MAX_SLIP_HANDBRAKE: number;
+  DRIFT_MIN_SPEED: number;
+  DRIFT_EXIT_SPEED: number;
+  DRIFT_INPUT_BUFFER: number;
+  DRIFT_STEER_DEADZONE: number;
+  DRIFT_ALAT_WIDE: number;
+  DRIFT_ALAT_TIGHT: number;
+  DRIFT_SLIP_WIDE: number;
+  DRIFT_SLIP_TIGHT: number;
+  DRIFT_YAW_RESPONSE: number;
+  DRIFT_THRUST_SCALE: number;
+  DRIFT_DRAG: number;
+  WALL_RESTITUTION: number;
+  WALL_FRICTION: number;
+  WALL_ALIGN: number;
+  WALL_FULL_IMPACT: number;
+  WALL_DRIFT_CANCEL_SEV: number;
+  WALL_SCRAPE_MIN_SPEED: number;
+  CONTACT_SPEED: number;
+  /** Static-obstacle response of the old test ground (physics/Collision.ts). Replaced in TASKS 2-5. */
   COLLISION_RESTITUTION: number;
   COLLISION_FRICTION: number;
-  CONTACT_SPEED: number;
 }
 
 export const TUNING: Tuning = {
   CAR_LENGTH: 4.2, // m
   CAR_WIDTH: 1.8, // m
   WHEELBASE: 2.6, // m
-  MAX_SPEED_FWD: 28, // m/s
+  MAX_SPEED_FWD: 52, // m/s: base cap vBase (steady ≈ 50 m/s = 180 km/h)
+  MAX_SPEED_ABS: 75, // m/s: absolute cap (270 km/h)
   MAX_SPEED_REV: 7, // m/s
-  ENGINE_ACCEL: 14, // m/s²
   REVERSE_ACCEL: 7, // m/s²
   REVERSE_ENGAGE_DELAY: 0.25, // s: brake held at standstill before reverse engages
-  BRAKE_DECEL_HIGH: 22, // m/s² (vF >= BRAKE_ASSIST_SPEED)
-  BRAKE_DECEL_LOW: 9, // m/s² (vF -> 0) precision-stop assist
+  REVERSE_MAX_SLIDE: 0.5, // m/s: reverse never engages while the car still moves faster than this
+  ENGINE_ACCEL: 20, // m/s²
+  BRAKE_DECEL_HIGH: 24, // m/s² (vF >= BRAKE_ASSIST_SPEED)
+  BRAKE_DECEL_LOW: 9, // m/s² (vF -> 0)
   BRAKE_ASSIST_SPEED: 4, // m/s
-  ROLL_DRAG: 0.6, // m/s²
-  AIR_DRAG: 0.0025, // 1/m
+  ROLL_DRAG: 0.4, // m/s²
+  AIR_DRAG: 0.0004, // 1/m: 1.0 m/s² at 50 m/s
+  OVERSPEED_DECEL: 6, // m/s²: above the (boosted) cap, with or without throttle
   LOW_SPEED_FRICTION: 3.0, // m/s² when no input and |v| < 0.3
   STEER_MAX_LOW: 32, // deg
-  STEER_MAX_HIGH: 12, // deg
+  STEER_MAX_HIGH: 6, // deg
+  GRIP_LAT_ACCEL: 16, // m/s²: grip cornering lateral-g limit
   YAW_RESPONSE_GRIP: 10, // 1/s
-  YAW_RESPONSE_DRIFT: 4, // 1/s
   LAT_GRIP: 12, // 1/s
   LAT_GRIP_LOWSPEED: 20, // 1/s (|v| < 2)
-  LAT_DRIFT: 1.2, // 1/s
-  LAT_HANDBRAKE: 0.6, // 1/s
-  HANDBRAKE_DECEL: 4, // m/s²
-  HANDBRAKE_DECEL_LOW: 10, // m/s² (|v| < 3)
-  HANDBRAKE_YAW_GAIN: 1.6, // low-speed (grip) yaw cap multiplier while the handbrake is held
-  HANDBRAKE_YAW_RATE: 180, // deg/s: handbrake-turn yaw rate at full steer (v >= HANDBRAKE_YAW_SPEED)
-  HANDBRAKE_YAW_SPEED: 8, // m/s
-  HANDBRAKE_YAW_RESPONSE: 12, // 1/s: yaw-rate follow while the handbrake is held (lower = more overshoot)
-  SLIDE_DECEL: 5, // m/s²: constant sideways-slide decel while the handbrake is held
-  SLIDE_BRAKE_DECEL: 9, // m/s²: extra sideways decel from the foot brake while sliding
-  REVERSE_MAX_SLIDE: 0.5, // m/s: reverse never engages while the car still moves faster than this
-  DRIFT_STEER_GAIN: 1.4,
-  DRIFT_ALIGN: 2.0, // 1/s: heading turns toward velocity while drifting (self-align)
-  DRIFT_ENTER_SLIP: 12, // deg
-  DRIFT_ENTER_SPEED: 8, // m/s
-  DRIFT_HANDBRAKE_SPEED: 5, // m/s
-  DRIFT_EXIT_SLIP: 5, // deg
-  DRIFT_EXIT_TIME: 0.15, // s
-  DRIFT_EXIT_SPEED: 3, // m/s
-  GRIP_RECOVERY_TIME: 0.35, // s
-  DRIFT_MOMENTUM_TRANSFER: 0.25,
-  MAX_SLIP: 70, // deg
-  MAX_SLIP_HANDBRAKE: 90, // deg: no spin clamp while the handbrake is held (pure sideways slides)
-  COLLISION_RESTITUTION: 0.2, // SPEC 2.4
-  COLLISION_FRICTION: 0.85, // tangential speed kept per impact
+  LAT_DRIFT_EXIT: 6, // 1/s: lateral damping right after a drift
+  GRIP_RECOVERY_TIME: 0.25, // s
+  MAX_SLIP: 50, // deg: safety clamp while gripping
+  DRIFT_MIN_SPEED: 15, // m/s: needed to start a drift
+  DRIFT_EXIT_SPEED: 11, // m/s: below this the drift cancels
+  DRIFT_INPUT_BUFFER: 0.12, // s: steer accepted this long after the button press
+  DRIFT_STEER_DEADZONE: 0.2, // |steer| needed to pick the direction
+  DRIFT_ALAT_WIDE: 8, // m/s²: lateral g while counter-steering (wide line)
+  DRIFT_ALAT_TIGHT: 26, // m/s²: … while steering in (tight line)
+  DRIFT_SLIP_WIDE: 14, // deg: target drift angle (wide)
+  DRIFT_SLIP_TIGHT: 34, // deg: target drift angle (tight)
+  DRIFT_YAW_RESPONSE: 9, // 1/s: body heading follow
+  DRIFT_THRUST_SCALE: 0.9,
+  DRIFT_DRAG: 1.5, // m/s²: extra decel while drifting
+  WALL_RESTITUTION: 0.3,
+  WALL_FRICTION: 0.2,
+  WALL_ALIGN: 0.6,
+  WALL_FULL_IMPACT: 12, // m/s
+  WALL_DRIFT_CANCEL_SEV: 0.5,
+  WALL_SCRAPE_MIN_SPEED: 5, // m/s
   CONTACT_SPEED: 1.5, // m/s: impacts faster than this count as a contact
+  COLLISION_RESTITUTION: 0.2,
+  COLLISION_FRICTION: 0.85, // tangential speed kept per impact
 };
 
 /** Fixed physics timestep (SPEC 1.1). */

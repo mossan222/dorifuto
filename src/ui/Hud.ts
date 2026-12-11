@@ -1,5 +1,7 @@
-// In-game HUD (timer, speed, drift angle, countdown, debug text).
-import { fmtTime } from './format';
+// In-game HUD, Phase 1 MVP (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), speed with
+// arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, WRONG WAY, FINISH block, debug text.
+// DOM writes are skipped when nothing changed.
+import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 
 function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
   const d = document.createElement('div');
@@ -9,24 +11,66 @@ function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
   return d;
 }
 
+const MT_NAMES = ['', 'MINI', 'SUPER', 'ULTRA'];
+const SPEED_GAUGE_MAX = 270; // km/h
+
 export class Hud {
   private root: HTMLDivElement;
-  private stage: HTMLDivElement;
+  private course: HTMLDivElement;
+  private progress: HTMLDivElement;
+  private progressFill: HTMLDivElement;
+  private progressCar: HTMLDivElement;
+  private progressTicks: HTMLDivElement;
   private timer: HTMLDivElement;
-  private speed: HTMLDivElement;
-  private drift: HTMLDivElement;
+  private pb: HTMLDivElement;
+  private speedBox: HTMLDivElement;
+  private speedNum: HTMLDivElement;
+  private speedArc: HTMLDivElement;
+  private boostBar: HTMLDivElement;
+  private boostFill: HTMLDivElement;
+  private mt: HTMLDivElement;
+  private mtSegs: HTMLDivElement[] = [];
+  private mtName: HTMLDivElement;
   private center: HTMLDivElement;
+  private wrong: HTMLDivElement;
+  private finish: HTMLDivElement;
   private debug: HTMLDivElement;
   private last = new Map<HTMLElement, string>();
+  private styles = new WeakMap<HTMLElement, Record<string, string>>();
+  private mtLevel = 0;
 
   constructor(ui: HTMLElement) {
     this.root = el(ui, 'hud');
+    const tl = el(this.root, 'hud-tl');
+    this.course = el(tl, 'hud-course');
+    this.progress = el(tl, 'hud-progress');
+    this.progressFill = el(this.progress, 'hud-progress-fill');
+    this.progressTicks = el(this.progress, 'hud-progress-ticks');
+    this.progressCar = el(this.progress, 'hud-progress-car');
+
     const top = el(this.root, 'hud-top');
-    this.stage = el(top, 'hud-stage');
     this.timer = el(top, 'hud-timer mono');
-    this.speed = el(this.root, 'hud-speed mono');
-    this.drift = el(this.root, 'hud-drift mono');
+    this.pb = el(top, 'hud-pb mono hidden');
+
+    this.speedBox = el(this.root, 'hud-speed');
+    this.speedArc = el(this.speedBox, 'hud-speed-arc');
+    this.speedNum = el(this.speedBox, 'hud-speed-num mono');
+    el(this.speedBox, 'hud-speed-unit', 'km/h');
+    this.boostBar = el(this.speedBox, 'hud-boost');
+    this.boostFill = el(this.boostBar, 'hud-boost-fill');
+
+    this.mt = el(this.root, 'hud-mt hidden');
+    el(this.mt, 'hud-mt-label', 'MT');
+    const segs = el(this.mt, 'hud-mt-segs');
+    for (let i = 1; i <= 3; i++) {
+      const seg = el(segs, `hud-mt-seg lv${i}`);
+      this.mtSegs.push(el(seg, 'hud-mt-fill'));
+    }
+    this.mtName = el(this.mt, 'hud-mt-name');
+
     this.center = el(this.root, 'hud-center hidden');
+    this.wrong = el(this.root, 'hud-wrong hidden', 'WRONG WAY');
+    this.finish = el(this.root, 'hud-finish hidden');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -37,30 +81,96 @@ export class Hud {
     }
   }
 
-  setStage(index: number, name: string): void {
-    this.set(this.stage, `STAGE ${index + 1}　${name}`);
+  private style(e: HTMLElement, prop: 'width' | 'left' | 'background', v: string): void {
+    let c = this.styles.get(e);
+    if (!c) this.styles.set(e, (c = {}));
+    if (c[prop] === v) return; // read-back of e.style is normalised by the browser, so cache instead
+    c[prop] = v;
+    e.style[prop] = v;
   }
 
-  setTimer(elapsed: number): void {
-    this.set(this.timer, fmtTime(elapsed));
-  }
-
-  setSpeed(mps: number): void {
-    this.set(this.speed, `${Math.round(Math.abs(mps) * 3.6)}<small>km/h</small>`);
-  }
-
-  setDrift(slipDeg: number, drifting: boolean, driftTime: number): void {
+  /** Course name and checkpoint ticks (fractions of the goal distance). */
+  setCourse(name: string, cpFractions: readonly number[]): void {
+    this.set(this.course, name);
     this.set(
-      this.drift,
-      `∠ ${Math.round(Math.abs(slipDeg))}°<small>DRIFT ${driftTime.toFixed(1)}s</small>`,
+      this.progressTicks,
+      cpFractions.map((f) => `<i style="left:${(f * 100).toFixed(2)}%"></i>`).join(''),
     );
-    this.drift.classList.toggle('on', drifting);
   }
 
-  showCenter(text: string | null, fail = false): void {
+  setProgress(frac: number): void {
+    const p = `${(Math.min(1, Math.max(0, frac)) * 100).toFixed(1)}%`;
+    this.style(this.progressFill, 'width', p);
+    this.style(this.progressCar, 'left', p);
+  }
+
+  setTimer(elapsed: number, warn: boolean): void {
+    this.set(this.timer, fmtTime(elapsed));
+    this.timer.classList.toggle('warn', warn);
+  }
+
+  /** Session / saved best (null hides the line). */
+  setPB(bestS: number | null): void {
+    this.pb.classList.toggle('hidden', bestS === null);
+    if (bestS !== null) this.set(this.pb, `PB ${fmtTime(bestS)}`);
+  }
+
+  setSpeed(mps: number, boosting: boolean): void {
+    this.set(this.speedNum, fmtKmh(mps));
+    const deg = Math.min(1, (Math.abs(mps) * 3.6) / SPEED_GAUGE_MAX) * 270;
+    this.style(
+      this.speedArc,
+      'background',
+      `conic-gradient(from 225deg, var(--arc) 0deg ${deg.toFixed(0)}deg, rgba(255,255,255,0.14) ${deg.toFixed(0)}deg 270deg, transparent 270deg)`,
+    );
+    this.speedBox.classList.toggle('boost', boosting);
+  }
+
+  /** Boost remaining as a fraction of BOOST_MAX_TIME; fading blinks. */
+  setBoost(frac: number, fading: boolean): void {
+    this.style(this.boostFill, 'width', `${(Math.min(1, Math.max(0, frac)) * 100).toFixed(1)}%`);
+    this.boostBar.classList.toggle('fading', fading);
+    this.boostBar.classList.toggle('on', frac > 0);
+  }
+
+  /** Mini-turbo gauge: visible while drifting; fills per segment; flashes on a level up. */
+  setMiniTurbo(visible: boolean, fills: readonly [number, number, number], level: number): void {
+    this.mt.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.mtLevel = 0;
+      return;
+    }
+    for (let i = 0; i < 3; i++) this.style(this.mtSegs[i], 'width', `${(fills[i] * 100).toFixed(0)}%`);
+    this.set(this.mtName, MT_NAMES[level]);
+    this.mtName.className = `hud-mt-name lv${level}`;
+    if (level > this.mtLevel) {
+      this.mt.classList.remove('flash');
+      void this.mt.offsetWidth; // restart the animation
+      this.mt.classList.add('flash');
+    }
+    this.mtLevel = level;
+  }
+
+  setWrongWay(on: boolean): void {
+    this.wrong.classList.toggle('hidden', !on);
+  }
+
+  showCenter(text: string | null): void {
     this.center.classList.toggle('hidden', text === null);
-    this.center.classList.toggle('fail', fail);
     if (text !== null) this.set(this.center, text);
+  }
+
+  /** FINISH! + time + PB difference (null = no previous best). */
+  showFinish(timeS: number, deltaS: number | null, newRecord: boolean, dnf: boolean): void {
+    const time = dnf ? 'DNF' : fmtTime(timeS);
+    const delta = deltaS === null || dnf ? '' : `<div class="hud-finish-delta ${deltaClass(deltaS)}">${fmtDelta(deltaS)}</div>`;
+    const rec = newRecord ? '<div class="hud-finish-rec">NEW RECORD!</div>' : '';
+    this.set(this.finish, `<div class="hud-finish-title">${dnf ? 'TIME UP' : 'FINISH!'}</div><div class="hud-finish-time mono">${time}</div>${delta}${rec}`);
+    this.finish.classList.remove('hidden');
+  }
+
+  hideFinish(): void {
+    this.finish.classList.add('hidden');
   }
 
   setDebug(text: string | null): void {
