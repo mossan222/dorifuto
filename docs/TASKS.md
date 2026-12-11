@@ -188,11 +188,11 @@
 
 ## Phase 4: やり込み＆ポリッシュ
 
-- [ ] **4-1 ゴースト記録・再生（ロジック）**（SPEC 5.5） — 対象: `src/gameplay/Ghost.ts`, `tests/ghost.test.ts`。完了条件: encode/decode 往復一致、補間（最短角）、`timeAt(sU)` が単調化済みデータで正しい。
-- [ ] **4-2 ゴースト表示・ライブ差分・保存**（SPEC 5.5, 9.2） — 対象: `src/render/GhostView.ts`, `Game.ts`, `SaveStore.ts`, `Hud.ts`。完了条件: PB 更新でゴースト保存、次走から半透明車が走り `GHOST ±x.xx` が出る、`G` / `?ghost=0` で切替。
-- [ ] **4-3 SaveStore 完全版**（SPEC 5.6） — 対象: `src/save/SaveStore.ts`, `tests/saveStore.test.ts`。完了条件: 設定・メダル・プレイ回数・理論ベスト用区間ベスト、courseVersion 不一致で PB/ゴースト破棄。
-- [ ] **4-4 ミッドタウン・ループ（v2：ヘアピン×2）**（SPEC 8.3） — 対象: `src/courses/midtown.ts`, `tests/e2e.midtown.test.ts`。完了条件: courses テスト通過（閉合・MIN_RADIUS 50・2.8-9 のヘアピン規則。**5-1 が前提**）、lap の L 跨ぎでゴール・トラフィック巡回、ボット完走 ≤ 64 s（暫定。実測で SPEC 8.3 と合わせて更新）。`jumps` / `hazards` / `bosozoku` は 5-6 / 5-8 / 5-12 の完了後に 5-15 で投入（それまでは空）。
-- [ ] **4-5 スカイライン・ジャンクション（v2：JCT ヘアピン＋段差ジャンプ）**（SPEC 8.4） — 対象: `src/courses/skyline.ts`, `tests/e2e.skyline.test.ts`。完了条件: 4 車線・合流 2 箇所（右合流はヘアピン出口）・起伏が正しく描画、courses テスト通過（**5-1 が前提**）、ボット完走 ≤ 72 s（暫定）。`jumps` / `hazards` / `bosozoku` は 4-4 と同様に後から投入。
+- [x] **4-1 ゴースト記録・再生（ロジック）**（SPEC 5.5） — 対象: `src/gameplay/Ghost.ts`, `tests/ghost.test.ts`。完了条件: encode/decode 往復一致、補間（最短角）、`timeAt(sU)` が単調化済みデータで正しい。
+- [x] **4-2 ゴースト表示・ライブ差分・保存**（SPEC 5.5, 9.2） — 対象: `src/render/GhostView.ts`, `Game.ts`, `SaveStore.ts`, `Hud.ts`。完了条件: PB 更新でゴースト保存、次走から半透明車が走り `GHOST ±x.xx` が出る、`G` / `?ghost=0` で切替。
+- [x] **4-3 SaveStore 完全版**（SPEC 5.6） — 対象: `src/save/SaveStore.ts`, `tests/saveStore.test.ts`。完了条件: 設定・メダル・プレイ回数・理論ベスト用区間ベスト、courseVersion 不一致で PB/ゴースト破棄。
+- [x] **4-4 ミッドタウン・ループ（v2：ヘアピン×2）**（SPEC 8.3） — 対象: `src/courses/midtown.ts`, `tests/e2e.midtown.test.ts`。完了条件: courses テスト通過（閉合・MIN_RADIUS 50・2.8-9 のヘアピン規則。**5-1 が前提**）、lap の L 跨ぎでゴール・トラフィック巡回、ボット完走 ≤ 64 s（暫定。実測で SPEC 8.3 と合わせて更新）。`jumps` / `hazards` / `bosozoku` は 5-6 / 5-8 / 5-12 の完了後に 5-15 で投入（それまでは空）。
+- [x] **4-5 スカイライン・ジャンクション（v2：JCT ヘアピン＋段差ジャンプ）**（SPEC 8.4） — 対象: `src/courses/skyline.ts`, `tests/e2e.skyline.test.ts`。完了条件: 4 車線・合流 2 箇所（右合流はヘアピン出口）・起伏が正しく描画、courses テスト通過（**5-1 が前提**）、ボット完走 ≤ 72 s（暫定）。`jumps` / `hazards` / `bosozoku` は 4-4 と同様に後から投入。
 - [ ] **4-6 タイトル・コース選択・ポーズ**（SPEC 1.2, 9.5） — 対象: `src/states/TitleState.ts` `CourseSelectState.ts` `PausedState.ts`, `src/ui/TitleScreen.ts` `CourseSelect.ts` `PauseMenu.ts`。完了条件: 背景デモ走行、PB・メダル表示、Esc でポーズ（timeScale 0）。
 - [ ] **4-7 リザルト詳細**（SPEC 9.4） — 対象: `src/ui/ResultScreen.ts`, `RunSession.ts`。完了条件: スプリット表・理論ベスト・メダル・統計（最高速/ドリフト/MT 段階別/ニアミス/ゲート/接触）。Phase 5 実装済みなら v1.1 の統計行（ジャンプ・ニアピン・暴走族・残り HP）も表示。
 - [ ] **4-8 lil-gui チューニングパネル完全版**（SPEC 9.6） — 対象: `src/debug/DebugPanel.ts`。完了条件: 全グループ、s テレポート、一般車停止、接触無効、TUNING の JSON 出力。（v1.1 のグループ・ツールは Phase 5 の各タスクで追加する）
@@ -210,7 +210,7 @@
 
 ### 5A 基盤
 
-- [ ] **5-1 コース型の拡張と妥当性ルール**（SPEC 2.1, 2.4, 2.8-1/7/8/9）
+- [x] **5-1 コース型の拡張と妥当性ルール**（SPEC 2.1, 2.4, 2.8-1/7/8/9）
   - 対象: `src/courses/CourseTypes.ts`, `src/config/track.ts`, `tests/courses.test.ts`
   - 実装: `JumpDef` `HazardDef` `BosozokuDef` と `CourseDef.jumps / hazards / bosozoku`。`MIN_RADIUS` 60→50、`HAIRPIN_MAX_RADIUS` `HAIRPIN_MIN_ANGLE`。2.8-7〜9 の検証（データが空のコースでは自明に通る）。
   - 完了条件: 既存 bayside がそのまま通る。違反データ（曲線上のジャンプ、インの危険区間、R50 のヘアピン、ヘアピン直前の急カーブ）を与えたテストで各ルールが落ちる。
