@@ -1,6 +1,7 @@
 // Crash and landing effects (SPEC 11.1 / 11.2): a 60-spark burst at the contact point and 16 dark debris
-// boxes that fly, tumble and come to rest on the road; landing sparks from the four wheels. One
-// InstancedMesh for the debris, game time, cleared on retry.
+// boxes that fly, tumble and come to rest on the road; landing sparks from the four wheels. v1.1 course-out
+// (SPEC 11.3): the breach burst (80 sparks + 8 parapet pieces) and CourseOutFall, the visual fall of the
+// car off the deck. One InstancedMesh for the debris, game time, cleared on retry.
 import * as THREE from 'three';
 import { CONTACT_SPARKS, WRECK_FX } from '../../config/fx';
 import { JUMP_VIEW } from '../../config/jump';
@@ -10,6 +11,8 @@ import type { Particles } from './Particles';
 
 const C0 = new THREE.Color(CONTACT_SPARKS.COLOR_START);
 const C1 = new THREE.Color(CONTACT_SPARKS.COLOR_END);
+const DARK = new THREE.Color(WRECK_FX.DEBRIS_COLOR);
+const GREY = new THREE.Color(WRECK_FX.BREACH_DEBRIS_COLOR);
 const rand = (a: number, b: number) => a + (b - a) * Math.random();
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
@@ -29,14 +32,17 @@ export class WreckFx {
   private readonly size = new Float32Array(WRECK_FX.DEBRIS);
   private ground = 0;
   private age = -1;
-  /** Pending crash burst (x, y, z, vx, vz) for the next update. */
+  /** Debris pieces in use (the rest stay at scale 0). */
+  private active = 0;
+  /** Pending burst (x, y, z, vx, vz, breach 0/1) for the next update. */
   private pending: number[] | null = null;
   private pendingLand = -1;
 
   constructor(private particles: Particles) {
     const geo = new THREE.BoxGeometry(1, 0.5, 1);
-    const mat = new THREE.MeshLambertMaterial({ color: WRECK_FX.DEBRIS_COLOR });
+    const mat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
     this.mesh = new THREE.InstancedMesh(geo, mat, WRECK_FX.DEBRIS);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(WRECK_FX.DEBRIS * 3), 3);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
@@ -45,7 +51,12 @@ export class WreckFx {
 
   /** Crash at world (x, y = road, z) with the car velocity: sparks + debris on the next update. */
   crash(x: number, y: number, z: number, vx: number, vz: number): void {
-    this.pending = [x, y, z, vx, vz];
+    this.pending = [x, y, z, vx, vz, 0];
+  }
+
+  /** Breach through the rail (SPEC 11.3): 80 sparks + 8 grey parapet pieces on the next update. */
+  breach(x: number, y: number, z: number, vx: number, vz: number): void {
+    this.pending = [x, y, z, vx, vz, 1];
   }
 
   /** Landing with severity 0..1: sparks from the four wheels on the next update. */
@@ -63,14 +74,19 @@ export class WreckFx {
   update(pose: RenderPose, vx: number, vz: number, dt: number): void {
     const c = WRECK_FX;
     if (this.pending) {
-      const [x, y, z, cvx, cvz] = this.pending;
+      const [x, y, z, cvx, cvz, br] = this.pending;
       this.pending = null;
-      for (let i = 0; i < c.SPARKS; i++) {
+      const breach = br === 1;
+      const sparks = breach ? c.BREACH_SPARKS : c.SPARKS;
+      this.active = breach ? Math.min(c.BREACH_DEBRIS, this.n) : this.n;
+      for (let i = 0; i < sparks; i++) {
         const a = rand(0, Math.PI * 2);
         const sp = rand(0.3, 1) * c.SPARK_SPEED;
         this.particles.emit(x, y + c.SPARK_Y, z, cvx * 0.4 + Math.cos(a) * sp, rand(1, 6), cvz * 0.4 + Math.sin(a) * sp, rand(0.25, 0.6), CONTACT_SPARKS.GRAVITY, C0, C1);
       }
       this.ground = y;
+      for (let i = 0; i < this.n; i++) this.mesh.setColorAt(i, breach ? GREY : DARK);
+      this.mesh.instanceColor!.needsUpdate = true;
       for (let i = 0; i < this.n; i++) {
         const a = rand(0, Math.PI * 2);
         const sp = rand(0.2, 1) * c.DEBRIS_SPEED;
@@ -85,7 +101,7 @@ export class WreckFx {
           this.rot[k + j] = rand(0, Math.PI * 2);
           this.spin[k + j] = rand(-c.DEBRIS_SPIN, c.DEBRIS_SPIN);
         }
-        this.size[i] = rand(c.DEBRIS_SIZE_MIN, c.DEBRIS_SIZE_MAX);
+        this.size[i] = i >= this.active ? 0 : breach ? rand(c.BREACH_DEBRIS_SIZE[0], c.BREACH_DEBRIS_SIZE[1]) : rand(c.DEBRIS_SIZE_MIN, c.DEBRIS_SIZE_MAX);
       }
       this.age = 0;
     }
@@ -132,5 +148,68 @@ export class WreckFx {
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.visible = true;
+  }
+}
+
+/**
+ * The visual fall of a car that left the course (SPEC 11.3): it keeps flowing outward with its plane
+ * velocity (decaying with FALL_FLOW_TAU), falls with FALL_GRAVITY, rolls outward and dives nose down.
+ * Below the ground or after FALL_HIDE_TIME it is hidden (the caller puts the dust there). Game time.
+ */
+export class CourseOutFall {
+  active = false;
+  /** The car is hidden (fell out of sight). */
+  hidden = false;
+  /** Set on the update that hid the car (dust burst), cleared on the next. */
+  justHidden = false;
+  t = 0;
+  /** Offsets added to the frozen car pose. */
+  dx = 0;
+  dy = 0;
+  dz = 0;
+  roll = 0;
+  pitch = 0;
+  private vx = 0;
+  private vz = 0;
+  private vy = 0;
+  private side: -1 | 1 = 1;
+
+  /** Start at the course-out: plane velocity (vx, vz), vertical speed vy (airborne), outward side. */
+  begin(vx: number, vz: number, vy: number, side: -1 | 1): void {
+    this.active = true;
+    this.hidden = this.justHidden = false;
+    this.t = 0;
+    this.dx = this.dy = this.dz = this.roll = this.pitch = 0;
+    this.vx = vx;
+    this.vz = vz;
+    this.vy = vy;
+    this.side = side;
+  }
+
+  /** @param baseY world y of the frozen pose (the car is below the ground when baseY + dy < 0). */
+  update(dt: number, baseY: number): void {
+    this.justHidden = false;
+    if (!this.active || this.hidden || dt <= 0) return;
+    const c = WRECK_FX;
+    this.t += dt;
+    const k = Math.exp(-dt / c.FALL_FLOW_TAU);
+    this.vx *= k;
+    this.vz *= k;
+    this.vy -= c.FALL_GRAVITY * dt;
+    this.dx += this.vx * dt;
+    this.dz += this.vz * dt;
+    this.dy += this.vy * dt;
+    this.roll += this.side * c.FALL_ROLL_RATE * (Math.PI / 180) * dt;
+    this.pitch += c.FALL_PITCH_RATE * (Math.PI / 180) * dt;
+    if (baseY + this.dy < 0 || this.t >= c.FALL_HIDE_TIME) {
+      this.hidden = true;
+      this.justHidden = true;
+    }
+  }
+
+  reset(): void {
+    this.active = this.hidden = this.justHidden = false;
+    this.t = 0;
+    this.dx = this.dy = this.dz = this.roll = this.pitch = 0;
   }
 }

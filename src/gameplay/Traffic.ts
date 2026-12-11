@@ -11,8 +11,10 @@ import { createTrackPoint, type Track } from '../physics/track/Track';
 // Schedule generation (SPEC 4.2)
 // ---------------------------------------------------------------------------------------------
 
-/** Lateral lane of a scheduled car at time t: from-lane, to-lane, or both while changing. */
-function occupies(c: TrafficCarDef, lane: number, t: number): boolean {
+/** Lateral lane of a scheduled car at time t: from-lane, to-lane, or both while changing; a weaving
+ * bosozoku always holds both lanes of its band (SPEC 11.4). */
+export function occupies(c: TrafficCarDef, lane: number, t: number): boolean {
+  if (c.weave) return lane === c.lane || lane === c.lane + 1;
   const ch = c.change;
   if (!ch || t < ch.t) return c.lane === lane;
   if (t < ch.t + ch.dur) return c.lane === lane || ch.toLane === lane;
@@ -144,8 +146,28 @@ export function generateTraffic(
     cars.push({ ...h, id: id++, change: h.change ? { ...h.change } : undefined });
   }
 
-  validateSchedule(cars, course, { track, closed, cfg, startS: course.startS, laneSpeed, handPlacedFrom });
+  validateSchedule(cars, course, scheduleCtx(course, track, cfg, handPlacedFrom));
   return cars;
+}
+
+function scheduleCtx(course: CourseDef, track: Track, cfg: TrafficConfig, handPlacedFrom: number): ScheduleCtx {
+  const laneSpeed = new Map(course.traffic.streams.map((st) => [st.lane, st.speed]));
+  return { track, closed: course.type === 'lap', cfg, startS: course.startS, laneSpeed, handPlacedFrom };
+}
+
+/**
+ * Rule 2 of the validation again (SPEC 11.4 整合 2), with the bosozoku in `cars` occupying both lanes of
+ * their band: walls are broken by removing ordinary cars only. In place.
+ */
+export function revalidateWalls(cars: TrafficCarDef[], course: CourseDef, track: Track, cfg: TrafficConfig = TRAFFIC): void {
+  validateSchedule(cars, course, scheduleCtx(course, track, cfg, Infinity), true);
+}
+
+/** Scheduled s at time t (closed: wrapped), and whether the car is on the deck then (open courses). */
+export function scheduleSAt(track: Track, c: TrafficCarDef, t: number, cfg: TrafficConfig = TRAFFIC): { s: number; active: boolean } {
+  const s0 = scheduleS(c, t);
+  const s = track.closed ? track.wrapS(s0) : s0;
+  return { s, active: track.closed || (s >= 0 && s <= track.length - cfg.OPEN_END_CLEAR) };
 }
 
 /**
@@ -153,7 +175,7 @@ export function generateTraffic(
  * Rules 1–2 only count moments where the car is inside the pass zone (inPassZone): what happens
  * far ahead of / behind every plausible player position is never seen and must not thin the traffic.
  */
-function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleCtx): void {
+function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleCtx, wallsOnly = false): void {
   const cfg = x.cfg;
   const steps = Math.floor(course.timeLimit / cfg.VALIDATE_DT + 1e-9);
   const lanes = x.track.lanes;
@@ -183,7 +205,7 @@ function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleC
   //    is in the pass zone) first tries the other side (generated cars with two neighbours), then
   //    is cancelled. A cancel keeps that car in its own lane longer, so repeat until nothing changes.
   const resided = new Uint8Array(n);
-  for (let again = true; again; ) {
+  for (let again = !wallsOnly; again; ) {
     again = false;
     for (let i = 0; i < n; i++) {
       const c = cars[i];
@@ -265,7 +287,7 @@ function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleC
     if (!any) break;
     let w = -1;
     for (let i = 0; i < n; i++) {
-      if (!hits[i]) continue;
+      if (!hits[i] || cars[i].type === 'bosozoku') continue; // the bosozoku are never removed
       if (w < 0 || hits[i] > hits[w]) {
         w = i;
       } else if (hits[i] === hits[w]) {
@@ -274,9 +296,11 @@ function validateSchedule(cars: TrafficCarDef[], course: CourseDef, x: ScheduleC
         if (it !== wt ? wt : cars[i].id > cars[w].id) w = i;
       }
     }
+    if (w < 0) break; // only bosozoku left in the walls
     alive[w] = 0;
   }
   for (let i = n - 1; i >= 0; i--) if (!alive[i]) cars.splice(i, 1);
+  if (wallsOnly) return;
 
   // 3. nothing within ±START_CLEAR_RANGE of the start during the first START_CLEAR_TIME seconds
   const startSteps = Math.floor(cfg.START_CLEAR_TIME / cfg.VALIDATE_DT + 1e-9);
@@ -447,7 +471,16 @@ export class TrafficSim {
     let signal: -1 | 0 | 1 = 0;
     let lane = def.lane;
     const ch = def.change;
-    if (ch) {
+    const wv = def.weave;
+    if (wv) {
+      // bosozoku (SPEC 11.4): weave around the middle of the band
+      const mid = (from + tr.laneCenter(def.lane + 1)) / 2;
+      const w = 2 * Math.PI * wv.freq;
+      const a = w * t + wv.phase;
+      dl = mid + wv.amp * Math.sin(a);
+      ddl = wv.amp * w * Math.cos(a);
+      lane = dl > mid ? def.lane + 1 : def.lane;
+    } else if (ch) {
       const u = (t - ch.t) / ch.dur;
       const to = tr.laneCenter(ch.toLane);
       if (u > 0) {

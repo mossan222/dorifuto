@@ -14,6 +14,12 @@ export interface LoopState {
   /** Charge progress inside the current level 0..1. */
   chargeProgress: number;
   scraping: boolean;
+  /** v1.1 wall near-pin closeness 0..1 (1 − g/PIN_GAP while active, else 0) and the wall side. */
+  pinK?: number;
+  pinSide?: number;
+  /** v1.1 bosozoku exhaust: distance gain 0..1 (1/(1 + Δs/30), 0 when none) and pan −1..1. */
+  bosoK?: number;
+  bosoPan?: number;
 }
 
 interface Loop {
@@ -28,6 +34,11 @@ export class LoopSounds {
   private squeal: Loop;
   private charge: Loop;
   private scrape: Loop;
+  private pin: Loop;
+  private pinPan: StereoPannerNode | null = null;
+  private bosoSaw: Loop;
+  private bosoNoise: Loop;
+  private bosoPan: StereoPannerNode | null = null;
 
   constructor(private a: AudioEngine) {
     const ctx = a.ctx;
@@ -58,6 +69,44 @@ export class LoopSounds {
     this.wind = noise('lowpass', 0.7);
     this.squeal = noise('bandpass', LOOPS.SQUEAL_Q);
     this.scrape = noise('bandpass', LOOPS.SCRAPE_Q);
+    // near-pin hiss, panned toward the wall
+    {
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = LOOPS.PIN_Q;
+      f.frequency.value = LOOPS.PIN_F;
+      a.noiseLoop().connect(f).connect(g);
+      if (typeof ctx.createStereoPanner === 'function') {
+        this.pinPan = ctx.createStereoPanner();
+        g.connect(this.pinPan).connect(a.sfxBus);
+      } else g.connect(a.sfxBus);
+      this.pin = { gain: g, filter: f };
+    }
+    // bosozoku exhaust: sawtooth + lowpass noise through one panner
+    {
+      const out = ctx.createGain();
+      if (typeof ctx.createStereoPanner === 'function') {
+        this.bosoPan = ctx.createStereoPanner();
+        out.connect(this.bosoPan).connect(a.sfxBus);
+      } else out.connect(a.sfxBus);
+      const sg = ctx.createGain();
+      sg.gain.value = 0;
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = LOOPS.BOSO_F;
+      o.connect(sg).connect(out);
+      o.start();
+      this.bosoSaw = { gain: sg, osc: o };
+      const ng = ctx.createGain();
+      ng.gain.value = 0;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = LOOPS.BOSO_NOISE_F;
+      a.noiseLoop().connect(f).connect(ng).connect(out);
+      this.bosoNoise = { gain: ng, filter: f };
+    }
   }
 
   update(s: LoopState): void {
@@ -86,12 +135,20 @@ export class LoopSounds {
 
     set(this.scrape.filter!.frequency, L.SCRAPE_F);
     set(this.scrape.gain.gain, s.scraping ? L.SCRAPE_GAIN + L.SCRAPE_GAIN_V * clamp01(s.speed / L.SCRAPE_V) : 0);
+
+    set(this.pin.gain.gain, L.PIN_GAIN * clamp01(s.pinK ?? 0));
+    if (this.pinPan) set(this.pinPan.pan, L.PIN_PAN * Math.sign(s.pinSide ?? 0));
+
+    const bk = clamp01(s.bosoK ?? 0);
+    set(this.bosoSaw.gain.gain, L.BOSO_SAW_GAIN * bk);
+    set(this.bosoNoise.gain.gain, L.BOSO_NOISE_GAIN * bk);
+    if (this.bosoPan) set(this.bosoPan.pan, Math.max(-1, Math.min(1, s.bosoPan ?? 0)));
   }
 
   /** Retry: every loop out within ~30 ms (crash: a slower tau, SPEC 7.2). */
   silence(tau = AUDIO.RETRY_TAU): void {
     const now = this.a.now;
-    for (const l of [this.turbo, this.wind, this.squeal, this.charge, this.scrape]) {
+    for (const l of [this.turbo, this.wind, this.squeal, this.charge, this.scrape, this.pin, this.bosoSaw, this.bosoNoise]) {
       l.gain.gain.cancelScheduledValues(now);
       l.gain.gain.setTargetAtTime(0, now, tau);
     }

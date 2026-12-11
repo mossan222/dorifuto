@@ -9,6 +9,9 @@ import './ui/styles.css';
 // (or ?stage=N) the game starts at the title screen (SPEC 1.2 / 9.5). ?nodamage=1: no damage / crash (SPEC 9.6).
 // Debug only (?debug=1): ?jump=S adds a temporary jump with its lip at s = S to the started course
 // (TASKS 5-7 visual check, never saved in the course data; ?jumpfence=1 keeps its parapets).
+// ?bosozoku=0 | 1 | snake | trio: the rare bosozoku off / always (any or the given pattern); default: the
+// course's natural chance (SPEC 11.4).
+// ?hazard=S adds a temporary 80 m hazard section from s = S (TASKS 5-8 / 5-9; ?hazardside=left, default right).
 const params = new URLSearchParams(location.search);
 const courseRaw = params.get('course') ?? params.get('stage');
 const courseParam = Number(courseRaw);
@@ -25,10 +28,19 @@ const touch = touchParam === '1' ? true : touchParam === '0' ? false : null;
 const mobile = matchMedia('(pointer: coarse)').matches;
 const ghost = params.get('ghost') !== '0';
 const noDamage = params.get('nodamage') === '1';
+const bosoParam = params.get('bosozoku');
+const bosozoku = bosoParam === '0' ? 'off' : bosoParam === '1' || bosoParam === 'snake' || bosoParam === 'trio' ? 'on' : 'auto';
+const bosozokuPattern = bosoParam === 'snake' || bosoParam === 'trio' ? bosoParam : undefined;
 const jumpParam = Number(params.get('jump'));
 if (debug && params.get('jump') !== null && Number.isFinite(jumpParam)) {
   const c = COURSES[(courseNumber - 1) % COURSES.length];
   c.jumps = [...(c.jumps ?? []), { s: jumpParam, fence: params.get('jumpfence') === '1' }];
+}
+const hazardParam = Number(params.get('hazard'));
+if (debug && params.get('hazard') !== null && Number.isFinite(hazardParam)) {
+  const c = COURSES[(courseNumber - 1) % COURSES.length];
+  const side = params.get('hazardside') === 'left' ? 'left' : 'right';
+  c.hazards = [...(c.hazards ?? []), { sStart: hazardParam, sEnd: hazardParam + 80, side }];
 }
 const ui = document.getElementById('ui')!;
 
@@ -43,7 +55,7 @@ preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
 }).then(() => {
   loading.remove();
-  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage });
+  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, bosozoku, bosozokuPattern });
   if (debug) {
     (window as unknown as { __game: Game }).__game = game; // console / automated checks
     void import('./debug/DebugPanel').then((m) => m.createDebugPanel(game));

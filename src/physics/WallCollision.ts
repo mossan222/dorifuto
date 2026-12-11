@@ -1,4 +1,6 @@
 // Guard-rail collision in track coordinates (SPEC 2.9). Pure TS, in-place, no allocation.
+// v1.1 (SPEC 11.3): no wall on the side of a hazard section, none while flying over the parapets, and
+// the breach check (a very hard ground hit goes through the rail instead of bouncing).
 import type { Tuning } from '../config/tuning';
 import { endDrift, type CarState } from './CarPhysics';
 import { clamp01, wrapPi } from './math2d';
@@ -9,11 +11,30 @@ export interface WallHit {
   impact: number; // inbound normal speed (m/s), 0 if none
   sev: number; // 0..1
   scraping: boolean; // touching the wall at speed (sparks, charge ×0.5)
+  /** v1.1: the car broke through the rail on `side` this step (no push-out / reflection, SPEC 11.3). */
+  breach: boolean;
+  /** v1.1: clearance from the body edge to the nearer existing side wall (m, before the push-out; ∞ if none). */
+  gap: number;
+  /** Clearance to the left / right wall (∞ where that side has no wall), SPEC 11.5. */
+  gapL: number;
+  gapR: number;
 }
 
 export function createWallHit(): WallHit {
-  return { side: 0, impact: 0, sev: 0, scraping: false };
+  return { side: 0, impact: 0, sev: 0, scraping: false, breach: false, gap: Infinity, gapL: Infinity, gapR: Infinity };
 }
+
+/** What holds the car this step (SPEC 2.9 v1.1). */
+export interface WallOptions {
+  /** Flying over the parapets of a no-fence jump: no side walls (the sprint end walls still hold). */
+  sideWallsOff: boolean;
+  /** Check the breach (on the ground, timed run, course-out enabled). */
+  breach: boolean;
+  /** Hazard sections keep their wall (course-out disabled / untimed). */
+  hazardsSolid: boolean;
+}
+
+export const DEFAULT_WALL_OPTIONS: Readonly<WallOptions> = { sideWallsOff: false, breach: false, hazardsSolid: false };
 
 /** Sprint courses: the car centre is kept within [END_MARGIN, L − END_MARGIN]. */
 const END_MARGIN = 1;
@@ -42,17 +63,35 @@ function respond(s: CarState, ox: number, oz: number, pen: number, p: Tuning, ou
   if (sev >= p.WALL_DRIFT_CANCEL_SEV) endDrift(s, 'cancel');
 }
 
+/** Breach (SPEC 11.3): inbound normal speed ≥ WALL_BREACH_IMPACT at speed ≥ WALL_BREACH_MIN_SPEED. */
+function breaches(s: CarState, ox: number, oz: number, p: Tuning, out: WallHit): boolean {
+  if (!p.WALL_BREACH_ENABLED) return false;
+  const vn = s.vx * ox + s.vz * oz;
+  if (vn < p.WALL_BREACH_IMPACT || Math.hypot(s.vx, s.vz) < p.WALL_BREACH_MIN_SPEED) return false;
+  out.breach = true;
+  out.impact = vn;
+  out.sev = 1;
+  return true;
+}
+
 /**
  * Keep the car between wallLeft(s) and wallRight(s), using its d-direction half extent at the
  * current drift angle. `f` is the car's current track frame (from TrackTracker); `f.d` is updated.
- * sideWallsOff: the car flies over the parapets (no-fence jump above PARAPET_CLEAR, SPEC 11.2); the
- * sprint end walls still hold.
+ * opts (v1.1): no side walls over the parapets, hazard sections without wall on their side, breach.
  */
-export function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning, out: WallHit, sideWallsOff = false): WallHit {
+export function collideWalls(
+  s: CarState,
+  f: TrackFrame,
+  track: Track,
+  p: Tuning,
+  out: WallHit,
+  opts: Readonly<WallOptions> = DEFAULT_WALL_OPTIONS,
+): WallHit {
   out.side = 0;
   out.impact = 0;
   out.sev = 0;
   out.scraping = false;
+  out.breach = false;
 
   const sn = Math.sin(f.psi);
   const cs = Math.cos(f.psi);
@@ -62,20 +101,28 @@ export function collideWalls(s: CarState, f: TrackFrame, track: Track, p: Tuning
   const ed = (p.CAR_LENGTH / 2) * Math.abs(Math.sin(rel)) + (p.CAR_WIDTH / 2) * Math.abs(Math.cos(rel));
   const dMax = track.wallRight(f.s) - ed;
   const dMin = track.wallLeft(f.s) + ed;
+  const off = opts.sideWallsOff;
+  const right = !off && (opts.hazardsSolid || track.hasWall(f.s, 1));
+  const left = !off && (opts.hazardsSolid || track.hasWall(f.s, -1));
+  out.gapR = right ? dMax - f.d : Infinity;
+  out.gapL = left ? f.d - dMin : Infinity;
+  out.gap = Math.min(out.gapL, out.gapR);
   let touched = false;
 
-  if (sideWallsOff) {
-    // over the parapets: no side response
-  } else if (f.d > dMax) {
-    respond(s, nx, nz, f.d - dMax, p, out);
-    f.d = dMax;
+  if (right && f.d > dMax) {
     out.side = 1;
-    touched = true;
-  } else if (f.d < dMin) {
-    respond(s, -nx, -nz, dMin - f.d, p, out);
-    f.d = dMin;
+    if (!(opts.breach && breaches(s, nx, nz, p, out))) {
+      respond(s, nx, nz, f.d - dMax, p, out);
+      f.d = dMax;
+      touched = true;
+    }
+  } else if (left && f.d < dMin) {
     out.side = -1;
-    touched = true;
+    if (!(opts.breach && breaches(s, -nx, -nz, p, out))) {
+      respond(s, -nx, -nz, dMin - f.d, p, out);
+      f.d = dMin;
+      touched = true;
+    }
   }
 
   if (!track.closed) {

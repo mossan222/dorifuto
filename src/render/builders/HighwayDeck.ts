@@ -142,7 +142,23 @@ function dashes(a: number, b: number, dash: number, gap: number, phase = 0): [nu
 
 const C = (hex: string) => new THREE.Color(hex);
 
-function addStructure(buf: MeshBuf, rings: readonly Ring[]): void {
+/**
+ * Split rings into runs with / without the wall on `side` (hazard sections, SPEC 11.3): each interval is
+ * classified at its midpoint, neighbouring runs share their boundary ring.
+ */
+function wallRuns(track: Track, rings: readonly Ring[], side: -1 | 1): [Ring[], boolean][] {
+  if (track.hazards.length === 0 || rings.length < 2) return [[rings as Ring[], true]];
+  const out: [Ring[], boolean][] = [];
+  for (let i = 0; i < rings.length - 1; i++) {
+    const wall = track.hasWall((rings[i].s + rings[i + 1].s) / 2, side);
+    const last = out[out.length - 1];
+    if (last && last[1] === wall) last[0].push(rings[i + 1]);
+    else out.push([[rings[i], rings[i + 1]], wall]);
+  }
+  return out;
+}
+
+function addStructure(buf: MeshBuf, rings: readonly Ring[], track: Track): void {
   const pw = DECK.PARAPET_WIDTH;
   const ph = DECK.PARAPET_HEIGHT;
   const th = DECK.THICKNESS;
@@ -154,23 +170,37 @@ function addStructure(buf: MeshBuf, rings: readonly Ring[]): void {
   const lIn: Profile = (r) => r.wl;
   const rIn: Profile = (r) => r.wr;
   const rOut: Profile = (r) => r.wr + pw;
-  // clockwise around the cross-section → outward faces
-  buf.strip(rings, lOut, -th, lOut, ph, side); // left outer face
-  buf.strip(rings, lOut, ph, lIn, ph, parapet); // left parapet top
-  buf.strip(rings, lIn, ph, lIn, 0, parapet); // left inner face
-  buf.strip(rings, rIn, 0, rIn, ph, parapet); // right inner face
-  buf.strip(rings, rIn, ph, rOut, ph, parapet); // right parapet top
-  buf.strip(rings, rOut, ph, rOut, -th, side); // right outer face
-  buf.strip(rings, rOut, -th, lOut, -th, bottom); // underside
-  // metal rails on the parapet tops
   const rw = DECK.RAIL_WIDTH / 2;
-  for (const centre of [(r: Ring) => r.wl - pw / 2, (r: Ring) => r.wr + pw / 2]) {
+  const rails = (run: readonly Ring[], centre: Profile) => {
     const a: Profile = (r) => centre(r) - rw;
     const b: Profile = (r) => centre(r) + rw;
-    buf.strip(rings, a, DECK.RAIL_BOTTOM, a, DECK.RAIL_TOP, rail);
-    buf.strip(rings, a, DECK.RAIL_TOP, b, DECK.RAIL_TOP, rail);
-    buf.strip(rings, b, DECK.RAIL_TOP, b, DECK.RAIL_BOTTOM, rail);
+    buf.strip(run, a, DECK.RAIL_BOTTOM, a, DECK.RAIL_TOP, rail);
+    buf.strip(run, a, DECK.RAIL_TOP, b, DECK.RAIL_TOP, rail);
+    buf.strip(run, b, DECK.RAIL_TOP, b, DECK.RAIL_BOTTOM, rail);
+  };
+  // clockwise around the cross-section → outward faces. A hazard side has no parapet / rail: the bare
+  // deck edge shows at the wall line (SPEC 11.3)
+  for (const [run, wall] of wallRuns(track, rings, -1)) {
+    if (!wall) {
+      buf.strip(run, lIn, -th, lIn, 0, side); // exposed left deck edge
+      continue;
+    }
+    buf.strip(run, lOut, -th, lOut, ph, side); // left outer face
+    buf.strip(run, lOut, ph, lIn, ph, parapet); // left parapet top
+    buf.strip(run, lIn, ph, lIn, 0, parapet); // left inner face
+    rails(run, (r) => r.wl - pw / 2);
   }
+  for (const [run, wall] of wallRuns(track, rings, 1)) {
+    if (!wall) {
+      buf.strip(run, rIn, 0, rIn, -th, side); // exposed right deck edge
+      continue;
+    }
+    buf.strip(run, rIn, 0, rIn, ph, parapet); // right inner face
+    buf.strip(run, rIn, ph, rOut, ph, parapet); // right parapet top
+    buf.strip(run, rOut, ph, rOut, -th, side); // right outer face
+    rails(run, (r) => r.wr + pw / 2);
+  }
+  buf.strip(rings, rOut, -th, lOut, -th, bottom); // underside
 }
 
 function addRoad(buf: MeshBuf, rings: readonly Ring[]): void {
@@ -303,11 +333,16 @@ function buildCurveSigns(track: Track): THREE.Mesh | null {
   const size = DECK.CHEVRON_SIZE;
   const pw = DECK.PARAPET_WIDTH;
   const geos: THREE.BufferGeometry[] = [];
-  for (let s = DECK.CHEVRON_SPACING / 2; s < track.length; s += DECK.CHEVRON_SPACING) {
+  for (let s = DECK.CHEVRON_SPACING / 2; s < track.length; ) {
     track.sampleAt(s, p);
-    if (Math.abs(p.kappa) < 1 / DECK.CHEVRON_MAX_R) continue;
+    const k = Math.abs(p.kappa);
+    // tight curves (R < CHEVRON_TIGHT_R, hairpins) get the boards closer together (SPEC 11.5)
+    const here = s;
+    s += k > 1 / DECK.CHEVRON_TIGHT_R ? DECK.CHEVRON_SPACING_TIGHT : DECK.CHEVRON_SPACING;
+    if (k < 1 / DECK.CHEVRON_MAX_R) continue;
     const right = p.kappa < 0; // right-hand curve: board on the left, arrows point right
-    const d = right ? track.wallLeft(s) - pw / 2 : track.wallRight(s) + pw / 2;
+    if (!track.hasWall(here, right ? -1 : 1)) continue; // no parapet in a hazard section
+    const d = right ? track.wallLeft(here) - pw / 2 : track.wallRight(here) + pw / 2;
     const g = new THREE.PlaneGeometry(size, size);
     if (!right) {
       const uv = g.attributes.uv as THREE.BufferAttribute;
@@ -427,6 +462,7 @@ export function buildHighwayDeck(course: CourseDef, track: Track): HighwayDeckVi
   const L = track.length;
   const breaks: number[] = [];
   for (const x of track.extraLanes) breaks.push(x.sTaper, x.sEnd);
+  for (const h of track.hazards) breaks.push(h.sStart, h.sEnd);
 
   for (let a = 0; a < L - 1e-6; a += TRACK.CHUNK_LENGTH) {
     const b = Math.min(L, a + TRACK.CHUNK_LENGTH);
@@ -435,7 +471,7 @@ export function buildHighwayDeck(course: CourseDef, track: Track): HighwayDeckVi
     const structure = new MeshBuf();
     for (const run of ringRuns(track, a, b, breaks)) {
       addRoad(road, run);
-      addStructure(structure, run);
+      addStructure(structure, run, track);
     }
     addMarkings(lines, track, a, b, breaks);
     for (const [buf, mat, cast] of [

@@ -13,6 +13,8 @@ import { buildGateView, type GateView } from './builders/GateView';
 import { buildHighwayDeck } from './builders/HighwayDeck';
 import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
 import { buildJumpRampView } from './builders/JumpRampView';
+import { buildHazardView } from './builders/HazardView';
+import { buildHairpinSigns } from './builders/HairpinSigns';
 import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
 import { FogCuller } from './builders/FogCull';
 import { buildProps } from './builders/Props';
@@ -119,6 +121,9 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   const gates = buildGateView(course, track);
   group.add(gates.group);
   group.add(buildJumpRampView(course, track)); // v1.1 jumps (SPEC 11.2)
+  const hazards = buildHazardView(track); // v1.1 hazard sections (SPEC 11.3)
+  group.add(hazards.group);
+  group.add(buildHairpinSigns(course, track)); // v1.1 hairpin signs / boards / curb (SPEC 11.5)
 
   const lamps = lampPlacements(track);
   const culler = new FogCuller<THREE.Object3D>();
@@ -168,6 +173,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     update(time) {
       now = time;
       gates.update(time);
+      hazards.update(time);
       for (let i = 0; i < glowAt.length; i++) {
         const u = (time - glowAt[i]) / DECK.CP_GLOW_TIME;
         if (u < 0 || u > 1.5) continue;

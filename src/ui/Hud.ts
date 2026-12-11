@@ -50,6 +50,12 @@ export class Hud {
   private vignette: HTMLDivElement;
   private flashEl: HTMLDivElement;
   private wreck: HTMLDivElement;
+  /** v1.1 wall near-pin gauge (SPEC 9.2) and the bosozoku warning (SPEC 11.4). */
+  private pin: HTMLDivElement;
+  private pinFill: HTMLDivElement;
+  private pinLen: HTMLDivElement;
+  private boso: HTMLDivElement;
+  private bosoLeft = 0;
   private last = new Map<HTMLElement, string>();
   private styles = new WeakMap<HTMLElement, Record<string, string>>();
   private mtLevel = 0;
@@ -95,6 +101,11 @@ export class Hud {
     this.wrong = el(this.root, 'hud-wrong hidden', 'WRONG WAY');
     this.finish = el(this.root, 'hud-finish hidden');
     this.wreck = el(this.root, 'hud-wreck hidden');
+    this.pin = el(this.root, 'hud-pin hidden');
+    const gauge = el(this.pin, 'hud-pin-gauge');
+    this.pinFill = el(gauge, 'hud-pin-fill');
+    this.pinLen = el(this.pin, 'hud-pin-len mono');
+    this.boso = el(this.root, 'hud-boso hidden', '⚠ BOSOZOKU!');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -105,7 +116,7 @@ export class Hud {
     }
   }
 
-  private style(e: HTMLElement, prop: 'width' | 'left' | 'background', v: string): void {
+  private style(e: HTMLElement, prop: 'width' | 'left' | 'background' | 'height', v: string): void {
     let c = this.styles.get(e);
     if (!c) this.styles.set(e, (c = {}));
     if (c[prop] === v) return; // read-back of e.style is normalised by the browser, so cache instead
@@ -219,8 +230,8 @@ export class Hud {
     this.splitLeft = RACE.CP_DELTA_SHOW;
   }
 
-  popup(text: string, kind: PopupKind): void {
-    this.popups.push(text, kind);
+  popup(text: string, kind: PopupKind, sub?: string): void {
+    this.popups.push(text, kind, sub);
   }
 
   /** Timed HUD parts (split, popups). realDt: wall-clock seconds. */
@@ -230,10 +241,38 @@ export class Hud {
       if (this.splitLeft <= 0) this.split.classList.add('hidden');
     }
     this.popups.update(realDt);
+    if (this.bosoLeft > 0) {
+      this.bosoLeft -= realDt;
+      if (this.bosoLeft <= 0) this.boso.classList.add('hidden');
+    }
+  }
+
+  /**
+   * Wall near-pin gauge on the wall side (SPEC 9.2 v1.1): fill = closeness (1 − gap / gapMax), colour
+   * green at gapMax → red at razorGap, and the metres run. off: hidden.
+   */
+  setWallPin(on: boolean, side: -1 | 1, gap: number, gapMax: number, razorGap: number, lenM: number): void {
+    this.pin.classList.toggle('hidden', !on);
+    if (!on) return;
+    this.pin.classList.toggle('left', side < 0);
+    const close = Math.max(0, Math.min(1, 1 - gap / gapMax));
+    const t = Math.max(0, Math.min(1, (gap - razorGap) / (gapMax - razorGap)));
+    this.style(this.pinFill, 'height', `${(close * 100).toFixed(0)}%`);
+    this.style(this.pinFill, 'background', `hsl(${(120 * t).toFixed(0)}, 90%, 55%)`);
+    this.set(this.pinLen, `PIN ${Math.round(lenM)}m`);
+  }
+
+  /** ⚠ BOSOZOKU! for BOSO_WARN_TIME (SPEC 9.2 v1.1). */
+  showBosozoku(): void {
+    this.bosoLeft = HUD_FX.BOSO_WARN_TIME;
+    this.boso.classList.remove('hidden');
   }
 
   /** Clear the timed parts (retry). */
   clearTransient(): void {
+    this.bosoLeft = 0;
+    this.boso.classList.add('hidden');
+    this.pin.classList.add('hidden');
     this.splitLeft = 0;
     this.split.classList.add('hidden');
     this.popups.clear();

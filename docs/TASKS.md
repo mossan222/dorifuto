@@ -253,39 +253,45 @@
 
 ### 5D コースアウト
 
-- [ ] **5-8 壁の突破・危険区間・コースアウト判定**（SPEC 2.9 v1.1, 11.3）
+- [x] **5-8 壁の突破・危険区間・コースアウト判定**（SPEC 2.9 v1.1, 11.3）
   - 対象: `src/physics/WallCollision.ts`, `src/physics/track/Track.ts`（`hasWall`）, `src/gameplay/CourseOut.ts`（新規）, `tests/wallCollision.test.ts` `courseOut.test.ts`
   - 実装: `WallHit.breach / gap`、危険区間の側の壁無効、空中の壁無効、edge / jump / breach の判定と `courseOut` イベント、RaceSim ステップ 6〜7、lil-gui「コースアウト無効」用フラグ。
   - 完了条件: SPEC 11.7 の courseOut のケース。既存の wallCollision テスト（50 m/s・10° で 42 m/s 等）が不変。bayside のボット E2E が breach 0。
+  - 実装メモ: `collideWalls` の第 6 引数 `WallOptions`（sideWallsOff / breach / hazardsSolid、既定は全 off ＝従来どおり）。非計測（デモ・FINISH）と「コースアウト無効」では危険区間も壁あり・突破なし。確認用に `?debug=1&hazard=S`（80 m、`&hazardside=left`）で仮の危険区間を追加（コースデータは 5-15）。
 
-- [ ] **5-9 危険区間の表示とコースアウト演出**（SPEC 8.5 v1.1, 11.3）
+- [x] **5-9 危険区間の表示とコースアウト演出**（SPEC 8.5 v1.1, 11.3）
   - 対象: `src/render/builders/HazardView.ts`（新規）, `src/render/builders/HighwayDeck.ts`（パラペット欠損）, `src/render/fx/WreckFx.ts`, `src/camera/CameraRig.ts`
   - 実装: パラペット撤去・赤白ポール・ゼブラ・点滅標識、落下（流れ・重力・ロール/ピッチ・砂煙）、breach の破片、カメラ停止＋注視、スロー、`COURSE OUT!` バナー、SE。
   - 完了条件: 目視で 150 m 手前から危険区間が分かる。はみ出して落下 → `COURSE OUT!` → タップ / R で即リトライ。ガードレールに 60 m/s・35° で突っ込むと突破して落ちる。描画コスト +3 draw calls 以内。
+  - 実装メモ: `HazardView` はポール（InstancedMesh）・ゼブラ・標識（アトラス 1 枚、端部キャップ込み、全体を 2 Hz で明滅）の 3 draw calls。落下は `WreckFx.ts: CourseOutFall`（Game が凍結ポーズにオフセット加算）、砂煙は `FxLayer.dust`、カメラは `CameraRig.freeze()`（retry の snap で解除）。危険区間の側は街灯・矢印板も置かない。
 
 ### 5E ヘアピン＆ウォール・ニアピン
 
-- [ ] **5-10 ウォール・ニアピン（ロジック）**（SPEC 11.5）
+- [x] **5-10 ウォール・ニアピン（ロジック）**（SPEC 11.5）
   - 対象: `src/gameplay/WallPin.ts`（新規）, `src/gameplay/NearMiss.ts`（コンボ共有）, `src/config/boost.ts`（`WALL_PIN`・`pin` / `razor` ソース）, `tests/wallPin.test.ts`
   - 実装: idle / active / cooldown、カーブのみ・危険区間の側を除外・空中で終了、接触で fail、award（tier・lenMult・コンボ共有・MT チャージ）、`wallPin` イベント、RaceSim ステップ 14。
   - 完了条件: SPEC 11.7 の wallPin のケース。bayside のボット E2E の結果不変（ボットは壁から離れて走るので award 0 のはず）。
+  - 実装メモ: コンボ共有は `NearMiss.comboHit(t)`（ニアミス側も同関数に置換）。統計 `run.wallPins`。余白はステップ 11 の再射影後の d から WallPin 内で計算（危険区間の側は ∞）。
 
-- [ ] **5-11 ニアピンの HUD・音とヘアピン装飾**（SPEC 9.2, 9.3, 7.2, 11.5）
+- [x] **5-11 ニアピンの HUD・音とヘアピン装飾**（SPEC 9.2, 9.3, 7.2, 11.5）
   - 対象: `src/ui/Hud.ts` `Popups.ts` `styles.css`, `src/audio/LoopSounds.ts` `Sfx.ts`, `src/render/builders/HairpinSigns.ts`（新規）
   - 実装: 壁側の余白ゲージと距離、`NEAR PIN!` / `RAZOR PIN!!`（IN/OUT 併記）、active 中のヒス音と award 音、ヘアピン予告看板（推奨速度）・ブレーキングボード・R<80 の矢印板 8 m・内側の縁石。
   - 完了条件: bayside の R90〜105 コーナーでインベタ／アウトぎりぎりを走ると成立し、擦ると成立しない。midtown（4-4 後）でヘアピンの 200 m 手前に看板、150/100/50 m にボードが見える。
+  - 実装メモ: ポップアップは `NEAR PIN! 32m ×n` ＋小さく `IN`/`OUT`（`Popups.push` の sub）。`boost(pin/razor/boso)` は専用ポップアップがあるので汎用ラベルを出さない。award 音は「キン」＋ニアミスのディン（`wallPin.combo` をイベントに付加）。矢印板の 8 m 間隔は `HighwayDeck.buildCurveSigns`（`DECK.CHEVRON_TIGHT_R`）。
 
 ### 5F 暴走族
 
-- [ ] **5-12 暴走族の抽選・動き・整合・判定**（SPEC 4.1, 11.4）
+- [x] **5-12 暴走族の抽選・動き・整合・判定**（SPEC 4.1, 11.4）
   - 対象: `src/gameplay/Bosozoku.ts`（新規）, `src/gameplay/Traffic.ts`（weave・整合検証）, `src/gameplay/NearMiss.ts`（`'boso'` tier）, `src/config/bosozoku.ts`（新規）, `tests/bosozoku.test.ts`
   - 実装: 別ストリームの抽選（mode・pattern）、snake / trio の配置と `d(t)` の蛇行、帯の一般車の削除と壁検証の再実行、即クラッシュ（Damage と連携）、`boso` ブースト、`bosozoku` イベント、`RaceSimOptions.bosozoku`（既定 `'off'`）、URL `?bosozoku=0|1|snake|trio`（`src/main.ts`）。
   - 完了条件: SPEC 11.7 の bosozoku のケース。`'off'` で既存テストの結果が完全に不変。
+  - 実装メモ: 暴走族は `TrafficCarDef`（`type: 'bosozoku'`・`weave`、`lane` = 帯の下側車線）として `TrafficSim` で評価。`planBosozoku`（抽選）→ `addBosozoku`（新配列を返す。キャッシュ済みスケジュールは変更しない）→ `revalidateWalls`（4.2 検証 2 のみ、暴走族は削除しない）。`?traffic=0` では出ない。`bosozoku(spawn)` は READY へのリトライ時、`spotted` は計測中の最初の接近時に発行。統計 `run.bosozokuMet / bosozokuSpotted / bosozokuNearMiss`。
 
-- [ ] **5-13 暴走族の見た目・音・警告**（SPEC 7.2, 9.2, 9.3, 11.4 演出）
+- [x] **5-13 暴走族の見た目・音・警告**（SPEC 7.2, 9.2, 9.3, 11.4 演出）
   - 対象: `src/render/car/proceduralBosozoku.ts`（新規）, `src/render/TrafficView.ts`, `src/ui/Hud.ts` `Popups.ts`, `src/audio/Sfx.ts` `LoopSounds.ts`
   - 実装: 車体（ウイング・マフラー・塗装）・床下ネオン・ハザード点滅・パッシング、`⚠ BOSOZOKU!` 警告、`BOSOZOKU NEAR MISS!!` 特大ポップアップ、排気ループ・ホーン・警告チャイム、FOV キック。
   - 完了条件: `?bosozoku=trio&seed=1` で毎回同じ位置に 3 台編隊が蛇行し、すり抜けると特大ポップアップ＋強いブースト、当たると CRASH!。`?bosozoku=0` で出ない。draw calls +4 以内・60 fps。
+  - 実装メモ: 専用プール `BosozokuPool`（body 頂点カラー1枚＋ネオン加算＋ハザード＋ヘッドライトの 4 draw calls、旧プレースホルダ batch は廃止）。見た目の数値は `BOSOZOKU_VIEW`、音は `LOOPS.BOSO_*` / `SFX_V11.BOSO_*`。ホーン間隔は `bosoHornGap(n)`（決定論、tests/audio.test.ts）。ブラウザでの 60 fps 実測は未確認。
 
 ### 5G 統合
 

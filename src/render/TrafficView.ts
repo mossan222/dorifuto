@@ -4,13 +4,16 @@
 // (y, grade pitch, bank roll like the player) and packed into the instance slots ("pool").
 // Blinkers flash at BLINK_HZ while a lane change is signalled.
 import * as THREE from 'three';
+import { BOSOZOKU, BOSOZOKU_VIEW } from '../config/bosozoku';
 import { PALETTE } from '../config/palette';
 import { TRAFFIC, TRAFFIC_TYPES, TRAFFIC_VIEW, type TrafficType } from '../config/traffic';
 import type { TrafficPose, TrafficSim } from '../gameplay/Traffic';
 import { createTrackPoint } from '../physics/track/Track';
 import { carWheelPositions, getCarGeometries } from './car/proceduralCar';
+import { getBosozokuGeometries } from './car/proceduralBosozoku';
 import { getTruckGeometries, truckBlinkerPositions } from './car/proceduralTruck';
 import { merge, place } from './geometry';
+import { glowTexture } from './textures';
 
 type PartKind = 'shadow' | 'paint' | 'cargo' | 'trim' | 'glass' | 'head' | 'tail' | 'tire' | 'rim';
 
@@ -25,7 +28,8 @@ interface Batch {
   blinkCount: number;
 }
 
-const TYPES: TrafficType[] = ['sedan', 'van', 'truck'];
+type BatchType = Exclude<TrafficType, 'bosozoku'>;
+const TYPES: BatchType[] = ['sedan', 'van', 'truck'];
 const SHADOW_PARTS: ReadonlySet<PartKind> = new Set(['paint', 'cargo', 'trim', 'tire']);
 
 const tp = createTrackPoint();
@@ -78,7 +82,7 @@ function dropShadow(type: TrafficType): THREE.BufferGeometry {
 }
 
 /** Static parts of a type (wheels merged at their hubs) and its left-side blinker lamps. */
-function buildBatch(type: TrafficType): Batch {
+function buildBatch(type: BatchType): Batch {
   const spec = TRAFFIC_TYPES[type];
   let parts: Batch['parts'];
   let lamps: [number, number, number][];
@@ -125,9 +129,89 @@ function buildBatch(type: TrafficType): Batch {
   };
 }
 
+/**
+ * Bosozoku pool (SPEC 11.4 演出): at most BOSOZOKU_VIEW.MAX cars in 4 draw calls — vertex-coloured
+ * body (instance colour = gang paint), additive underglow (instance colour = neon), amber hazards
+ * (all on / all off at BOSO_BLINK_HZ) and passing headlights (instance colour = brightness).
+ */
+class BosozokuPool {
+  private body: THREE.InstancedMesh;
+  private neon: THREE.InstancedMesh;
+  private hazard: THREE.InstancedMesh;
+  private head: THREE.InstancedMesh;
+  private paints = BOSOZOKU_VIEW.PAINTS.map((c) => new THREE.Color(c));
+  private neons = BOSOZOKU_VIEW.NEON.map((c) => new THREE.Color(c));
+  private headColor = new THREE.Color();
+  count = 0;
+
+  constructor(root: THREE.Group) {
+    const g = getBosozokuGeometries();
+    const n = BOSOZOKU_VIEW.MAX;
+    const mk = (geo: THREE.BufferGeometry, m: THREE.Material, colored: boolean) => {
+      const im = new THREE.InstancedMesh(geo, m, n);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      im.count = 0;
+      if (colored) {
+        for (let i = 0; i < n; i++) im.setColorAt(i, this.paints[0]);
+        im.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      }
+      root.add(im);
+      return im;
+    };
+    this.neon = mk(
+      g.neon,
+      new THREE.MeshBasicMaterial({
+        map: glowTexture(),
+        transparent: true,
+        opacity: BOSOZOKU_VIEW.NEON_OPACITY,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      true,
+    );
+    this.body = mk(g.body, new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: '#666666', flatShading: true }), true);
+    this.body.castShadow = TRAFFIC_VIEW.castShadow;
+    this.hazard = mk(g.hazard, new THREE.MeshBasicMaterial({ color: PALETTE.blinker }), false);
+    this.head = mk(g.head, new THREE.MeshBasicMaterial({ color: PALETTE.headlight }), true);
+  }
+
+  /** Add one car (k = its index in the gang: paint / neon / passing phase). */
+  add(m: THREE.Matrix4, k: number, t: number): void {
+    if (this.count >= BOSOZOKU_VIEW.MAX) return;
+    const v = BOSOZOKU_VIEW;
+    const i = this.count++;
+    this.body.setMatrixAt(i, m);
+    this.neon.setMatrixAt(i, m);
+    this.hazard.setMatrixAt(i, m);
+    this.head.setMatrixAt(i, m);
+    this.body.setColorAt(i, this.paints[k % this.paints.length]);
+    this.neon.setColorAt(i, this.neons[k % this.neons.length]);
+    // passing: two quick flashes per PASS_PERIOD, dim in between
+    const ph = (((t + k * v.PASS_OFFSET) % v.PASS_PERIOD) + v.PASS_PERIOD) % v.PASS_PERIOD;
+    const on = ph < v.PASS_FLASH || (ph >= 2 * v.PASS_FLASH && ph < 3 * v.PASS_FLASH);
+    this.headColor.setScalar(on ? 1 : v.PASS_DIM);
+    this.head.setColorAt(i, this.headColor);
+  }
+
+  flush(t: number): void {
+    const n = this.count;
+    const hazardOn = Math.floor(t * BOSOZOKU.BOSO_BLINK_HZ * 2) % 2 === 0;
+    for (const m of [this.body, this.neon, this.hazard, this.head]) {
+      m.count = m === this.hazard && !hazardOn ? 0 : n;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }
+}
+
 export class TrafficView {
   readonly root = new THREE.Group();
-  private batches: Record<TrafficType, Batch>;
+  private batches: Record<BatchType, Batch>;
+  private boso: BosozokuPool;
   private materials: Record<PartKind, THREE.Material>;
   private blinkMat: THREE.MeshBasicMaterial;
   private paints: THREE.Color[];
@@ -156,6 +240,7 @@ export class TrafficView {
     this.blinkMat = new THREE.MeshBasicMaterial({ color: PALETTE.blinker, side: THREE.DoubleSide });
     this.paints = PALETTE.trafficPaints.map((c) => new THREE.Color(c));
     this.batches = { sedan: buildBatch('sedan'), van: buildBatch('van'), truck: buildBatch('truck') };
+    this.boso = new BosozokuPool(this.root);
     for (const t of TYPES) this.ensureCapacity(this.batches[t], TRAFFIC_VIEW.initialCapacity);
   }
 
@@ -206,25 +291,33 @@ export class TrafficView {
   update(sim: TrafficSim, tRender: number, playerSU: number, lift?: (s: number, v: number) => number): void {
     const batches = this.batches;
     for (const t of TYPES) batches[t].count = batches[t].blinkCount = 0;
+    this.boso.count = 0;
+    let gang = 0; // index among the bosozoku cars (stable: sim.cars keeps its order)
     const blinkOn = Math.floor(tRender * TRAFFIC.BLINK_HZ * 2) % 2 === 0;
     const track = sim.track;
     for (let i = 0; i < sim.cars.length; i++) {
       const c = sim.cars[i];
+      const boso = c.type === 'bosozoku';
+      const k = boso ? gang++ : 0;
       sim.poseAt(i, tRender, pose);
       if (!pose.active) continue;
       const ds = sim.deltaS(pose, playerSU);
       if (ds < -TRAFFIC.VIEW_BEHIND || ds > TRAFFIC.VIEW_AHEAD) continue;
-      const b = batches[c.type];
-      if (b.count >= b.capacity) continue;
+      const b = boso ? null : batches[c.type as BatchType];
+      if (b && b.count >= b.capacity) continue;
       track.sampleAt(pose.s, tp);
       const h = lift ? lift(pose.s, c.vLong) : 0;
       pos.set(pose.x, tp.y - pose.d * Math.sin(tp.bank) + h, pose.z);
       euler.set(-Math.atan(tp.grade), pose.heading, tp.bank);
       quat.setFromEuler(euler);
       mat.compose(pos, quat, ONE);
-      const k = b.count++;
-      for (const m of b.meshes) m.setMatrixAt(k, mat);
-      b.paint!.setColorAt(k, this.paints[c.id % this.paints.length]);
+      if (!b) {
+        this.boso.add(mat, k, tRender);
+        continue;
+      }
+      const slot = b.count++;
+      for (const m of b.meshes) m.setMatrixAt(slot, mat);
+      b.paint!.setColorAt(slot, this.paints[c.id % this.paints.length]);
       if (pose.signal !== 0 && blinkOn) {
         // lamps are modelled on the left (+X) side; mirror them for a right signal
         if (pose.signal > 0) mat.compose(pos, quat, MIRROR_X);
@@ -241,5 +334,6 @@ export class TrafficView {
       b.blink!.count = b.blinkCount;
       b.blink!.instanceMatrix.needsUpdate = true;
     }
+    this.boso.flush(tRender);
   }
 }

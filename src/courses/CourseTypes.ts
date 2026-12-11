@@ -43,12 +43,17 @@ export interface LaneStream {
 
 export interface TrafficCarDef {
   id: number;
-  type: 'sedan' | 'van' | 'truck';
+  type: 'sedan' | 'van' | 'truck' | 'bosozoku';
   lane: number;
   s0: number;
   v: number;
   /** Lane change: the speed blends from v to toV (default v) with the lateral move (SPEC 4.2). */
   change?: { t: number; toLane: number; dur: number; toV?: number };
+  /**
+   * v1.1 bosozoku (SPEC 11.4): weaves over the band [lane, lane + 1] —
+   * d(t) = dMid + amp·sin(2π·freq·t + phase), dMid = the middle of the two lanes.
+   */
+  weave?: { amp: number; freq: number; phase: number };
 }
 
 export interface TrafficDef {

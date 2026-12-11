@@ -2,6 +2,7 @@
 // state machine: ahead → overlap (track the minimum lateral gap) → judged when it falls behind.
 // Being overtaken back, touching the car or passing too slowly gives nothing. Rewards go straight to
 // Boost (nearMiss) and, while drifting, to the mini-turbo charge.
+import { BOSOZOKU } from '../config/bosozoku';
 import { NEAR_MISS, type NearMissConfig } from '../config/boost';
 import { TUNING, type Tuning } from '../config/tuning';
 import type { CarState } from '../physics/CarPhysics';
@@ -21,6 +22,8 @@ export interface NearMissCar {
   width: number;
   /** Car speed along the track (m/s). */
   vLong: number;
+  /** v1.1: a bosozoku (own gap BOSO_NEAR_GAP and the 'boso' reward, SPEC 11.4). */
+  boso?: boolean;
 }
 
 export interface NearMissPlayer {
@@ -34,7 +37,7 @@ export interface NearMissPlayer {
 }
 
 export interface NearMissEvent {
-  tier: 'near' | 'close';
+  tier: 'near' | 'close' | 'boso';
   combo: number;
   mult: number;
   side: -1 | 1;
@@ -61,6 +64,7 @@ export class NearMiss {
     count = 0,
     private cfg: NearMissConfig = NEAR_MISS,
     private tuning: Tuning = TUNING,
+    private boso = BOSOZOKU,
   ) {
     this.reset(count);
   }
@@ -79,6 +83,17 @@ export class NearMiss {
     this.combo = 0;
     this.lastT = -Infinity;
     this.eventCount = 0;
+  }
+
+  /**
+   * One more reward in the shared combo at time t (near misses and wall near-pins, SPEC 11.5): the combo
+   * grows within NEAR_MISS_COMBO_WINDOW of the last one. Returns the combo multiplier.
+   */
+  comboHit(t: number): number {
+    const c = this.cfg;
+    this.combo = t - this.lastT <= c.NEAR_MISS_COMBO_WINDOW ? this.combo + 1 : 1;
+    this.lastT = t;
+    return Math.min(c.NEAR_MISS_COMBO_MAX_MULT, 1 + c.NEAR_MISS_COMBO_STEP * (this.combo - 1));
   }
 
   /** The player touched car `index` on this step (any contact, penalised or not). */
@@ -143,18 +158,22 @@ export class NearMiss {
       const g = this.minGap[i];
       if (
         this.touched[i] ||
-        g > c.NEAR_MISS_GAP ||
+        g > (j.boso ? this.boso.BOSO_NEAR_GAP : c.NEAR_MISS_GAP) ||
         p.speed < c.NEAR_MISS_MIN_SPEED ||
         p.vTrack - j.vLong < c.NEAR_MISS_MIN_REL
       ) {
         continue;
       }
-      const tier = g <= c.NEAR_MISS_CLOSE_GAP ? 'close' : 'near';
-      this.combo = t - this.lastT <= c.NEAR_MISS_COMBO_WINDOW ? this.combo + 1 : 1;
-      this.lastT = t;
-      const mult = Math.min(c.NEAR_MISS_COMBO_MAX_MULT, 1 + c.NEAR_MISS_COMBO_STEP * (this.combo - 1));
-      boost.nearMiss(tier, mult, car);
-      if (p.drifting) miniTurbo.addCharge(c.NEAR_MISS_DRIFT_CHARGE);
+      const tier = j.boso ? 'boso' : g <= c.NEAR_MISS_CLOSE_GAP ? 'close' : 'near';
+      const mult = this.comboHit(t);
+      if (tier === 'boso') {
+        // SPEC 11.4: its own big boost (combo multiplier included) and charge
+        boost.apply('boso', car, mult);
+        if (p.drifting) miniTurbo.addCharge(this.boso.BOSO_DRIFT_CHARGE);
+      } else {
+        boost.nearMiss(tier, mult, car);
+        if (p.drifting) miniTurbo.addCharge(c.NEAR_MISS_DRIFT_CHARGE);
+      }
       if (this.eventCount >= this.events.length) {
         this.events.push({ tier: 'near', combo: 0, mult: 1, side: 1, carId: 0 });
       }

@@ -2,9 +2,11 @@
 // course loading and the TITLE → COURSE_SELECT → READY → PLAYING (⇄ PAUSED) → FINISH → RESULT flow
 // (SPEC 1.2), PLAYING → WRECKED on a crash / course-out (v1.1, SPEC 11.6), settings (SPEC 5.6).
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
+import { bosoHornGap } from '../audio/Sfx';
+import { LOOPS, SFX_V11 } from '../config/audio';
 import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
-import { BOOST, BOOST_SOURCES, MINI_TURBO } from '../config/boost';
+import { BOOST, BOOST_SOURCES, MINI_TURBO, WALL_PIN } from '../config/boost';
 import { DAMAGE } from '../config/damage';
 import { WRECK_FX } from '../config/fx';
 import { GHOST } from '../config/ghost';
@@ -12,17 +14,19 @@ import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { DISPLAY, TOUCH } from '../config/touch';
-import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS } from '../config/tuning';
+import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
 import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
+import type { BosozokuMode, BosozokuPattern } from '../gameplay/Bosozoku';
+import type { TrafficPose } from '../gameplay/Traffic';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import type { RunStats } from '../gameplay/RunSession';
 import { createGhostSample, GhostPlayer, GhostRecorder, ghostFlags, type GhostSample } from '../gameplay/Ghost';
 import { medalFor, splitDelta, toMs } from '../gameplay/Timing';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
 import { segLength } from '../physics/track/PathBuilder';
-import { DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
+import { clamp, DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
 import { createTrackFrame, createTrackPoint } from '../physics/track/Track';
 import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
@@ -53,6 +57,14 @@ import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { TimeFx } from './TimeFx';
 
+/** Debug tools (SPEC 9.6). noCourseOut: lil-gui「コースアウト無効」(SPEC 11.3). */
+export interface DebugFlags {
+  trafficFrozen: boolean;
+  contactsOff: boolean;
+  noDamage: boolean;
+  noCourseOut: boolean;
+}
+
 export type StateName = 'title' | 'courseSelect' | 'ready' | 'playing' | 'paused' | 'finish' | 'result' | 'wrecked';
 
 export interface GameOptions {
@@ -77,6 +89,9 @@ export interface GameOptions {
   title: boolean;
   /** ?nodamage=1: no damage / crash (SPEC 9.6). */
   noDamage?: boolean;
+  /** v1.1 ?bosozoku=0|1|snake|trio (SPEC 11.4): 'auto' (default) / 'on' / 'off', optional forced pattern. */
+  bosozoku?: BosozokuMode;
+  bosozokuPattern?: BosozokuPattern;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -134,6 +149,8 @@ export class Game {
   readonly noCity: boolean;
   readonly trafficOn: boolean;
   readonly fixedTrafficSeed: number | null;
+  private readonly bosoMode: BosozokuMode;
+  private readonly bosoPattern: BosozokuPattern | undefined;
 
   courseIndex = 0;
   course: CourseDef = COURSES[0];
@@ -173,13 +190,17 @@ export class Game {
   private sims = new Map<string, RaceSim>();
   private warmTimer = 0;
   /** Debug tools (SPEC 9.6), applied to every course's sim. */
-  private readonly debugFlags = { trafficFrozen: false, contactsOff: false, noDamage: false };
+  private readonly debugFlags: DebugFlags = { trafficFrozen: false, contactsOff: false, noDamage: false, noCourseOut: false };
   private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0, lift: 0 };
   private readonly airView = { airborne: false, vy: 0 };
   private readonly trafficLift = (s: number, v: number) => this.sim.jumps.visualLift(s, v);
   private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
   private lightState: CarLights = { brake: false, reverse: false, boost: false };
   private readonly scrapeInfo: ScrapeInfo = { on: false, nx: 0, nz: 0 };
+  /** v1.1 bosozoku horn schedule (SPEC 7.2): index and sim time of the next horn. */
+  private bosoHornN = 0;
+  private bosoHornNext = 0;
+  private readonly bosoPose: TrafficPose = { active: false, s: 0, d: 0, heading: 0, x: 0, z: 0, signal: 0 };
   private readonly audioFrame: AudioFrame = {
     speed: 0,
     boostEnv: 0,
@@ -192,6 +213,8 @@ export class Game {
     revving: true,
     timeScale: 1,
     airborne: false,
+    pinK: 0,
+    pinSide: 1,
   };
   private lastDrive: DriveInput | null = null;
   private acc = 0;
@@ -212,6 +235,8 @@ export class Game {
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;
     this.fixedTrafficSeed = opts.trafficSeed;
+    this.bosoMode = opts.bosozoku ?? 'auto';
+    this.bosoPattern = opts.bosozokuPattern;
     this.debugFlags.noDamage = opts.noDamage ?? false;
     this.ghostAllowed = opts.ghost;
     this.showGhost = this.save.getSettings().showGhost;
@@ -291,6 +316,7 @@ export class Game {
     sim.trafficFrozen = this.debugFlags.trafficFrozen;
     sim.contactsOff = this.debugFlags.contactsOff;
     sim.damage.disabled = this.debugFlags.noDamage;
+    sim.courseOut.disabled = this.debugFlags.noCourseOut;
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -306,7 +332,12 @@ export class Game {
   private simFor(course: CourseDef): RaceSim {
     let sim = this.sims.get(course.id);
     if (!sim) {
-      sim = new RaceSim(course, undefined, { traffic: this.trafficOn, trafficSeed: this.fixedTrafficSeed ?? undefined });
+      sim = new RaceSim(course, undefined, {
+        traffic: this.trafficOn,
+        trafficSeed: this.fixedTrafficSeed ?? undefined,
+        bosozoku: this.bosoMode,
+        bosozokuPattern: this.bosoPattern,
+      });
       this.sims.set(course.id, sim);
     }
     return sim;
@@ -386,18 +417,20 @@ export class Game {
   }
 
   /** Current debug flags (the panel starts from them). */
-  get debugState(): { trafficFrozen: boolean; contactsOff: boolean; noDamage: boolean } {
+  get debugState(): DebugFlags {
     return { ...this.debugFlags };
   }
 
-  /** Debug: traffic stop / player ↔ traffic contacts off / no damage (SPEC 9.6). */
-  setDebugFlags(f: { trafficFrozen: boolean; contactsOff: boolean; noDamage: boolean }): void {
+  /** Debug: traffic stop / player ↔ traffic contacts off / no damage / no course-out (SPEC 9.6). */
+  setDebugFlags(f: DebugFlags): void {
     this.debugFlags.trafficFrozen = f.trafficFrozen;
     this.debugFlags.contactsOff = f.contactsOff;
     this.debugFlags.noDamage = f.noDamage;
+    this.debugFlags.noCourseOut = f.noCourseOut;
     this.sim.trafficFrozen = f.trafficFrozen;
     this.sim.contactsOff = f.contactsOff;
     this.sim.damage.disabled = f.noDamage;
+    this.sim.courseOut.disabled = f.noCourseOut;
   }
 
   /** Debug (TASKS 5-2): crash the car now while PLAYING → WRECKED. */
@@ -474,7 +507,11 @@ export class Game {
   /** Instant retry (SPEC 1.3): reset everything in place and enter `next` (READY) within this frame. */
   retry(next: StateName = 'ready'): void {
     this.resetRun();
+    this.bosoHornN = 0;
+    this.bosoHornNext = 0;
     this.events.emit('retry', {});
+    const b = this.sim.bosozoku;
+    if (b && next === 'ready') this.events.emit('bosozoku', { phase: 'spawn', pattern: b.pattern });
     this.fsm.change(next);
   }
 
@@ -595,6 +632,13 @@ export class Game {
       bus.emit('damage', { hp: d.hp, amount: d.amount, cause: d.cause, x: d.x, y: sim.tracker.frame.y, z: d.z });
     }
     if (sim.crashedNow) bus.emit('crash', { cause: sim.crashCause, side: sim.crashSide });
+    if (sim.courseOutNow) bus.emit('courseOut', { kind: sim.courseOutKind, side: sim.courseOutSide });
+    if (sim.bosoSpottedNow && sim.bosozoku) bus.emit('bosozoku', { phase: 'spotted', pattern: sim.bosozoku.pattern });
+    const pin = sim.wallPin;
+    if (pin.phase === 'start' || pin.phase === 'fail') bus.emit('wallPin', { phase: pin.phase, side: pin.side });
+    else if (pin.phase === 'award') {
+      bus.emit('wallPin', { phase: 'award', tier: pin.tier, side: pin.side, inOut: pin.inOut, len: pin.len, combo: pin.combo });
+    }
     const air = sim.air;
     if (air.tookOff) bus.emit('takeoff', { vy: air.vy });
     if (air.landed) bus.emit('land', { sev: air.landSev, clean: air.clean });
@@ -616,24 +660,56 @@ export class Game {
       this.courseView?.checkpointGlow(e.index);
     });
     bus.on('nearMiss', (e) => {
+      if (e.tier === 'boso') {
+        hud.popup(e.combo >= 2 ? `BOSOZOKU NEAR MISS!! ×${e.combo}` : 'BOSOZOKU NEAR MISS!!', 'boso');
+        return;
+      }
       const text = e.tier === 'close' ? 'CLOSE CALL!!' : 'NEAR MISS!';
       hud.popup(e.combo >= 2 ? `${text} ×${e.combo}` : text, e.tier);
+    });
+    bus.on('bosozoku', (e) => {
+      if (e.phase === 'spotted') hud.showBosozoku();
     });
     bus.on('damage', (e) => {
       if (e.hp === 1) hud.popup('DAMAGE!', 'damage');
     });
     bus.on('crash', () => hud.flash(WRECK_FX.FLASH_TIME));
+    bus.on('courseOut', (e) => this.beginFall(e.kind, e.side));
     bus.on('takeoff', () => {
       const j = this.sim.jumps.jumps[this.sim.air.jump];
       if (j) this.carView.takeoff(j.angle);
     });
     bus.on('land', (e) => this.carView.land(e.sev));
+    bus.on('wallPin', (e) => {
+      if (e.phase !== 'award') return;
+      const razor = e.tier === 'razor';
+      const combo = (e.combo ?? 1) >= 2 ? ` ×${e.combo}` : '';
+      hud.popup(`${razor ? 'RAZOR PIN!!' : 'NEAR PIN!'} ${Math.round(e.len ?? 0)}m${combo}`, razor ? 'razor' : 'pin', e.inOut === 'out' ? 'OUT' : 'IN');
+    });
     bus.on('boost', (e) => {
       hud.flashBoost();
-      if (e.source === 'nearMiss') return; // the nearMiss popup already says it
+      // near miss / near-pin / bosozoku: their own popups say it
+      if (e.source === 'nearMiss' || e.source === 'pin' || e.source === 'razor' || e.source === 'boso') return;
       const id = e.source;
       hud.popup(BOOST_SOURCES[id].label, id);
     });
+  }
+
+  /**
+   * Course-out (SPEC 11.3): the car falls off visually from its frozen pose, the camera stops and watches
+   * it; a breach throws sparks and parapet pieces first.
+   */
+  private beginFall(kind: 'edge' | 'jump' | 'breach', side: -1 | 1): void {
+    const sim = this.sim;
+    const c = sim.car;
+    this.fx.fall.begin(c.vx, c.vz, sim.air.airborne ? sim.air.vy : 0, side);
+    if (kind === 'breach') {
+      const psi = sim.tracker.frame.psi;
+      const e = TUNING.CAR_WIDTH / 2;
+      // +d (right) = (−cos ψ, sin ψ)
+      this.fx.wreck.breach(this.pose.x - Math.cos(psi) * side * e, this.pose.y, this.pose.z + Math.sin(psi) * side * e, c.vx, c.vz);
+    }
+    this.cameraRig.freeze();
   }
 
   /** ?debug=1: log every event to the console and the debug overlay. */
@@ -751,6 +827,20 @@ export class Game {
     return sim.air.airborne ? sim.air.h : sim.jumps.surface(sim.tracker.s);
   }
 
+  /** Course-out fall (SPEC 11.3): offsets on the frozen pose, the car hidden once it is out of sight. */
+  private applyFall(simDt: number): void {
+    const f = this.fx.fall;
+    this.carView.root.visible = !f.hidden;
+    if (!f.active) return;
+    f.update(simDt, this.pose.y);
+    this.pose.x += f.dx;
+    this.pose.y += f.dy;
+    this.pose.z += f.dz;
+    this.pose.bank += f.roll;
+    this.pose.pitch += f.pitch;
+    this.carView.root.visible = !f.hidden;
+  }
+
   /** Interpolated draw pose: x/z/heading lerped, y / pitch / bank from the interpolated (s, d). */
   private computePose(alpha: number): void {
     const c = this.car;
@@ -820,6 +910,7 @@ export class Game {
 
     this.computePose(alpha);
     const sim = this.sim;
+    this.applyFall(simDt);
     this.airView.airborne = sim.air.airborne;
     this.airView.vy = sim.air.vy;
     this.carView.sync(this.pose, this.car, this.lights(), simDt, this.airView);
@@ -902,7 +993,39 @@ export class Game {
     a.revving = this.fsm.current === 'ready';
     a.timeScale = this.timeFx.timeScale;
     a.airborne = sim.air.airborne;
+    const pin = sim.wallPin;
+    a.pinK = pin.active && this.fsm.current === 'playing' ? Math.max(0, Math.min(1, 1 - pin.gap / WALL_PIN.PIN_GAP)) : 0;
+    a.pinSide = pin.side;
+    this.bosozokuAudio(a);
     this.audio.update(a);
+  }
+
+  /** v1.1 bosozoku exhaust loop (nearest gang car: 1/(1 + Δs/30), panned) and the horn every 3–5 s within 200 m. */
+  private bosozokuAudio(a: AudioFrame): void {
+    a.bosoK = 0;
+    const sim = this.sim;
+    if (!sim.bosozoku || this.fsm.current !== 'playing' || !this.audio) return;
+    const tr = sim.traffic;
+    const p = this.bosoPose;
+    let best = Infinity;
+    let dd = 0;
+    for (let i = 0; i < tr.cars.length; i++) {
+      if (tr.cars[i].type !== 'bosozoku') continue;
+      tr.poseAt(i, sim.t, p);
+      if (!p.active) continue;
+      const ds = Math.abs(tr.deltaS(p, sim.tracker.sU));
+      if (ds < best) {
+        best = ds;
+        dd = p.d - sim.tracker.frame.d;
+      }
+    }
+    if (best > LOOPS.BOSO_RANGE) return;
+    a.bosoK = 1 / (1 + best / LOOPS.BOSO_FALLOFF);
+    a.bosoPan = LOOPS.BOSO_PAN * clamp(dd / LOOPS.BOSO_PAN_DIST, -1, 1);
+    if (sim.t >= this.bosoHornNext) {
+      if (best <= SFX_V11.BOSO_HORN_RANGE) this.audio.sfx.bosoHorn(this.bosoHornN, a.bosoK);
+      this.bosoHornNext = sim.t + bosoHornGap(this.bosoHornN++);
+    }
   }
 
   /** Touch pads only while driving; auto-accel only while PLAYING with the touch UI on (SPEC 3.8). */
@@ -926,6 +1049,8 @@ export class Game {
     const mt = sim.miniTurbo;
     hud.setMiniTurbo(car.drifting, [mt.segmentFill(1), mt.segmentFill(2), mt.segmentFill(3)], mt.level);
     hud.setProgress((sim.tracker.sU - this.course.startS) / (sim.goal - this.course.startS));
+    const pin = sim.wallPin;
+    hud.setWallPin(pin.active && this.fsm.current === 'playing', pin.side, pin.gap, WALL_PIN.PIN_GAP, WALL_PIN.PIN_RAZOR_GAP, pin.len);
   }
 
   private updateDebug(realDt: number, steps: number): void {

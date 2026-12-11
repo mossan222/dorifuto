@@ -100,7 +100,7 @@ export const AFTERFIRE = {
   POP_SIZE: 0.6, // m
   POP_COLOR: '#9fd0ff',
   /** srcLevel per boost source (near misses count as 1). */
-  SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1, land: 2 },
+  SRC_LEVEL: { mt1: 1, mt2: 2, mt3: 3, gate: 3, nearNear: 1, nearClose: 1, land: 2, pin: 1, razor: 2, boso: 3 },
   TAIL_BOOST_EMISSIVE: 0.8, // tail lamps while boosting (SPEC 6.8; braking 1.6 wins)
 };
 
@@ -184,4 +184,29 @@ export const WRECK_FX = {
   DEBRIS_LIFE: 6, // s (then hidden)
   FLASH_TIME: 0.08, // s white screen flash (HUD)
   LAND_RING_COLOR: '#3fa9ff', // clean landing ring
+  // course-out (SPEC 11.3, visual only)
+  FALL_FLOW_TAU: 2, // s: the plane velocity at the course-out decays with this
+  FALL_GRAVITY: 18, // m/s²
+  FALL_ROLL_RATE: 120, // deg/s outward roll
+  FALL_PITCH_RATE: 60, // deg/s nose down
+  FALL_HIDE_TIME: 1.6, // s: or below the ground (y < 0): dust and the car disappears
+  FALL_DUST: 26, // puffs
+  BREACH_SPARKS: 80,
+  BREACH_DEBRIS: 8, // parapet pieces
+  BREACH_DEBRIS_COLOR: '#8a8d93',
+  BREACH_DEBRIS_SIZE: [0.3, 0.6] as [number, number], // m
+};
+
+/** Dust where a car that left the course comes down (SPEC 11.3). */
+export const FALL_DUST = {
+  POOL: 40,
+  RATE: 0,
+  COLOR: '#b9ad95',
+  OPACITY: 0.75,
+  LIFE: 1.8, // s
+  SIZE_START: 2.5, // m
+  SIZE_END: 9,
+  RISE: 2.2, // m/s
+  CAR_VEL: 0,
+  JITTER: 4, // m/s
 };

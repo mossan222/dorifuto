@@ -1,7 +1,7 @@
 // Traffic schedule / view parameters (SPEC 4.1 / 4.2 / 4.3). Contact response values live in
 // config/tuning.ts (TRAFFIC_*, SPEC 4.5). Mutable for the debug panel.
 
-export type TrafficType = 'sedan' | 'van' | 'truck';
+export type TrafficType = 'sedan' | 'van' | 'truck' | 'bosozoku';
 
 export interface TrafficTypeSpec {
   length: number; // m (collision box = length × width)
@@ -13,6 +13,7 @@ export const TRAFFIC_TYPES: Record<TrafficType, TrafficTypeSpec> = {
   sedan: { length: 4.4, width: 1.8, height: 1.4 },
   van: { length: 4.8, width: 1.95, height: 1.9 },
   truck: { length: 8.5, width: 2.4, height: 3.2 },
+  bosozoku: { length: 4.4, width: 1.8, height: 1.3 }, // v1.1 (SPEC 4.1 / 11.4)
 };
 
 export interface TrafficConfig {

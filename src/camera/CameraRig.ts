@@ -45,6 +45,10 @@ export class CameraRig {
   /** User settings (SPEC 5.6): shake amount 0..1 and the speed / boost / drift FOV effects. */
   shakeScale = 1;
   fovFx = true;
+  /** v1.1 course-out (SPEC 11.3): the camera stops where it is and watches the car. */
+  private frozen = false;
+  private frozenTime = 0;
+  private readonly frozenLook = new THREE.Vector3();
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
@@ -88,8 +92,19 @@ export class CameraRig {
     }
   }
 
+  /** Course-out: stop following, keep looking at the car for FREEZE_LOOK_TIME (then hold). Cleared by snap. */
+  freeze(): void {
+    this.frozen = true;
+    this.frozenTime = 0;
+  }
+
+  get isFrozen(): boolean {
+    return this.frozen;
+  }
+
   /** Jump to the chase position without interpolation. */
   snap(pose: RenderPose, surface: SurfaceFn | null = null): void {
+    this.frozen = false;
     this.yaw = pose.heading;
     this.roll = -pose.bank * CAMERA.chase.bankFollow;
     this.lateral = 0;
@@ -114,6 +129,7 @@ export class CameraRig {
     });
     bus.on('damage', () => sh.add(SHAKE.DAMAGE));
     bus.on('crash', () => sh.add(SHAKE.CRASH));
+    bus.on('courseOut', (e) => sh.add(e.kind === 'breach' ? SHAKE.BREACH : SHAKE.COURSE_OUT));
     bus.on('land', (e) => sh.add(SHAKE.LAND_BASE + SHAKE.LAND_SEV * e.sev));
     bus.on('boost', (e) => {
       this.kick(e.source);
@@ -139,6 +155,20 @@ export class CameraRig {
 
   update(pose: RenderPose, car: CarState, realDt: number, fx: CameraFx, surface: SurfaceFn | null = null): void {
     const ch = CAMERA.chase;
+    if (this.frozen) {
+      this.frozenTime += realDt;
+      if (this.frozenTime <= CAMERA.FREEZE_LOOK_TIME) this.frozenLook.set(pose.x, pose.y + 0.5, pose.z);
+      this.shake.update(realDt);
+      this.camera.position.copy(this.pos);
+      this.camera.lookAt(this.frozenLook);
+      const sh = this.shake;
+      const k = this.shakeScale;
+      if (sh.trauma > 0 && k > 0) {
+        this.camera.translateX(sh.offset.x * k).translateY(sh.offset.y * k).translateZ(sh.offset.z * k);
+        this.camera.rotateX(sh.rot.x * k).rotateY(sh.rot.y * k).rotateZ(sh.rot.z * k);
+      }
+      return;
+    }
     const speed = Math.hypot(car.vx, car.vz);
     const vF = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
     const grip = car.gripBlend;

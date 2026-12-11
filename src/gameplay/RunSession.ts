@@ -34,6 +34,12 @@ export class RunSession {
   cleanLandings = 0;
   /** s */
   maxAirTime = 0;
+  /** Wall near-pin awards (SPEC 11.5). */
+  wallPins = 0;
+  /** v1.1 bosozoku (SPEC 11.4): present in this run / warned / near misses on them. */
+  bosozokuMet = false;
+  bosozokuSpotted = false;
+  bosozokuNearMiss = 0;
   finished = false;
   dnf = false;
   /** Final time (s) once finished (DNF: the time limit). */
@@ -110,6 +116,10 @@ export class RunSession {
     this.jumps = 0;
     this.cleanLandings = 0;
     this.maxAirTime = 0;
+    this.wallPins = 0;
+    this.bosozokuMet = false;
+    this.bosozokuSpotted = false;
+    this.bosozokuNearMiss = 0;
     this.finished = false;
     this.dnf = false;
     this.finishTime = 0;

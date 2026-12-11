@@ -1,7 +1,7 @@
 // Game events (SPEC 1.5). Typed synchronous pub/sub: subscribers must stay light (heavy work goes
 // into their next update). No Three.js dependency.
 
-export type BoostEventSource = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearMiss' | 'land';
+export type BoostEventSource = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearMiss' | 'land' | 'pin' | 'razor' | 'boso';
 export type DamageEventCause = 'sedan' | 'van' | 'truck' | 'bosozoku';
 
 export interface GameEvents {
@@ -10,11 +10,14 @@ export interface GameEvents {
   driftLevel: { level: 1 | 2 | 3 };
   driftEnd: { reason: 'release' | 'cancel'; level: number };
   boost: { source: BoostEventSource; dv: number };
-  nearMiss: { tier: 'near' | 'close'; combo: number; side: -1 | 1; carId: number };
+  nearMiss: { tier: 'near' | 'close' | 'boso'; combo: number; side: -1 | 1; carId: number };
   damage: { hp: number; amount: number; cause: DamageEventCause; x: number; y: number; z: number }; // v1.1
   crash: { cause: DamageEventCause; side: -1 | 1 }; // v1.1
+  courseOut: { kind: 'edge' | 'jump' | 'breach'; side: -1 | 1 }; // v1.1
   takeoff: { vy: number }; // v1.1
   land: { sev: number; clean: boolean }; // v1.1
+  wallPin: { phase: 'start' | 'award' | 'fail'; tier?: 'near' | 'razor'; side: -1 | 1; inOut?: 'in' | 'out'; len?: number; combo?: number }; // v1.1 (combo: award, shared with nearMiss)
+  bosozoku: { phase: 'spawn' | 'spotted'; pattern: 'snake' | 'trio' }; // v1.1
   contact: { kind: 'traffic' | 'wall'; sev: number; x: number; y: number; z: number; carId?: number };
   scrape: { on: boolean; side: number };
   checkpoint: { index: number; time: number; delta: number | null };

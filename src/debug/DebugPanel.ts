@@ -6,7 +6,8 @@
 import type GUIType from 'lil-gui';
 import { AUDIO, ENGINE, LOOPS, SFX } from '../config/audio';
 import { AUTOPILOT } from '../config/autopilot';
-import { BOOST, BOOST_SOURCES, GATE, MINI_TURBO, NEAR_MISS, type BoostSourceId } from '../config/boost';
+import { BOOST, BOOST_SOURCES, GATE, MINI_TURBO, NEAR_MISS, WALL_PIN, type BoostSourceId } from '../config/boost';
+import { BOSOZOKU } from '../config/bosozoku';
 import { CAMERA } from '../config/camera';
 import { DAMAGE } from '../config/damage';
 import { JUMP, JUMP_VIEW } from '../config/jump';
@@ -153,6 +154,8 @@ const AUTO_GROUPS: { title: string; parts: [string, object][] }[] = [
   { title: '自動走行', parts: [['AUTOPILOT', AUTOPILOT]] },
   { title: '耐久・クラッシュ', parts: [['DAMAGE', DAMAGE]] },
   { title: 'ジャンプ', parts: [['JUMP', JUMP], ['JUMP_VIEW', JUMP_VIEW]] },
+  { title: 'ニアピン', parts: [['WALL_PIN', WALL_PIN]] },
+  { title: '暴走族', parts: [['BOSOZOKU', BOSOZOKU]] },
 ];
 
 /** Slider range for a value without a hand-picked one: [0, 3·|v|] (negative values: symmetric). */
@@ -208,6 +211,10 @@ export async function createDebugPanel(game: Game): Promise<void> {
   tools
     .add(st, 'noDamage')
     .name('ダメージ無効')
+    .onChange(() => game.setDebugFlags(st));
+  tools
+    .add(st, 'noCourseOut')
+    .name('コースアウト無効')
     .onChange(() => game.setDebugFlags(st));
   tools.add({ crash: () => game.debugCrash() }, 'crash').name('強制クラッシュ（PLAYING 中）');
   tools

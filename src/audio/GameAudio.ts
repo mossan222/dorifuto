@@ -34,11 +34,13 @@ export class GameAudio {
     this.sfx = new Sfx(this.engine);
     this.sfx.subscribe(bus);
     bus.on('retry', () => this.reset());
-    bus.on('crash', () => {
+    const wreck = () => {
       this.wrecked = true;
       this.loops.silence(SFX_V11.CRASH_SILENCE_TAU);
       this.engineSound.silence(SFX_V11.CRASH_SILENCE_TAU);
-    });
+    };
+    bus.on('crash', wreck);
+    bus.on('courseOut', wreck); // v1.1: the car is gone (SPEC 11.3)
   }
 
   /** Create if Web Audio is available (null otherwise: the game runs silent). */

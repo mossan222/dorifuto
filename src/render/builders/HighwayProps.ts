@@ -129,6 +129,7 @@ export function lampPlacements(track: Track, chunkLength = TRACK.CHUNK_LENGTH): 
     const k = Math.round(s / (sp / 2));
     const side = k % 2 === 0 ? -1 : 1;
     if (s < 2 || s > track.length - 2) continue;
+    if (!track.hasWall(s, side)) continue; // no parapet in a hazard section (SPEC 11.3)
     const r = ringAt(track, s);
     const d = side < 0 ? r.wl - DECK.PARAPET_WIDTH / 2 : r.wr + DECK.PARAPET_WIDTH / 2;
     // arm toward the road centre: −side·n

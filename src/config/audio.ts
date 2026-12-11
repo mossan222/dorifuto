@@ -65,6 +65,20 @@ export const LOOPS = {
   SCRAPE_GAIN: 0.05, // + SCRAPE_GAIN_V·clamp01(v / SCRAPE_V)
   SCRAPE_GAIN_V: 0.12,
   SCRAPE_V: 50,
+  // v1.1 wall near-pin hiss (SPEC 7.2): bandpass noise, gain PIN_GAIN·(1 − g/PIN_GAP), panned to the wall
+  PIN_F: 4000,
+  PIN_Q: 8,
+  PIN_GAIN: 0.08,
+  PIN_PAN: 0.7,
+  // v1.1 bosozoku exhaust (SPEC 7.2): sawtooth + lowpass noise, gain ∝ 1/(1 + Δs/BOSO_FALLOFF), panned
+  BOSO_F: 70,
+  BOSO_NOISE_F: 400,
+  BOSO_SAW_GAIN: 0.05,
+  BOSO_NOISE_GAIN: 0.09,
+  BOSO_FALLOFF: 30, // m
+  BOSO_RANGE: 500, // m: silent beyond
+  BOSO_PAN_DIST: 5, // m lateral offset for a full pan
+  BOSO_PAN: 0.8,
 };
 
 /** One-shots (SPEC 7.2). */
@@ -159,4 +173,25 @@ export const SFX_V11 = {
   LAND_NOISE_F: 600, // lowpass
   LAND_NOISE_TIME: 0.1,
   LAND_NOISE_GAIN: 0.25,
+  PIN_KIN_F: [2637, 3136], // wall near-pin award: sine pair
+  PIN_KIN_TIME: 0.15,
+  PIN_KIN_GAIN: 0.1,
+  COURSE_OUT_WHISTLE_F: [1400, 300], // sine, falling
+  COURSE_OUT_WHISTLE_TIME: 1.0,
+  COURSE_OUT_WHISTLE_GAIN: 0.1,
+  COURSE_OUT_THUD_F: 300, // lowpass noise: the distant crash
+  COURSE_OUT_THUD_TIME: 0.4,
+  COURSE_OUT_THUD_GAIN: 0.25,
+  COURSE_OUT_THUD_DELAY: 1.1,
+  // bosozoku (SPEC 7.2): horn melody and the warning chime
+  BOSO_HORN_F: 523, // Hz base note (square)
+  BOSO_HORN_STEPS: [0, 1, 2, 3, 4], // semitones; played upward or downward (alternating per horn)
+  BOSO_HORN_NOTE: 0.12, // s each
+  BOSO_HORN_GAIN: 0.08, // × distance falloff
+  BOSO_HORN_GAP: [3, 5] as [number, number], // s between horns (deterministic from the horn index)
+  BOSO_HORN_RANGE: 200, // m: only this close
+  BOSO_WARN_F: [1319, 1047], // triangle, ×2
+  BOSO_WARN_NOTE: 0.14,
+  BOSO_WARN_REPEAT: 2,
+  BOSO_WARN_GAIN: 0.12,
 };

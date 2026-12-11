@@ -122,6 +122,11 @@ export class Smoke {
     }
   }
 
+  /** n puffs at once around (x, y, z) (course-out dust, SPEC 11.3). */
+  burst(x: number, y: number, z: number, n: number): void {
+    for (let k = 0; k < n; k++) this.spawn(x, y, z, 0, 0, 0);
+  }
+
   private spawn(x: number, y: number, z: number, vx: number, vz: number, dt: number): void {
     if (this.n >= this.cap) return;
     const c = this.cfg;

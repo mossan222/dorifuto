@@ -355,3 +355,133 @@ export function jumpSignTexture(noFence: boolean): THREE.Texture {
   g.fillText(noFence ? '▲ NO FENCE' : 'JUMP ▲', 256, 68);
   return finish(key, c, false);
 }
+
+/** Hazard shoulder zebra (SPEC 11.3): red / white diagonal stripes, u across, v along the track. */
+export function hazardZebraTexture(): THREE.Texture {
+  const key = 'hazardZebra';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = '#f4f4f4';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#d81e1e';
+  for (let k = -2; k < 4; k++) {
+    g.beginPath();
+    g.moveTo(k * 64, 0);
+    g.lineTo(k * 64 + 32, 0);
+    g.lineTo(k * 64 + 32 + 128, 128);
+    g.lineTo(k * 64 + 128, 128);
+    g.closePath();
+    g.fill();
+  }
+  return finish(key, c);
+}
+
+/** Delineator pole (SPEC 11.3): red / white bands along v. */
+export function hazardPoleTexture(): THREE.Texture {
+  const key = 'hazardPole';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(16, 64);
+  for (let k = 0; k < 4; k++) {
+    g.fillStyle = k % 2 === 0 ? '#e01a1a' : '#ffffff';
+    g.fillRect(0, k * 16, 16, 16);
+  }
+  return finish(key, c, false);
+}
+
+/** Rows of the hazard sign atlas (top → bottom, v from 1 down). */
+export const HAZARD_SIGN_ROWS = { warn: 0, dangerRight: 1, dangerLeft: 2, post: 3 } as const;
+
+/**
+ * Hazard sign atlas (SPEC 11.3), 4 rows: `⚠ ガードレールなし`, `DANGER ▶`, `◀ DANGER` (amber boards) and a
+ * plain grey row for posts / parapet end caps.
+ */
+export function hazardSignTexture(): THREE.Texture {
+  const key = 'hazardSign';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(512, 512);
+  const texts = ['⚠ ガードレールなし', 'DANGER ▶', '◀ DANGER'];
+  for (let i = 0; i < 3; i++) {
+    const y = i * 128;
+    g.fillStyle = '#ffb000';
+    g.fillRect(0, y, 512, 128);
+    g.strokeStyle = '#141414';
+    g.lineWidth = 8;
+    g.strokeRect(8, y + 8, 496, 112);
+    g.fillStyle = '#141414';
+    g.font = i === 0 ? 'bold 58px "Segoe UI", "Yu Gothic", Meiryo, sans-serif' : 'bold 76px "Segoe UI", Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(texts[i], 256, y + 68, 480);
+  }
+  g.fillStyle = '#8a8d93';
+  g.fillRect(0, 384, 512, 128);
+  return finish(key, c, false);
+}
+
+/** Overhead hairpin sign (SPEC 11.5): `HAIRPIN` + the advisory speed, yellow on dark green. */
+export function hairpinSignTexture(kmh: number): THREE.Texture {
+  const key = `hairpinSign:${kmh}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(512, 128);
+  g.fillStyle = '#0d5a3a';
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, 496, 112);
+  g.fillStyle = '#ffd400';
+  g.font = 'bold 60px "Segoe UI", Arial, sans-serif';
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.fillText('HAIRPIN', 30, 68);
+  // advisory speed in a white-ringed box
+  g.fillStyle = '#ffffff';
+  g.fillRect(300, 22, 190, 88);
+  g.fillStyle = '#141414';
+  g.textAlign = 'center';
+  g.font = 'bold 52px "Segoe UI", Arial, sans-serif';
+  g.fillText(String(kmh), 372, 62);
+  g.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+  g.fillText('km/h', 456, 86);
+  return finish(key, c, false);
+}
+
+/** Braking boards atlas (SPEC 11.5): rows `150`, `100`, `50` (black on white) and a grey post row. */
+export function brakingBoardTexture(): THREE.Texture {
+  const key = 'brakingBoard';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 512);
+  ['150', '100', '50'].forEach((t, i) => {
+    const y = i * 128;
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, y, 128, 128);
+    g.strokeStyle = '#141414';
+    g.lineWidth = 6;
+    g.strokeRect(5, y + 5, 118, 118);
+    g.fillStyle = '#141414';
+    g.font = 'bold 60px "Segoe UI", Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(t, 64, y + 68, 112);
+  });
+  g.fillStyle = '#8a8d93';
+  g.fillRect(0, 384, 128, 128);
+  return finish(key, c, false);
+}
+
+/** Hairpin inner curb (SPEC 11.5): red / white blocks along v. */
+export function curbTexture(): THREE.Texture {
+  const key = 'curb';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(16, 64);
+  g.fillStyle = '#d81e1e';
+  g.fillRect(0, 0, 16, 32);
+  g.fillStyle = '#f4f4f4';
+  g.fillRect(0, 32, 16, 32);
+  return finish(key, c);
+}

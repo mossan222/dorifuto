@@ -16,14 +16,16 @@ function runBot(sim: RaceSim, avoid = false, maxTime = 120) {
   const cars: AutopilotTrafficCar[] = [];
   let hardHits = 0;
   let maxAbsD = 0;
+  let breaches = 0;
   for (let i = 0; i < maxTime / FIXED_DT && !sim.timing.finished; i++) {
     const list = avoid ? sim.autopilotCars(cars) : null;
     autopilot(sim.car, sim.tracker.frame, sim.track, list, inp, undefined, undefined, undefined, sim.tracker.sU);
     sim.step(inp, FIXED_DT, true);
     if (sim.wallHit.sev > 0.5) hardHits++;
+    if (sim.wallHit.breach) breaches++;
     maxAbsD = Math.max(maxAbsD, Math.abs(sim.tracker.d));
   }
-  return { hardHits, maxAbsD };
+  return { hardHits, maxAbsD, breaches };
 }
 
 describe('E2E bayside bot (TASKS 1-15)', () => {
@@ -59,13 +61,15 @@ describe('E2E bayside with traffic and gates (TASKS 2-10)', () => {
     const sim = new RaceSim(bayside);
     expect(sim.traffic.count).toBeGreaterThan(15);
     expect(sim.gates.count).toBe(3);
-    runBot(sim, true);
+    const r = runBot(sim, true);
     expect(sim.timing.finished).toBe(true);
     expect(sim.timing.finishTime).toBeLessThan(70);
     expect(sim.run.contactsTraffic).toBeLessThanOrEqual(3);
     expect(sim.run.contactsWall).toBe(0);
     expect(sim.run.damageTaken).toBe(0); // v1.1 (TASKS 5-4): no damage, no crash
     expect(sim.run.outcome).toBe('running');
+    expect(r.breaches).toBe(0); // v1.1 (TASKS 5-8): no breach / course-out
+    expect(sim.run.wallPins).toBe(0); // v1.1 (TASKS 5-10): the bot keeps to the lanes
     expect(sim.run.gatesHit).toBeGreaterThanOrEqual(1);
     expect(sim.run.nearMissCount).toBeGreaterThanOrEqual(1);
     expect(sim.run.wrongWay).toBe(false);
@@ -74,7 +78,9 @@ describe('E2E bayside with traffic and gates (TASKS 2-10)', () => {
   it('random layouts (10 seeds): every run finishes well inside the limit with ≤ 3 contacts', () => {
     for (let seed = 1; seed <= 10; seed++) {
       const sim = new RaceSim(bayside, undefined, { trafficSeed: seed });
-      runBot(sim, true);
+      const r = runBot(sim, true);
+      expect(r.breaches, `seed ${seed}`).toBe(0);
+      expect(sim.run.outcome, `seed ${seed}`).toBe('running');
       expect(sim.timing.finished, `seed ${seed}`).toBe(true);
       expect(sim.timing.finishTime, `seed ${seed}`).toBeLessThan(80);
       expect(sim.run.contactsTraffic, `seed ${seed}`).toBeLessThanOrEqual(3);

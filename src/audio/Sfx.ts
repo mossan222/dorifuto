@@ -38,6 +38,13 @@ export class Sfx {
     // v1.1
     bus.on('damage', () => this.play('damage', () => this.damage()));
     bus.on('crash', () => this.play('crash', () => this.crash()));
+    bus.on('courseOut', () => this.play('courseOut', () => this.courseOut()));
+    bus.on('wallPin', (e) => {
+      if (e.phase === 'award') this.play('wallPin', () => this.pinAward(e.combo ?? 1));
+    });
+    bus.on('bosozoku', (e) => {
+      if (e.phase === 'spotted') this.play('bosoWarn', () => this.bosoWarn());
+    });
     bus.on('takeoff', () => this.play('takeoff', () => this.takeoff()));
     bus.on('land', (e) => this.play('land', () => this.land(e.sev, e.clean)));
   }
@@ -233,6 +240,20 @@ export class Sfx {
     this.noise('highpass', v.CRASH_GLASS_F, v.CRASH_GLASS_F, 0.7, 0, v.CRASH_GLASS_TIME, v.CRASH_GLASS_GAIN);
   }
 
+  /** Course-out (v1.1): falling whistle, then a distant crash (the breach wall hit comes from `contact`). */
+  courseOut(): void {
+    const v = SFX_V11;
+    this.tone('sine', v.COURSE_OUT_WHISTLE_F[0], v.COURSE_OUT_WHISTLE_F[1], 0, v.COURSE_OUT_WHISTLE_TIME, v.COURSE_OUT_WHISTLE_GAIN);
+    this.noise('lowpass', v.COURSE_OUT_THUD_F, v.COURSE_OUT_THUD_F, 0.7, v.COURSE_OUT_THUD_DELAY, v.COURSE_OUT_THUD_TIME, v.COURSE_OUT_THUD_GAIN);
+  }
+
+  /** Wall near-pin award (v1.1): "kin" (sine pair) + the near-miss ding (shared combo pitch). */
+  pinAward(combo: number): void {
+    const v = SFX_V11;
+    for (const f of v.PIN_KIN_F) this.tone('sine', f, f, 0, v.PIN_KIN_TIME, v.PIN_KIN_GAIN);
+    this.ding(combo);
+  }
+
   /** Take-off (v1.1): rising whoosh. */
   takeoff(): void {
     const v = SFX_V11;
@@ -251,6 +272,35 @@ export class Sfx {
     const s = SFX;
     for (const t of [0, s.WRONG_GAP]) this.tone('square', s.WRONG_F, s.WRONG_F, t, s.WRONG_TIME, s.WRONG_GAIN, this.a.uiBus);
   }
+
+  /** Bosozoku spotted (v1.1): triangle 1319 → 1047 Hz, twice. */
+  bosoWarn(): void {
+    const v = SFX_V11;
+    const n = v.BOSO_WARN_F.length;
+    for (let r = 0; r < v.BOSO_WARN_REPEAT; r++) {
+      v.BOSO_WARN_F.forEach((f, i) => this.tone('triangle', f, f, (r * n + i) * v.BOSO_WARN_NOTE, v.BOSO_WARN_NOTE, v.BOSO_WARN_GAIN, this.a.uiBus));
+    }
+  }
+
+  /** Bosozoku horn melody (v1.1): 5 square notes, chromatic up (even n) or down (odd n); k = distance gain 0..1. */
+  bosoHorn(n: number, k: number): void {
+    const v = SFX_V11;
+    bosoHornNotes(n).forEach((f, i) => this.tone('square', f, f, i * v.BOSO_HORN_NOTE, v.BOSO_HORN_NOTE, v.BOSO_HORN_GAIN * k));
+  }
+}
+
+/** Frequencies of the n-th bosozoku horn: chromatic steps upward for even n, downward for odd n. */
+export function bosoHornNotes(n: number): number[] {
+  const v = SFX_V11;
+  const steps = n % 2 === 0 ? v.BOSO_HORN_STEPS : [...v.BOSO_HORN_STEPS].reverse();
+  return steps.map((semi) => v.BOSO_HORN_F * Math.pow(2, semi / 12));
+}
+
+/** Seconds from the n-th bosozoku horn to the next: in BOSO_HORN_GAP, a fixed hash of n (deterministic). */
+export function bosoHornGap(n: number): number {
+  const [a, b] = SFX_V11.BOSO_HORN_GAP;
+  const h = Math.sin((n + 1) * 12.9898) * 43758.5453;
+  return a + (b - a) * (h - Math.floor(h));
 }
 
 /** Ding frequency for a near-miss combo: 1568·2^((combo − 1)/12), capped at +7 semitones. */

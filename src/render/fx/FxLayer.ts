@@ -17,7 +17,8 @@ import { Particles } from './Particles';
 import { SkidMarks } from './SkidMarks';
 import { Smoke } from './Smoke';
 import { SpeedLines } from './SpeedLines';
-import { WreckFx } from './WreckFx';
+import { CourseOutFall, WreckFx } from './WreckFx';
+import { FALL_DUST, WRECK_FX } from '../../config/fx';
 
 export interface FxFrame {
   pose: RenderPose;
@@ -51,6 +52,9 @@ export class FxLayer {
   readonly skidMarks = new SkidMarks();
   readonly damageSmoke = new DamageSmoke();
   readonly wreck: WreckFx;
+  /** v1.1 course-out (SPEC 11.3): the visual fall (driven by Game) and the dust where the car disappears. */
+  readonly fall = new CourseOutFall();
+  readonly dust = new Smoke(FALL_DUST);
   private crashPending = false;
   /** Full-screen overlay: hand to Renderer.overlay. */
   readonly speedLines = new SpeedLines();
@@ -62,7 +66,7 @@ export class FxLayer {
     this.contactSparks = new ContactSparks(this.particles);
     this.afterfire = new Afterfire(car.exhausts);
     this.wreck = new WreckFx(this.particles);
-    this.root.add(this.skidMarks.mesh, this.smoke.points, this.damageSmoke.smoke.points, this.wreck.mesh, this.particles.mesh, this.driftSparks.root);
+    this.root.add(this.skidMarks.mesh, this.smoke.points, this.damageSmoke.smoke.points, this.dust.points, this.wreck.mesh, this.particles.mesh, this.driftSparks.root);
 
     bus.on('driftLevel', (e) => this.driftSparks.levelUp(e.level));
     bus.on('contact', (e) => {
@@ -92,6 +96,8 @@ export class FxLayer {
     this.speedLines.reset();
     this.damageSmoke.clear();
     this.wreck.reset();
+    this.fall.reset();
+    this.dust.clear();
     this.crashPending = false;
   }
 
@@ -124,6 +130,8 @@ export class FxLayer {
       this.wreck.crash(f.pose.x, f.pose.y, f.pose.z, car.vx, car.vz);
     }
     this.wreck.update(f.pose, car.vx, car.vz, f.dt);
+    if (this.fall.justHidden) this.dust.burst(f.pose.x, Math.max(0, f.pose.y), f.pose.z, WRECK_FX.FALL_DUST);
+    this.dust.update(false, this.wheels, 0, 0, f.dt, f.viewportH);
     this.damageSmoke.update(f.damaged, f.pose, car.vx, car.vz, f.dt, f.viewportH);
     const smokeOn = car.drifting && !f.airborne;
     this.smoke.update(smokeOn, wheels, car.vx, car.vz, f.dt, f.viewportH);

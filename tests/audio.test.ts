@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { SfxGate, VoiceLimiter } from '../src/audio/AudioEngine';
 import { engineModel } from '../src/audio/EngineSound';
-import { nearMissDingFreq } from '../src/audio/Sfx';
-import { AUDIO, ENGINE, SFX } from '../src/config/audio';
+import { bosoHornGap, bosoHornNotes, nearMissDingFreq } from '../src/audio/Sfx';
+import { AUDIO, ENGINE, SFX, SFX_V11 } from '../src/config/audio';
 
 describe('engineModel (virtual 6-speed)', () => {
   it('gear boundaries and rpm range inside each gear', () => {
@@ -76,5 +76,27 @@ describe('near-miss ding', () => {
     expect(nearMissDingFreq(1)).toBeCloseTo(SFX.NEAR_DING_F, 9);
     expect(nearMissDingFreq(2)).toBeCloseTo(SFX.NEAR_DING_F * Math.pow(2, 1 / 12), 9);
     expect(nearMissDingFreq(20)).toBeCloseTo(SFX.NEAR_DING_F * Math.pow(2, 7 / 12), 9);
+  });
+});
+
+describe('bosozoku horn (v1.1)', () => {
+  it('5 chromatic notes, up for even horns and down for odd', () => {
+    const up = bosoHornNotes(0);
+    const down = bosoHornNotes(1);
+    expect(up).toHaveLength(5);
+    expect(up[0]).toBeCloseTo(SFX_V11.BOSO_HORN_F, 9);
+    for (let i = 1; i < 5; i++) expect(up[i] / up[i - 1]).toBeCloseTo(Math.pow(2, 1 / 12), 9);
+    expect(down).toEqual([...up].reverse());
+  });
+
+  it('gap is 3–5 s and deterministic from the horn index', () => {
+    const [a, b] = SFX_V11.BOSO_HORN_GAP;
+    const gaps = Array.from({ length: 50 }, (_, n) => bosoHornGap(n));
+    for (const g of gaps) {
+      expect(g).toBeGreaterThanOrEqual(a);
+      expect(g).toBeLessThan(b);
+    }
+    expect(gaps).toEqual(Array.from({ length: 50 }, (_, n) => bosoHornGap(n)));
+    expect(new Set(gaps.map((g) => g.toFixed(3))).size).toBeGreaterThan(10);
   });
 });

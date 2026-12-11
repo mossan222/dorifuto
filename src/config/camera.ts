@@ -30,7 +30,7 @@ export const CAMERA = {
     max: 92,
     rate: 6, // 1/s
     // FOV kick per boost event (+deg, decays kick·exp(−dt/kickTau)); fovT is still capped by max
-    kick: { mt1: 3, mt2: 5, mt3: 8, gate: 10, nearMiss: 2, land: 4 } as Record<string, number>,
+    kick: { mt1: 3, mt2: 5, mt3: 8, gate: 10, nearMiss: 2, land: 4, pin: 2, razor: 4, boso: 10 } as Record<string, number>,
     kickTau: 0.35, // s
   },
   // boost dolly: offset.z −= dollyBack·boostEnv, offset.y −= dollyDrop·boostEnv (lower, further back)
@@ -40,4 +40,5 @@ export const CAMERA = {
   },
   near: 0.1,
   far: 1200,
+  FREEZE_LOOK_TIME: 1.2, // s: course-out (SPEC 11.3) — the stopped camera keeps watching the car this long
 };

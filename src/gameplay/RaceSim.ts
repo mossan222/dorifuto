@@ -19,13 +19,16 @@ import {
   type PhysicsMods,
 } from '../physics/CarPhysics';
 import { collideCarMoving, type BoxHit, type MovingObb } from '../physics/Collision';
-import { createWallHit, collideWalls, type WallHit } from '../physics/WallCollision';
+import { createWallHit, collideWalls, type WallHit, type WallOptions } from '../physics/WallCollision';
 import { JumpProfile } from '../physics/track/JumpProfile';
 import { Track } from '../physics/track/Track';
 import { TrackTracker } from '../physics/track/TrackTracker';
 import { Airborne } from './Airborne';
 import type { AutopilotTrafficCar } from './Autopilot';
 import { Boost } from './Boost';
+import { addBosozoku, planBosozoku, type BosozokuMode, type BosozokuPattern, type BosozokuPlan } from './Bosozoku';
+import { BOSOZOKU } from '../config/bosozoku';
+import { CourseOut, type CourseOutKind } from './CourseOut';
 import { Damage, type DamageCause, type DamageContact } from './Damage';
 import { Gates } from './Gates';
 import { MiniTurbo, type MtLevel } from './MiniTurbo';
@@ -33,10 +36,13 @@ import { NearMiss, type NearMissCar } from './NearMiss';
 import { RunSession } from './RunSession';
 import { Timing } from './Timing';
 import { generateTraffic, TrafficSim, type TrafficCarState } from './Traffic';
+import { WallPin, type WallPinInput } from './WallPin';
 import { Wreck } from './Wreck';
 import type { TrafficCarDef } from '../courses/CourseTypes';
 
 const trackCache = new Map<string, Track>();
+/** The crash slide is kept on the deck (hazard sections hold, no breach). */
+const WRECK_WALLS: WallOptions = { sideWallsOff: false, breach: false, hazardsSolid: true };
 const alwaysIgnore = () => true;
 const trafficCache = new Map<string, TrafficCarDef[]>();
 
@@ -65,6 +71,10 @@ export interface RaceSimOptions {
   traffic?: boolean;
   /** Traffic seed (default: the course's own seed, deterministic). */
   trafficSeed?: number;
+  /** v1.1 bosozoku draw (SPEC 11.4): default 'off' (existing results unchanged); the game passes the URL's. */
+  bosozoku?: BosozokuMode;
+  /** Forced pattern (?bosozoku=snake / trio). */
+  bosozokuPattern?: BosozokuPattern;
 }
 
 /** A real traffic contact of the last step (SPEC 4.5), with what the damage check needs (SPEC 11.1). */
@@ -103,11 +113,21 @@ export class RaceSim {
   readonly wreck = new Wreck();
   readonly jumps: JumpProfile;
   readonly air: Airborne;
+  /** v1.1 (SPEC 11.3): course-out check (step 7). */
+  readonly courseOut: CourseOut;
+  /** v1.1 (SPEC 11.5): wall near-pin (step 14). */
+  readonly wallPin: WallPin;
   /** Replaced by reseedTraffic (a new schedule); the reference is not stable across runs. */
   traffic: TrafficSim;
   /** Seed of the current traffic schedule. */
   trafficSeed: number;
   private readonly trafficOn: boolean;
+  private readonly bosoMode: BosozokuMode;
+  private readonly bosoPattern: BosozokuPattern | undefined;
+  /** v1.1: the bosozoku of the current schedule (null: none this run, SPEC 11.4). */
+  bosozoku: BosozokuPlan | null = null;
+  /** A bosozoku came within BOSO_WARN_DIST ahead for the first time on this step. */
+  bosoSpottedNow = false;
   readonly run = new RunSession();
   readonly goal: number;
   /** Game time of the run (s), advanced only while timed. */
@@ -143,6 +163,12 @@ export class RaceSim {
   /** Cause and side of the crash of this run (valid once run.outcome is 'crash'). */
   crashCause: DamageCause = 'sedan';
   crashSide: -1 | 1 = 1;
+  /** The run left the course on this step (kind / side valid once run.outcome is 'courseOut'). */
+  courseOutNow = false;
+  courseOutKind: CourseOutKind = 'edge';
+  courseOutSide: -1 | 1 = 1;
+  /** Car speed (m/s) when it left the course (fall visual / stats). */
+  courseOutSpeed = 0;
   /** Debug tools (SPEC 9.6): traffic stands still / player ↔ traffic contacts are ignored. */
   trafficFrozen = false;
   contactsOff = false;
@@ -153,6 +179,8 @@ export class RaceSim {
   private readonly boxHits: BoxHit[] = [];
   private readonly ignoreBox = (i: number) => this.nearCars[i].ignore > 0;
   private readonly mods: PhysicsMods = { ...NO_MODS };
+  private readonly wallOpts: WallOptions = { sideWallsOff: false, breach: false, hazardsSolid: false };
+  private readonly wallPinIn: WallPinInput = { s: 0, d: 0, psiRel: 0, kappa: 0, speed: 0, vTrack: 0, airborne: false, drifting: false, touchedSide: 0 };
   private wasTouching = false;
   private wasDrifting = false;
 
@@ -164,6 +192,8 @@ export class RaceSim {
     this.track = courseTrack(course);
     this.tracker = new TrackTracker(this.track);
     this.trafficOn = opts.traffic !== false;
+    this.bosoMode = opts.bosozoku ?? 'off';
+    this.bosoPattern = opts.bosozokuPattern;
     this.trafficSeed = opts.trafficSeed ?? course.traffic.seed;
     this.traffic = this.makeTraffic();
     this.boost = new Boost(undefined, undefined, tuning);
@@ -172,11 +202,16 @@ export class RaceSim {
     this.gates = new Gates(course, this.track);
     this.jumps = new JumpProfile(course.jumps, this.track);
     this.air = new Airborne(this.jumps);
+    this.courseOut = new CourseOut(this.track);
+    this.wallPin = new WallPin(this.track, undefined, undefined, tuning);
     this.reset();
   }
 
   private makeTraffic(): TrafficSim {
-    const defs = this.trafficOn ? courseTraffic(this.course, this.track, this.trafficSeed) : [];
+    let defs = this.trafficOn ? courseTraffic(this.course, this.track, this.trafficSeed) : [];
+    // the bosozoku draw comes right after the schedule, from its own stream (SPEC 11.4)
+    this.bosozoku = this.trafficOn ? planBosozoku(this.course, this.track, this.trafficSeed, this.bosoMode, this.bosoPattern) : null;
+    if (this.bosozoku) defs = addBosozoku(defs, this.bosozoku, this.course, this.track);
     return new TrafficSim(defs, this.track, this.tuning);
   }
 
@@ -216,7 +251,15 @@ export class RaceSim {
     this.damage.reset();
     this.wreck.reset();
     this.air.reset();
+    this.courseOut.reset();
+    this.wallPin.reset();
+    this.courseOutNow = false;
+    this.courseOutKind = 'edge';
+    this.courseOutSide = 1;
+    this.courseOutSpeed = 0;
     this.damageAmount = 0;
+    this.bosoSpottedNow = false;
+    this.run.bosozokuMet = this.bosozoku !== null;
     this.crashedNow = false;
     this.crashCause = 'sedan';
     this.crashSide = 1;
@@ -279,6 +322,23 @@ export class RaceSim {
   }
 
   /**
+   * End the run with a course-out now (SPEC 11.3): the clock stops at the current t, the drift is
+   * cancelled, the boost emptied; the car is frozen from the next step on (the fall is visual).
+   */
+  leaveCourse(kind: CourseOutKind, side: -1 | 1): boolean {
+    if (!this.run.wreck('courseOut', this.t)) return false;
+    const car = this.car;
+    this.courseOutSpeed = carSpeed(car);
+    endDrift(car, 'cancel');
+    this.miniTurbo.reset();
+    this.boost.remaining = 0;
+    this.courseOutKind = kind;
+    this.courseOutSide = side;
+    this.courseOutNow = true;
+    return true;
+  }
+
+  /**
    * One fixed step (SPEC 1.4). `timed` advances the race clock and checks checkpoints / goal
    * (PLAYING); FINISH / RESULT keep simulating without it. Returns the number of timing events.
    */
@@ -293,9 +353,12 @@ export class RaceSim {
     this.firedLevel = 0;
     this.gateFired = -1;
     this.nearMiss.eventCount = 0;
+    this.wallPin.phase = 'none';
     this.trafficHitCount = 0;
     this.damageAmount = 0;
     this.crashedNow = false;
+    this.courseOutNow = false;
+    this.bosoSpottedNow = false;
     this.timing.eventCount = 0;
     if (run.wrecked) {
       this.stepWrecked(dt);
@@ -312,14 +375,29 @@ export class RaceSim {
       if (air.clean) run.cleanLandings++;
       run.maxAirTime = Math.max(run.maxAirTime, air.lastAirTime);
     }
-    // 6: over the parapets of a no-fence jump the side walls do not hold (course-out: TASKS 5-8)
-    const overWall = air.airborne && !air.fence && air.clearance(tr.s) > JUMP.PARAPET_CLEAR;
-    collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit, overWall);
+    // 6 (SPEC 2.9 v1.1): over the parapets of a no-fence jump the side walls do not hold, hazard sections
+    // have no wall on their side, a very hard ground hit breaks through. Untimed runs (demo / FINISH) and
+    // "course-out off" keep every wall solid.
+    const live = timed && !this.courseOut.disabled;
+    const overWall = live && air.airborne && !air.fence && air.clearance(tr.s) > JUMP.PARAPET_CLEAR;
+    const wo = this.wallOpts;
+    wo.sideWallsOff = overWall;
+    wo.breach = live && !air.airborne;
+    wo.hazardsSolid = !live;
+    collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit, wo);
+    // 7 (SPEC 11.3): course-out → WRECKED, steps 9–17 skipped
+    let ended = false;
+    if (live) {
+      const co = this.courseOut;
+      if (co.check({ s: tr.frame.s, d: tr.frame.d, airborne: air.airborne, overWall }, this.wallHit)) {
+        ended = this.leaveCourse(co.kind, co.side);
+      }
+    }
     if (!this.trafficFrozen) this.tw += dt;
     this.traffic.step(this.tw, dt); // 8
-    this.collideTraffic(timed); // 9
-    let ended = false;
-    if (timed) {
+    if (!ended) this.collideTraffic(timed); // 9
+    else this.trafficHitCount = 0;
+    if (timed && !ended) {
       // 10 (SPEC 11.1): HP 0 → crash; steps 11–17 are skipped
       const crashed = this.damage.update(this.trafficHits, this.trafficHitCount, tr.d, dt);
       this.damageAmount = this.damage.amount;
@@ -339,7 +417,9 @@ export class RaceSim {
         run.mtCount[lv - 1]++;
       }
       if (timed) {
+        this.spotBosozoku();
         this.updateNearMiss(); // 13
+        this.updateWallPin(dt); // 14
         const g = this.gates.update(this.sUPrev, tr.sU, tr.d, air.clearance(tr.s)); // 15
         if (g >= 0) {
           this.boost.apply('gate', car);
@@ -396,7 +476,7 @@ export class RaceSim {
     if (this.run.outcome === 'crash') {
       this.wreck.step(car, dt);
       tr.update(car.x, car.z);
-      collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit);
+      collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit, WRECK_WALLS);
       this.wallHit.scraping = false;
     }
     if (!this.trafficFrozen) this.tw += dt;
@@ -488,7 +568,7 @@ export class RaceSim {
     const list = this.nmCars;
     for (let i = 0; i < n; i++) {
       const c = this.nmCands[i];
-      if (i >= list.length) list.push({ index: 0, id: 0, ds: 0, dd: 0, length: 0, width: 0, vLong: 0 });
+      if (i >= list.length) list.push({ index: 0, id: 0, ds: 0, dd: 0, length: 0, width: 0, vLong: 0, boso: false });
       const e = list[i];
       e.index = c.index;
       e.id = c.id;
@@ -497,6 +577,7 @@ export class RaceSim {
       e.length = c.length;
       e.width = c.width;
       e.vLong = c.vLong;
+      e.boso = c.type === 'bosozoku';
     }
     const psi = tr.frame.psi;
     const k = this.nearMiss.update(
@@ -515,8 +596,48 @@ export class RaceSim {
     );
     const run = this.run;
     for (let i = 0; i < k; i++) {
+      const e = this.nearMiss.events[i];
       run.nearMissCount++;
-      run.maxCombo = Math.max(run.maxCombo, this.nearMiss.events[i].combo);
+      if (e.tier === 'boso') run.bosozokuNearMiss++;
+      run.maxCombo = Math.max(run.maxCombo, e.combo);
+    }
+  }
+
+  /** ⚠ BOSOZOKU! (SPEC 11.4): the first time a gang car is within BOSO_WARN_DIST ahead in this run. */
+  private spotBosozoku(): void {
+    if (!this.bosozoku || this.run.bosozokuSpotted) return;
+    const sU = this.tracker.sU;
+    for (const c of this.traffic.cars) {
+      if (c.type !== 'bosozoku' || !c.active) continue;
+      const ds = this.traffic.deltaS(c, sU);
+      if (ds > 0 && ds <= BOSOZOKU.BOSO_WARN_DIST) {
+        this.run.bosozokuSpotted = true;
+        this.bosoSpottedNow = true;
+        return;
+      }
+    }
+  }
+
+  /** Step 14 (SPEC 11.5): wall near-pin → boost / MT charge, combo shared with the near misses. */
+  private updateWallPin(dt: number): void {
+    const tr = this.tracker;
+    const car = this.car;
+    const f = tr.frame;
+    const psi = f.psi;
+    const w = this.wallPinIn;
+    w.s = tr.s;
+    w.d = tr.d;
+    w.psiRel = car.heading - psi;
+    w.kappa = f.kappa;
+    w.speed = carSpeed(car);
+    w.vTrack = car.vx * Math.sin(psi) + car.vz * Math.cos(psi);
+    w.airborne = this.air.airborne;
+    w.drifting = car.drifting;
+    w.touchedSide = this.wallHit.side;
+    const ph = this.wallPin.update(w, dt, this.tw, this.boost, this.miniTurbo, this.nearMiss, car);
+    if (ph === 'award') {
+      this.run.wallPins++;
+      this.run.maxCombo = Math.max(this.run.maxCombo, this.wallPin.combo);
     }
   }
 

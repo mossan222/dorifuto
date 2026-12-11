@@ -48,6 +48,9 @@ export interface Tuning {
   WALL_FULL_IMPACT: number;
   WALL_DRIFT_CANCEL_SEV: number;
   WALL_SCRAPE_MIN_SPEED: number;
+  WALL_BREACH_IMPACT: number;
+  WALL_BREACH_MIN_SPEED: number;
+  WALL_BREACH_ENABLED: boolean;
   CONTACT_SPEED: number;
   TRAFFIC_RESTITUTION: number;
   TRAFFIC_SHARE: number;
@@ -110,6 +113,9 @@ export const TUNING: Tuning = {
   WALL_FULL_IMPACT: 12, // m/s
   WALL_DRIFT_CANCEL_SEV: 0.5,
   WALL_SCRAPE_MIN_SPEED: 5, // m/s
+  WALL_BREACH_IMPACT: 30, // m/s inbound normal speed that breaks through the rail (v1.1, SPEC 11.3)
+  WALL_BREACH_MIN_SPEED: 48, // m/s: … only this fast (≈ 37° at 50 m/s, 30° at 60, 24° at 75)
+  WALL_BREACH_ENABLED: true, // lil-gui「コースアウト無効」turns it off
   CONTACT_SPEED: 1.5, // m/s: impacts faster than this count as a contact
   // traffic contact (SPEC 4.5)
   TRAFFIC_RESTITUTION: 0.1,

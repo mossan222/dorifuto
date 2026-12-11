@@ -27,6 +27,13 @@ export interface TrackFrame extends TrackPoint {
   d: number;
 }
 
+/** Section without guard rail on one side (SPEC 2.1 / 11.3). */
+export interface HazardSection {
+  sStart: number;
+  sEnd: number;
+  side: 'left' | 'right';
+}
+
 /** Minimal course description needed to build a Track (CourseDef satisfies it structurally). */
 export interface TrackSource {
   origin: PathOrigin;
@@ -34,6 +41,7 @@ export interface TrackSource {
   type: 'sprint' | 'lap';
   lanes: number;
   extraLanes?: readonly ExtraLaneDef[];
+  hazards?: readonly HazardSection[];
 }
 
 export function createTrackPoint(): TrackPoint {
@@ -64,12 +72,16 @@ export class Track {
   /** Base half width H (lanes + shoulder). */
   readonly halfWidth: number;
   readonly extraLanes: readonly ExtraLaneDef[];
+  /** Hazard sections: no wall on their side (SPEC 11.3). Set by fromSource. */
+  hazards: readonly HazardSection[] = [];
   readonly spline: CatmullRom;
   private readonly cfg: TrackConfig;
 
   static fromSource(src: TrackSource, cfg: TrackConfig = TRACK): Track {
     const built = buildPath(src.origin, src.path, src.type, cfg);
-    return new Track(built.points, built.closed, src.lanes, src.extraLanes ?? [], cfg, built.tangents);
+    const t = new Track(built.points, built.closed, src.lanes, src.extraLanes ?? [], cfg, built.tangents);
+    t.hazards = src.hazards ?? [];
+    return t;
   }
 
   constructor(
@@ -299,5 +311,23 @@ export class Track {
 
   wallLeft(s: number): number {
     return -(this.halfWidth + this.cfg.LANE_WIDTH * this.extraLaneFactor('left', s));
+  }
+
+  /** Hazard section covering s on `side` (−1 left / +1 right), or null (SPEC 11.3). */
+  hazardAt(s: number, side: -1 | 1): HazardSection | null {
+    const hz = this.hazards;
+    if (hz.length === 0) return null;
+    const ws = this.wrapS(s);
+    const name = side < 0 ? 'left' : 'right';
+    for (let i = 0; i < hz.length; i++) {
+      const h = hz[i];
+      if (h.side === name && ws >= h.sStart && ws <= h.sEnd) return h;
+    }
+    return null;
+  }
+
+  /** False inside a hazard section on that side: no guard rail there (SPEC 2.9 v1.1 / 11.3). */
+  hasWall(s: number, side: -1 | 1): boolean {
+    return this.hazardAt(s, side) === null;
   }
 }

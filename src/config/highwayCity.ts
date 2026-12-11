@@ -29,6 +29,8 @@ export const DECK = {
   // curve arrow boards on the outer parapet (SPEC 8.5 / 6.9)
   CHEVRON_MAX_R: 160, // m: boards where the radius is below this
   CHEVRON_SPACING: 12, // m
+  CHEVRON_SPACING_TIGHT: 8, // m where R < CHEVRON_TIGHT_R (SPEC 11.5)
+  CHEVRON_TIGHT_R: 80, // m
   CHEVRON_SIZE: 0.8, // m square
   CHEVRON_Y: 1.65, // m: board centre above the road (on top of the parapet rail)
   // checkpoint gantry panel glow when passed
@@ -105,4 +107,38 @@ export const GROUND_BLOCKS = {
   BLOCK: 90, // m per block incl. half the street on each side
   STREET: 14, // m
   SIDEWALK: 3, // m
+};
+
+/** Hazard section visuals (render/builders/HazardView.ts, SPEC 11.3 / 8.5 v1.1). */
+export const HAZARD_VIEW = {
+  POLE_SPACING: 5, // m: red / white delineators along the open edge
+  POLE_HEIGHT: 1.0, // m
+  POLE_RADIUS: 0.06, // m
+  POLE_INSET: 0.25, // m inside the deck edge
+  ZEBRA_WIDTH: 1.1, // m of red / white zebra on the shoulder, from the edge inward
+  ZEBRA_REPEAT: 3, // m along the track per texture repeat
+  SIGN_AT: [150, 60], // m before the section: `⚠ ガードレールなし`, then `DANGER` with the arrow
+  SIGN_W: 2.6, // m
+  SIGN_H: 0.65, // m
+  SIGN_Y: 2.4, // m: panel centre above the parapet top
+  POST_W: 0.14, // m square post
+  BLINK_HZ: 2, // amber blinking
+  BLINK_DIM: 0.35, // brightness in the off phase
+  END_CAP: 0.05, // m: grey cap closing the cut parapet ends
+};
+
+/** Hairpin decoration (render/builders/HairpinSigns.ts, SPEC 11.5). */
+export const HAIRPIN_VIEW = {
+  SIGN_AT: 200, // m before the hairpin: overhead `HAIRPIN` + advisory speed
+  SIGN_HEIGHT: 6.2, // m: panel centre above the road
+  SIGN_W: 7, // m
+  SIGN_H: 1.8, // m
+  SPEED_STEP: 5, // km/h: advisory speed rounded to this
+  BOARDS_AT: [150, 100, 50], // m before: braking boards on the outside
+  BOARD_W: 1.2, // m
+  BOARD_H: 0.9, // m
+  BOARD_Y: 1.6, // m: board centre above the parapet top
+  BOARD_POST: 0.12, // m
+  CURB_WIDTH: 0.6, // m: red / white curb on the inner shoulder, from the lane edge outward
+  CURB_BLOCK: 2, // m per red / white block
 };

@@ -1,6 +1,6 @@
 // Mini-turbo charge and boost parameters (SPEC 3.6 / 3.7). Mutable for the debug panel.
 
-export type BoostSourceId = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearNear' | 'nearClose' | 'land';
+export type BoostSourceId = 'mt1' | 'mt2' | 'mt3' | 'gate' | 'nearNear' | 'nearClose' | 'land' | 'pin' | 'razor' | 'boso';
 
 export interface BoostSource {
   label: string; // popup text
@@ -58,6 +58,9 @@ export const BOOST_SOURCES: Record<BoostSourceId, BoostSource> = {
   nearNear: { label: 'NEAR MISS!', dv: 1.5, duration: 0.6, capBonus: 0.06, accel: 8 },
   nearClose: { label: 'CLOSE CALL!!', dv: 2.5, duration: 0.9, capBonus: 0.1, accel: 10 },
   land: { label: 'NICE LANDING!', dv: 3.0, duration: 0.8, capBonus: 0.1, accel: 14 }, // v1.1 (SPEC 11.2)
+  pin: { label: 'NEAR PIN!', dv: 2.0, duration: 0.8, capBonus: 0.08, accel: 10 }, // v1.1 (SPEC 11.5)
+  razor: { label: 'RAZOR PIN!!', dv: 3.5, duration: 1.2, capBonus: 0.12, accel: 14 }, // v1.1 (SPEC 11.5)
+  boso: { label: 'BOSOZOKU NEAR MISS!!', dv: 7.0, duration: 2.5, capBonus: 0.3, accel: 26 }, // v1.1 (SPEC 11.4)
 };
 
 export const MT_SOURCES: readonly BoostSourceId[] = ['mt1', 'mt2', 'mt3'];
@@ -90,6 +93,33 @@ export const NEAR_MISS: NearMissConfig = {
   NEAR_MISS_DRIFT_CHARGE: 0.4, // mini-turbo charge added while drifting
   NEAR_MISS_REARM: 8, // m ahead of the zone before a passed car can count again
   NEAR_MISS_RANGE: 40, // m
+};
+
+/** Wall near-pin (SPEC 11.5): running a curve's guard rail closely without touching it. */
+export interface WallPinConfig {
+  PIN_GAP: number;
+  PIN_HYST: number;
+  PIN_RAZOR_GAP: number;
+  PIN_REARM_GAP: number;
+  PIN_MIN_SPEED: number;
+  PIN_MAX_RADIUS: number;
+  PIN_MIN_LEN: number;
+  PIN_LEN_FULL: number;
+  PIN_LEN_BONUS: number;
+  PIN_DRIFT_CHARGE: number;
+}
+
+export const WALL_PIN: WallPinConfig = {
+  PIN_GAP: 0.6, // m: clearance to the wall that starts a pin
+  PIN_HYST: 0.2, // m: the pin ends above PIN_GAP + this
+  PIN_RAZOR_GAP: 0.2, // m: minimum clearance for RAZOR PIN!!
+  PIN_REARM_GAP: 1.5, // m: after a pin, back to idle above this clearance
+  PIN_MIN_SPEED: 30, // m/s
+  PIN_MAX_RADIUS: 180, // m: curves only (|κ| ≥ 1 / this)
+  PIN_MIN_LEN: 15, // m along the track for an award
+  PIN_LEN_FULL: 60, // m beyond PIN_MIN_LEN for the full length bonus
+  PIN_LEN_BONUS: 0.5, // lenMult = 1 + this·clamp01((len − MIN) / FULL)
+  PIN_DRIFT_CHARGE: 0.3, // mini-turbo charge while drifting (× lenMult)
 };
 
 /** Acceleration gate pads (SPEC 5.1). */
