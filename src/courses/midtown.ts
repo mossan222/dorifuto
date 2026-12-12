@@ -5,7 +5,7 @@
 import type { CourseDef, PathSeg } from './CourseTypes';
 
 const HALF: PathSeg[] = [
-  { kind: 'straight', length: 160 }, // start / finish straight (2nd half: jump straight, TASKS 5-15)
+  { kind: 'straight', length: 160 }, // start / finish straight (2nd half: the fenced kicker)
   { kind: 'arc', radius: 110, angle: -35 }, // chicane (left) …
   { kind: 'arc', radius: 110, angle: 35 }, // … flick back right
   { kind: 'straight', length: 100, rise: 5 }, // uphill braking zone (boards 150 / 100 / 50 m)
@@ -35,7 +35,9 @@ export const midtown: CourseDef = {
     { s: 1182, lane: 0 }, // 2nd chicane exit, slow lane
     { s: 1470, lane: 2 }, // hairpin 2 exit, inside
   ],
-  // jumps / hazards / bosozoku: added in TASKS 5-15 (SPEC 8.3)
+  jumps: [{ s: 930, fence: true }], // 2nd-half S/F straight: fenced kicker, lands before the chicane
+  hazards: [{ sStart: 760, sEnd: 840, side: 'left' }], // 1st-half S-bend, outside of the right curve (works)
+  bosozoku: { sRange: [250, 1500] },
   traffic: {
     seed: 202,
     laneChangeProb: 0.2,

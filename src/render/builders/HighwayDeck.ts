@@ -2,12 +2,16 @@
 // start / goal checker bands, overhead gantries (checkpoint panels glow when passed), curve arrow
 // boards on the outer parapet (R < CHEVRON_MAX_R) and decorative merge ramps. The cross-section is swept
 // along the track every DECK_DS and merged per CHUNK_LENGTH chunk (frustum culling per chunk).
+// v1.1: a step-down jump (drop > 0, SPEC 11.2) lowers the deck after its lip: setDeckJumps registers it
+// per track, ringAt follows it (road, parapets, markings, gantries, pillars, lamps) and the swept strips
+// are split at the lip (the step face itself is drawn by JumpRampView).
 import * as THREE from 'three';
 import { DECK } from '../../config/highwayCity';
 import { PALETTE } from '../../config/palette';
 import { TRACK } from '../../config/track';
-import type { CourseDef } from '../../courses/CourseTypes';
+import type { CourseDef, JumpDef } from '../../courses/CourseTypes';
 import { wrapPi } from '../../physics/math2d';
+import { JumpProfile } from '../../physics/track/JumpProfile';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
 import { asphaltTexture, checkerTexture, curveSignTexture, signPanelTexture } from '../textures';
@@ -87,12 +91,36 @@ export class MeshBuf {
 
 const tmpPoint = createTrackPoint();
 
+/** Lowered-deck profile of a track (step-down jumps): the deck offset and the lips where it steps. */
+interface DeckDrop {
+  offset: (s: number) => number;
+  lips: number[];
+}
+const deckDrops = new WeakMap<Track, DeckDrop>();
+
+/**
+ * Register the course jumps of a track before building its scenery: with a step-down jump (drop > 0) the
+ * deck and everything on / under it follow JumpProfile.deckOffset (SPEC 11.2). No drop → unregistered.
+ */
+export function setDeckJumps(track: Track, jumps: readonly JumpDef[] | undefined): void {
+  const prof = new JumpProfile(jumps, track);
+  const lips = prof.jumps.filter((j) => j.drop > 0).map((j) => j.s);
+  if (lips.length) deckDrops.set(track, { offset: (s) => prof.deckOffset(s), lips });
+  else deckDrops.delete(track);
+}
+
+/** Visual deck height offset at s (≤ 0 on a lowered landing deck, else 0). */
+export function deckLift(track: Track, s: number): number {
+  const d = deckDrops.get(track);
+  return d ? d.offset(s) : 0;
+}
+
 export function ringAt(track: Track, s: number, out?: Ring): Ring {
   const p = track.sampleAt(s, tmpPoint);
   const r = out ?? ({} as Ring);
   r.s = s;
   r.x = p.x;
-  r.y = p.y;
+  r.y = p.y + deckLift(track, s);
   r.z = p.z;
   r.psi = p.psi;
   r.bank = p.bank;
@@ -101,9 +129,9 @@ export function ringAt(track: Track, s: number, out?: Ring): Ring {
   return r;
 }
 
-/** s values where a wall jumps outward (merge-lane entries): strips are split there. */
+/** s values where a wall jumps outward (merge-lane entries) or the deck steps down (drop lips): strips are split there. */
 function wallSteps(track: Track): number[] {
-  return track.extraLanes.map((e) => e.sStart);
+  return [...track.extraLanes.map((e) => e.sStart), ...(deckDrops.get(track)?.lips ?? [])];
 }
 
 /**

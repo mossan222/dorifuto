@@ -46,4 +46,5 @@ export const JUMP_VIEW = {
   ZONE_OPACITY: 0.35,
   ZONE_COLOR: '#3ddc84',
   RAMP_SEGMENTS: 8,
+  STEP_STRIPE: 1.2, // m per caution-stripe repeat on a step-down face
 };

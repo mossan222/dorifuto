@@ -377,6 +377,27 @@ export function hazardZebraTexture(): THREE.Texture {
   return finish(key, c);
 }
 
+/** Caution stripes (SPEC 11.2, step-down face): yellow / black diagonals, repeating in u and v. */
+export function cautionStripeTexture(): THREE.Texture {
+  const key = 'cautionStripe';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = '#f2c200';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#141414';
+  for (let k = -2; k < 4; k++) {
+    g.beginPath();
+    g.moveTo(k * 64, 0);
+    g.lineTo(k * 64 + 32, 0);
+    g.lineTo(k * 64 + 32 + 128, 128);
+    g.lineTo(k * 64 + 128, 128);
+    g.closePath();
+    g.fill();
+  }
+  return finish(key, c);
+}
+
 /** Delineator pole (SPEC 11.3): red / white bands along v. */
 export function hazardPoleTexture(): THREE.Texture {
   const key = 'hazardPole';

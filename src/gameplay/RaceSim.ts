@@ -26,7 +26,7 @@ import { TrackTracker } from '../physics/track/TrackTracker';
 import { Airborne } from './Airborne';
 import type { AutopilotTrafficCar } from './Autopilot';
 import { Boost } from './Boost';
-import { addBosozoku, planBosozoku, type BosozokuMode, type BosozokuPattern, type BosozokuPlan } from './Bosozoku';
+import { addBosozoku, placeBosozokuAhead, planBosozoku, type BosozokuMode, type BosozokuPattern, type BosozokuPlan } from './Bosozoku';
 import { BOSOZOKU } from '../config/bosozoku';
 import { CourseOut, type CourseOutKind } from './CourseOut';
 import { Damage, type DamageCause, type DamageContact } from './Damage';
@@ -131,6 +131,8 @@ export class RaceSim {
   bosozoku: BosozokuPlan | null = null;
   /** A bosozoku came within BOSO_WARN_DIST ahead for the first time on this step. */
   bosoSpottedNow = false;
+  /** The current schedule has a debug-placed gang (spawnBosozokuNow); restoreTraffic undoes it. */
+  bosoDebug = false;
   readonly run = new RunSession();
   readonly goal: number;
   /** Game time of the run (s), advanced only while timed. */
@@ -225,6 +227,35 @@ export class RaceSim {
   reseedTraffic(seed: number): void {
     if (seed === this.trafficSeed) return;
     this.trafficSeed = seed;
+    this.traffic = this.makeTraffic();
+  }
+
+  /**
+   * Debug (SPEC 9.6 暴走族を今すぐ出す): rebuild the schedule (same seed) with the gang forced on — the
+   * URL pattern or the drawn one — its lead car `ahead` m in front of the player now; band traffic is
+   * cleared and the walls re-checked as usual (addBosozoku). The run goes on (clock, stats kept); the
+   * warning can fire again. Returns the plan (null without traffic). Rebind the traffic view afterwards.
+   */
+  spawnBosozokuNow(ahead: number = BOSOZOKU.DEBUG_AHEAD): BosozokuPlan | null {
+    if (!this.trafficOn) return null;
+    const base = planBosozoku(this.course, this.track, this.trafficSeed, 'on', this.bosoPattern);
+    if (!base) return null;
+    const plan = placeBosozokuAhead(base, this.track, this.tracker.sU, this.tw, ahead);
+    const defs = addBosozoku(courseTraffic(this.course, this.track, this.trafficSeed), plan, this.course, this.track);
+    this.bosozoku = plan;
+    this.bosoDebug = true;
+    this.traffic = new TrafficSim(defs, this.track, this.tuning);
+    this.traffic.step(this.tw, 0);
+    this.nearMiss.reset(this.traffic.count);
+    this.run.bosozokuMet = true;
+    this.run.bosozokuSpotted = false;
+    return plan;
+  }
+
+  /** Back to the drawn schedule after a debug gang (call before reset(); no-op otherwise). */
+  restoreTraffic(): void {
+    if (!this.bosoDebug) return;
+    this.bosoDebug = false;
     this.traffic = this.makeTraffic();
   }
 
@@ -640,6 +671,7 @@ export class RaceSim {
     const ph = this.wallPin.update(w, dt, this.tw, this.boost, this.miniTurbo, this.nearMiss, car);
     if (ph === 'award') {
       this.run.wallPins++;
+      if (this.wallPin.tier === 'razor') this.run.razorPins++;
       this.run.maxCombo = Math.max(this.run.maxCombo, this.wallPin.combo);
     }
   }
@@ -652,19 +684,33 @@ export class RaceSim {
     const sU = this.tracker.sU;
     const n = this.traffic.nearby(sU, range, this.nmCands);
     let k = 0;
-    const put = (s: number, lane: number, v: number) => {
-      if (k >= out.length) out.push({ sU: 0, lane: 0, v: 0 });
+    const put = (s: number, lane: number, v: number, boso: boolean) => {
+      if (k >= out.length) out.push({ sU: 0, lane: 0, v: 0, boso: false });
       const e = out[k++];
       e.sU = s;
       e.lane = lane;
       e.v = v;
+      e.boso = boso;
     };
     for (let i = 0; i < n; i++) {
       const c = this.nmCands[i];
+      if (c.type === 'bosozoku') continue;
       const s = sU + this.traffic.deltaS(c, sU);
-      put(s, c.lane, c.vLong);
+      put(s, c.lane, c.vLong, false);
       const ch = this.traffic.defs[c.index].change;
-      if (c.signal !== 0 && ch) put(s, c.lane === ch.toLane ? this.traffic.defs[c.index].lane : ch.toLane, c.vLong);
+      if (c.signal !== 0 && ch) put(s, c.lane === ch.toLane ? this.traffic.defs[c.index].lane : ch.toLane, c.vLong, false);
+    }
+    // v1.1 (SPEC 5.8 / 11.4): a bosozoku occupies both band lanes while Δs ∈ [−AP_SIDE_CLEAR, AP_AVOID_DIST + AP_BOSO_EXTRA]
+    if (this.bosozoku) {
+      const ap = AUTOPILOT;
+      for (const c of this.traffic.cars) {
+        if (c.type !== 'bosozoku' || !c.active) continue;
+        const ds = this.traffic.deltaS(c, sU);
+        if (ds < -ap.AP_SIDE_CLEAR || ds > ap.AP_AVOID_DIST + ap.AP_BOSO_EXTRA) continue;
+        const band = this.traffic.defs[c.index].lane;
+        put(sU + ds, band, c.vLong, true);
+        put(sU + ds, band + 1, c.vLong, true);
+      }
     }
     out.length = k;
     return out;

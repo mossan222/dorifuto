@@ -295,26 +295,36 @@
 
 ### 5G 統合
 
-- [ ] **5-14 Autopilot と E2E・決定論の更新**（SPEC 5.8 v1.1, 10.5）
+- [x] **5-14 Autopilot と E2E・決定論の更新**（SPEC 5.8 v1.1, 10.5）
   - 対象: `src/gameplay/Autopilot.ts`, `src/config/autopilot.ts`（`AP_JUMP_ALIGN_DIST`）, `tests/e2e.*.test.ts` `determinism.test.ts`
   - 実装: 踏切前の直進、暴走族の帯の占有、`?bot=1` のクラッシュ／コースアウト時 2 s 後自動リトライ。
   - 完了条件: 全コースでボット完走・ダメージ 0・コースアウト 0・`outcome === 'goal'`。暴走族 `'on'` で各コース 3 シード以上完走。暴走族 ON・ジャンプありで同一入力 2 回が完全一致。
+  - 実装メモ: `autopilot()` の最終引数に `JumpProfile`（`distToLip`）。暴走族は `autopilotCars` が帯の 2 車線に `boso: true` の項目を出し（Δs ∈ [−AP_SIDE_CLEAR, AP_AVOID_DIST + AP_BOSO_EXTRA]）、帯の車線は選ばない。帯の上からの退避（強制移動）は前方 `AP_AVOID_DIST` 空いた車線に限り（隣が帯なら 1 車線越え）、無ければ帯内で追従（遅い車線へ急に割り込んで追突した seed の対策）。危険区間も同じ扱いで、`AP_HAZARD_LEAD (150 m)` 手前から危険側の最外車線を使わない（外側車線でシケインに入ると 1〜3 m 膨らんで転落した seed の対策、`hazardLanes`）。自動リトライは既存の `RACE.BOT_WRECK_RETRY`。E2E の走行は `tests/bot.ts`（共通ヘルパ）。グリップのみのボットは平均速度が暴走族以下になりやすく、データどおりの `sRange` では会合しないことが多いので、追い抜きは `sRange` を手前に寄せたコース変種で検証（bayside・skyline で trio 3 台とも追い抜き）。確認: 3 コース × snake/trio × 20 シードで全走 goal・ダメージ 0。
 
-- [ ] **5-15 コースデータへの投入（midtown / skyline）**（SPEC 8.3, 8.4）
+- [x] **5-15 コースデータへの投入（midtown / skyline）**（SPEC 8.3, 8.4）
   - 対象: `src/courses/midtown.ts` `skyline.ts`, `tests/e2e.midtown.test.ts` `e2e.skyline.test.ts`
   - 前提: 4-4, 4-5, 5-6, 5-8, 5-12 完了。skyline の段差ジャンプ用に、5-7 で保留した drop のデッキ・橋脚形状（`HighwayDeck`）と着地側の黄黒縞もここで実装する。
   - 実装: SPEC 8.3 / 8.4 の `jumps` / `hazards` / `bosozoku` を投入。
   - 完了条件: courses テスト（2.8-7〜9）通過、E2E が 5-14 の条件で通る。目視で midtown のキッカー・危険区間、skyline のゲート → 段差ジャンプ → ゴールの流れが成立。
+  - 実装メモ: データは SPEC 8.3 / 8.4 の値のまま（2.8-7〜9 を満たすことを courses テストで確認）。version は両コースとも 1 のまま（SPEC 8.4 の方針。旧 PB・ゴーストはジャンプ無しの記録として残る）。段差は `HighwayDeck.setDeckJumps(track, jumps)`（CourseBuilder が最初に呼ぶ）で Track ごとに登録し、`ringAt` が `deckOffset` だけ下げる → 路面・区画線・高欄・ゴールのガントリー／チェッカー・橋脚・街灯がまとめて追従。帯（ringRuns）は踏切位置で分割。段差面は `JumpRampView.stepFace`（下段デッキ下面〜上段路面の全幅＋上段高欄の端面、黄黒縞 `cautionStripeTexture`、+1 draw call）。着地帯の緑帯も下段に合わせる。テスト: `tests/deckDrop.test.ts`、E2E で midtown のキッカー clean 着地・skyline の段差ジャンプ（高欄越えの高さ・ゴール手前で着地）・両コースの危険区間で最外車線を走らないこと。ブラウザでの目視は未確認。
 
-- [ ] **5-16 デバッグパネル・統計**（SPEC 5.2 v1.1, 9.4, 9.6）
+- [x] **5-16 デバッグパネル・統計**（SPEC 5.2 v1.1, 9.4, 9.6）
   - 対象: `src/debug/DebugPanel.ts`, `src/gameplay/RunSession.ts`, `src/ui/ResultScreen.ts`
   - 実装: lil-gui の 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン グループ、`ダメージ無効` `コースアウト無効` `暴走族を今すぐ出す`、デバッグ表示（HP・h・vy・ニアピン状態・暴走族）、RunSession の v1.1 統計とリザルト行。
   - 完了条件: 各値の変更が即時反映。`暴走族を今すぐ出す` で 300 m 先に出現。リザルトに v1.1 の統計行が出る。
+  - 実装メモ: グループ「耐久・コースアウト」（DAMAGE ＋ TUNING の WALL_BREACH_* をアクセサ経由で表示）・ジャンプ・暴走族・ニアピンは自動レンジ。`暴走族を今すぐ出す` は `RaceSim.spawnBosozokuNow`（同じシードで `'on'` を再抽選し、`placeBosozokuAhead` で先頭車を現在の sU + `BOSOZOKU.DEBUG_AHEAD (300 m)` に置いて帯の一般車を整理、時計・統計は継続、警告は再発火）。そのランだけ有効で、リトライ時に `restoreTraffic` で元のスケジュールへ戻す。デバッグ表示に 1 行追加（ニアピン状態・余白・距離、暴走族のパターン・帯・速度・会合点・spotted・ニアミス数、コースアウト有効/無効。HP・h・vy は既存行）。統計: `RunSession.razorPins`、`RunStats.thrill`（jumps / cleanLandings / maxAirTime / wallPins / razorPins / bosozokuMet / bosozokuNearMiss / hp、TIME ATTACK は hp = null）、リザルト 3 行目「ジャンプ n（NICE LANDING n）／ ニアピン n（RAZOR n）／ 暴走族 ×n ／ 残り HP n」（ジャンプは跳んだとき、暴走族は出現時、HP は SURVIVAL のみ）。
 
-- [ ] **5-17 （任意・要ユーザー確認）ベイサイド v3 調整**（SPEC 8.2 末尾）
+- [ ] **5-17 （任意・要ユーザー確認）ベイサイド v3 調整**（SPEC 8.2 末尾） — **見送り（ユーザー判断、2026-12-12）**: bayside は入門用として現行レイアウト・version のまま維持し、ジャンプ・危険区間は入れない。
   - 対象: `src/courses/bayside.ts`（`version 3`）, `tests/e2e.bayside.test.ts`
   - 完了条件: ユーザーが「採用／見送り」を決めた結果どおりになっている。採用時は高欄付きキッカーと危険区間を投入し、PB・ゴーストが破棄されること・E2E が通ることを確認。確認が取れるまで何もしない。
 
-- [ ] **5-18 プレイテスト調整**（SPEC 11 全般）
+- [x] **5-18 プレイテスト調整**（SPEC 11 全般）
   - 対象: `src/config/damage.ts` `jump.ts` `bosozoku.ts` `boost.ts` `tuning.ts`（WALL_BREACH_*）
   - 完了条件: 「軽い擦りでダメージが入る」「通常の失敗で突破・転落する」「ニアピンが簡単すぎ／厳しすぎ」がないことを各コース 5 走以上で確認し、調整した値を SPEC の表へ反映。暴走族の出現率が 8〜10% に収まっている（10,000 シード）。
+  - 実装メモ（2026-12-12）: 操作ミスを模したノイズ入り bot（ランダム舵 0.1〜0.35 を 0.3〜0.8 s、カーブで全開カウンター、巡航 50 m/s）で 3 コース × 10 シード × ノイズ 3 段階を自動走行して確認。**値の変更なし**（SPEC の表はそのまま）。
+    - 壁突破 0 件。壁衝突の速度は中央値 4.5〜7 m/s、最大でも約 23 m/s で、突破条件（≥ 30 m/s かつ ≥ 48 m/s 走行）には届かない → 通常の失敗では突破しない。
+    - 一般車との接触は中央値 sev 0.5〜0.75（ほぼドリフト中の追突）。軽い擦り（sev < 0.45）はダメージ 0 のまま。
+    - コースアウトは危険区間で大きく滑ったときだけ（ミッドタウン s 767〜791 で 10 走中 3〜4、スカイライン s ≈ 2262 で 1〜2）。危険区間の意図どおりのリスクとして維持。
+    - ニアピン: 外側車線中央での壁との隙間は約 2.2 m なので偶発的には成立しない（壁際を狙ったときだけ成立）。判定値は既存の wallPin 単体テストの値のまま。
+    - 暴走族の出現率は `tests/bosozoku.test.ts`（10,000 シードで 9 ± 1 %）で確認済み。
+    - ブラウザでの実プレイ（手触り・60 fps）は人手での確認を推奨。

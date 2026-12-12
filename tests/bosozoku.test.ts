@@ -8,7 +8,7 @@ import { FIXED_DT, TUNING } from '../src/config/tuning';
 import { getCourseById } from '../src/courses';
 import type { CourseDef } from '../src/courses/CourseTypes';
 import { Boost } from '../src/gameplay/Boost';
-import { addBosozoku, planBosozoku } from '../src/gameplay/Bosozoku';
+import { addBosozoku, placeBosozokuAhead, planBosozoku } from '../src/gameplay/Bosozoku';
 import { MiniTurbo } from '../src/gameplay/MiniTurbo';
 import { NearMiss, type NearMissCar } from '../src/gameplay/NearMiss';
 import { courseTrack, courseTraffic, RaceSim } from '../src/gameplay/RaceSim';
@@ -196,5 +196,40 @@ describe('bosozoku in the race (SPEC 11.4 接触・ニアミス)', () => {
     }
     expect(spotted).toBe(1);
     expect(sim.run.bosozokuSpotted).toBe(true);
+  });
+});
+
+describe('暴走族を今すぐ出す (SPEC 9.6, TASKS 5-16)', () => {
+  it('placeBosozokuAhead: the lead car is `ahead` m in front of sU at time t, the trio keeps its spacing', () => {
+    const base = planBosozoku(bayside, track, 5, 'on', 'trio')!;
+    const p = placeBosozokuAhead(base, track, 800, 20, 300);
+    const at = (k: number) => scheduleSAt(track, p.cars[k], 20, TRAFFIC).s;
+    expect(at(0)).toBeCloseTo(1100, 6);
+    expect(at(0) - at(1)).toBeCloseTo(BOSOZOKU.BOSO_TRIO_SPACING, 6);
+    expect(at(0) - at(2)).toBeCloseTo(2 * BOSOZOKU.BOSO_TRIO_SPACING, 6);
+    expect(p.tMeet).toBeCloseTo(20 + 300 / (TRAFFIC.V_REF - base.v), 9);
+    expect({ pattern: p.pattern, band: p.band, v: p.v }).toEqual({ pattern: base.pattern, band: base.band, v: base.v });
+  });
+
+  it('RaceSim.spawnBosozokuNow: a gang 300 m ahead mid-run (default off), warned again; restoreTraffic undoes it', () => {
+    const sim = new RaceSim(bayside, undefined, { trafficSeed: 4, bosozokuPattern: 'snake' });
+    expect(sim.bosozoku).toBeNull();
+    const full: DriveInput = { throttle: 1, brake: 0, steer: 0, drift: false };
+    for (let i = 0; i < 5 / FIXED_DT; i++) sim.step(full, FIXED_DT, true);
+    const n0 = sim.traffic.count;
+    const plan = sim.spawnBosozokuNow();
+    expect(plan?.pattern).toBe('snake');
+    expect(sim.bosoDebug).toBe(true);
+    expect(sim.run.bosozokuMet).toBe(true);
+    const gang = sim.traffic.cars.filter((c) => c.type === 'bosozoku');
+    expect(gang.length).toBe(1);
+    expect(sim.traffic.deltaS(gang[0], sim.tracker.sU)).toBeCloseTo(BOSOZOKU.DEBUG_AHEAD, 3);
+    sim.step(full, FIXED_DT, true);
+    expect(sim.bosoSpottedNow).toBe(true); // within BOSO_WARN_DIST → ⚠ BOSOZOKU!
+    sim.restoreTraffic();
+    expect(sim.bosoDebug).toBe(false);
+    expect(sim.bosozoku).toBeNull();
+    expect(sim.traffic.count).toBe(n0);
+    expect(new RaceSim(bayside, undefined, { traffic: false }).spawnBosozokuNow()).toBeNull();
   });
 });

@@ -21,6 +21,22 @@ export interface RunStats {
   gatesTotal: number;
   contactsTraffic: number;
   contactsWall: number;
+  /** v1.1 statistics (SPEC 9.4 third line); absent on records made before v1.1. */
+  thrill?: ThrillStats;
+}
+
+/** v1.1 run statistics (SPEC 5.2 / 9.4): jumps, wall near-pins, the bosozoku, the HP left. */
+export interface ThrillStats {
+  jumps: number;
+  cleanLandings: number;
+  /** s */
+  maxAirTime: number;
+  wallPins: number;
+  razorPins: number;
+  bosozokuMet: boolean;
+  bosozokuNearMiss: number;
+  /** HP left (null: TIME ATTACK, no HP). */
+  hp: number | null;
 }
 
 export class RunSession {
@@ -34,8 +50,9 @@ export class RunSession {
   cleanLandings = 0;
   /** s */
   maxAirTime = 0;
-  /** Wall near-pin awards (SPEC 11.5). */
+  /** Wall near-pin awards (SPEC 11.5) and how many of them were RAZOR PIN. */
   wallPins = 0;
+  razorPins = 0;
   /** v1.1 bosozoku (SPEC 11.4): present in this run / warned / near misses on them. */
   bosozokuMet = false;
   bosozokuSpotted = false;
@@ -91,8 +108,8 @@ export class RunSession {
     return false;
   }
 
-  /** Copy of the statistics (gatesTotal: the course's gate count). */
-  stats(gatesTotal: number): RunStats {
+  /** Copy of the statistics (gatesTotal: the course's gate count; withHp: false in TIME ATTACK). */
+  stats(gatesTotal: number, withHp = true): RunStats {
     return {
       maxSpeed: this.maxSpeed,
       driftCount: this.driftCount,
@@ -104,6 +121,16 @@ export class RunSession {
       gatesTotal,
       contactsTraffic: this.contactsTraffic,
       contactsWall: this.contactsWall,
+      thrill: {
+        jumps: this.jumps,
+        cleanLandings: this.cleanLandings,
+        maxAirTime: this.maxAirTime,
+        wallPins: this.wallPins,
+        razorPins: this.razorPins,
+        bosozokuMet: this.bosozokuMet,
+        bosozokuNearMiss: this.bosozokuNearMiss,
+        hp: withHp ? this.hp : null,
+      },
     };
   }
 
@@ -117,6 +144,7 @@ export class RunSession {
     this.cleanLandings = 0;
     this.maxAirTime = 0;
     this.wallPins = 0;
+    this.razorPins = 0;
     this.bosozokuMet = false;
     this.bosozokuSpotted = false;
     this.bosozokuNearMiss = 0;

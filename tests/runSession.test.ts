@@ -25,6 +25,14 @@ describe('RunSession.stats (TASKS 4-7)', () => {
     r.gatesHit = 2;
     r.contactsTraffic = 1;
     r.contactsWall = 2;
+    r.jumps = 1;
+    r.cleanLandings = 1;
+    r.maxAirTime = 1.15;
+    r.wallPins = 3;
+    r.razorPins = 1;
+    r.bosozokuMet = true;
+    r.bosozokuNearMiss = 2;
+    r.hp = 1;
     const s = r.stats(3);
     r.reset();
     expect(s).toEqual({
@@ -38,8 +46,11 @@ describe('RunSession.stats (TASKS 4-7)', () => {
       gatesTotal: 3,
       contactsTraffic: 1,
       contactsWall: 2,
+      thrill: { jumps: 1, cleanLandings: 1, maxAirTime: 1.15, wallPins: 3, razorPins: 1, bosozokuMet: true, bosozokuNearMiss: 2, hp: 1 },
     });
     expect(r.stats(3).mtCount).toEqual([0, 0, 0]);
+    expect(r.stats(3).thrill).toEqual({ jumps: 0, cleanLandings: 0, maxAirTime: 0, wallPins: 0, razorPins: 0, bosozokuMet: false, bosozokuNearMiss: 0, hp: 2 });
+    expect(r.stats(3, false).thrill!.hp).toBeNull(); // TIME ATTACK: no HP
   });
 });
 

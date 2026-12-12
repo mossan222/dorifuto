@@ -10,7 +10,7 @@ import type { Track } from '../physics/track/Track';
 import { buildBuildings } from './builders/Buildings';
 import { buildHighwayCityModels, cityCatalog } from './builders/CityModels';
 import { buildGateView, type GateView } from './builders/GateView';
-import { buildHighwayDeck } from './builders/HighwayDeck';
+import { buildHighwayDeck, setDeckJumps } from './builders/HighwayDeck';
 import { generateHighwayCity, type SeaArea } from './builders/HighwayCityLayout';
 import { buildJumpRampView } from './builders/JumpRampView';
 import { buildHazardView } from './builders/HazardView';
@@ -115,6 +115,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   const m = HIGHWAY_CITY.GROUND_MARGIN;
   const groundBounds = { minX: minX - m, maxX: maxX + m, minZ: minZ - m, maxZ: maxZ + m };
 
+  setDeckJumps(track, course.jumps); // v1.1: step-down jumps lower the deck (SPEC 11.2), before any deck geometry
   const deck = buildHighwayDeck(course, track);
   group.add(deck.group);
   group.add(buildHighwayProps(track));

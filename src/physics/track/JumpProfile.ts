@@ -97,6 +97,17 @@ export class JumpProfile {
     return this.rampHeight(s) + this.deckOffset(s);
   }
 
+  /** Distance ahead (≥ 0) from progress sU to the next lip (closed tracks: wrapped), Infinity if none. */
+  distToLip(sU: number): number {
+    let best = Infinity;
+    const L = this.track.length;
+    for (const j of this.jumps) {
+      const r = this.track.closed ? (((j.s - sU) % L) + L) % L : j.s - sU;
+      if (r >= 0 && r < best) best = r;
+    }
+    return best;
+  }
+
   /** Unwrapped progress of jump i's lip in (sUPrev, sU], or NaN. */
   private lipIn(j: JumpSpec, sUPrev: number, sU: number): number {
     if (!this.track.closed) return j.s > sUPrev && j.s <= sU ? j.s : NaN;

@@ -1,8 +1,9 @@
 // Course jumps on the road (SPEC 11.2 演出): the yellow-black chevron ramp across the full width with a
 // white lip line and dark side / front faces, `JUMP` road paint and an overhead sign (`NO FENCE` in red
 // for jumps without parapets) 200 m / 100 m before the lip, and the green landing-zone strip around the
-// landing point at V_REF. Static, every jump of the course merged: ≤ 6 draw calls in total.
-// (The lowered deck of a step-down `drop` is not modelled yet: no course uses one before TASKS 5-15.)
+// landing point at V_REF. A step-down jump (drop > 0) gets the yellow-black striped step face across the
+// deck at the lip (on the landing side; the lowered deck itself is HighwayDeck's, setDeckJumps), and the
+// landing strip follows the lowered deck. Static, every jump of the course merged: ≤ 7 draw calls in total.
 import * as THREE from 'three';
 import { DECK } from '../../config/highwayCity';
 import { JUMP, JUMP_VIEW } from '../../config/jump';
@@ -11,7 +12,7 @@ import type { CourseDef } from '../../courses/CourseTypes';
 import { flight, JumpProfile, type JumpSpec } from '../../physics/track/JumpProfile';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
-import { jumpPaintTexture, jumpRampTexture, jumpSignTexture } from '../textures';
+import { cautionStripeTexture, jumpPaintTexture, jumpRampTexture, jumpSignTexture } from '../textures';
 
 const tmpP = createTrackPoint();
 const LIFT = 0.03; // m: paint / strips above the road (+ polygonOffset)
@@ -105,6 +106,47 @@ function rampStructure(track: Track, j: JumpSpec, out: THREE.BufferGeometry[]): 
   );
 }
 
+/**
+ * Step face of a drop at the lip (SPEC 11.2 演出 段差): caution stripes across the whole cross-section from
+ * the lowered deck's underside up to the upper road surface, plus the two upper parapet end caps (never
+ * above the road itself: the approaching car only sees the ramp). Seen from the landing side and from
+ * below; closes both deck ends. u across, v up, one stripe repeat per STEP_STRIPE metres.
+ */
+function stepFace(track: Track, j: JumpSpec): THREE.BufferGeometry {
+  const pw = DECK.PARAPET_WIDTH;
+  const wl = track.wallLeft(j.s);
+  const wr = track.wallRight(j.s);
+  const lo = -j.drop - DECK.THICKNESS;
+  const ph = DECK.PARAPET_HEIGHT;
+  const k = JUMP_VIEW.STEP_STRIPE;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const rect = (d0: number, d1: number, h0: number, h1: number) => {
+    const base = pos.length / 3;
+    for (const [d, h] of [
+      [d0, h0],
+      [d1, h0],
+      [d1, h1],
+      [d0, h1],
+    ]) {
+      const v = at(track, j.s, d, h);
+      pos.push(v.x, v.y, v.z);
+      uv.push((d - wl + pw) / k, (h - lo) / k);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  rect(wl - pw, wr + pw, lo, 0);
+  rect(wl - pw, wl, 0, ph);
+  rect(wr, wr + pw, 0, ph);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Overhead sign gantry at s: poles + beam into `structure`, the panel quad into `panels`. */
 function signGantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[]): void {
   const p = track.sampleAt(track.wrapS(s), tmpP);
@@ -139,7 +181,9 @@ export function buildJumpRampView(course: CourseDef, track: Track): THREE.Group 
   const paints: THREE.BufferGeometry[] = [];
   const signs: THREE.BufferGeometry[][] = [[], []]; // [fence, no fence]
   const zones: THREE.BufferGeometry[] = [];
+  const steps: THREE.BufferGeometry[] = [];
   for (const j of profile.jumps) {
+    if (j.drop > 0) steps.push(stepFace(track, j));
     const s0 = j.s - j.rampLength;
     const wl = track.wallLeft(j.s);
     const wr = track.wallRight(j.s);
@@ -158,7 +202,7 @@ export function buildJumpRampView(course: CourseDef, track: Track): THREE.Group 
     const za = land - JUMP.LANDING_ZONE_HALF;
     const zb = land + JUMP.LANDING_ZONE_HALF;
     if (inRange(za) && inRange(zb)) {
-      zones.push(strip(track, za, zb, track.wallLeft(land), track.wallRight(land), () => LIFT, 8, 1, 1));
+      zones.push(strip(track, za, zb, track.wallLeft(land), track.wallRight(land), (s) => LIFT + profile.deckOffset(s), 8, 1, 1));
     }
   }
 
@@ -183,6 +227,12 @@ export function buildJumpRampView(course: CourseDef, track: Track): THREE.Group 
   for (let k = 0; k < 2; k++) {
     if (!signs[k].length) continue;
     group.add(new THREE.Mesh(merge(signs[k]), new THREE.MeshBasicMaterial({ map: jumpSignTexture(k === 1), toneMapped: false })));
+  }
+  if (steps.length) {
+    const sm = new THREE.Mesh(merge(steps), new THREE.MeshLambertMaterial({ map: cautionStripeTexture(), side: THREE.DoubleSide }));
+    sm.castShadow = true;
+    sm.name = 'jumpStep';
+    group.add(sm);
   }
   if (zones.length) group.add(new THREE.Mesh(merge(zones), decal(null, JUMP_VIEW.ZONE_COLOR, JUMP_VIEW.ZONE_OPACITY)));
   return group;

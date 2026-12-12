@@ -82,6 +82,25 @@ describe('result statistics (TASKS 4-7)', () => {
     expect(a).toBe('最高速 241 km/h ／ ドリフト 7 回 ／ ミニターボ 青2・橙3・紫1');
     expect(b).toBe('ニアミス 9（最大コンボ ×4）／ ゲート 3/3 ／ 接触 一般車 1・壁 2');
   });
+
+  it('v1.1 third line (TASKS 5-16): jumps, near-pins, bosozoku, HP left — each only when it applies', () => {
+    const base = {
+      maxSpeed: 50,
+      driftCount: 0,
+      driftTime: 0,
+      mtCount: [0, 0, 0] as [number, number, number],
+      nearMissCount: 0,
+      maxCombo: 0,
+      gatesHit: 0,
+      gatesTotal: 3,
+      contactsTraffic: 0,
+      contactsWall: 0,
+    };
+    const thrill = { jumps: 1, cleanLandings: 1, maxAirTime: 1.1, wallPins: 3, razorPins: 1, bosozokuMet: true, bosozokuNearMiss: 2, hp: 1 };
+    expect(statsLines(base).length).toBe(2); // records without v1.1 stats
+    expect(statsLines({ ...base, thrill })[2]).toBe('ジャンプ 1（NICE LANDING 1）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1');
+    expect(statsLines({ ...base, thrill: { ...thrill, jumps: 0, bosozokuMet: false, hp: null } })[2]).toBe('ニアピン 3（RAZOR 1）');
+  });
 });
 
 describe('debug panel ranges (TASKS 4-8)', () => {

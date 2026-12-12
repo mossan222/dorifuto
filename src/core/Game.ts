@@ -485,6 +485,21 @@ export class Game {
     this.fsm.change('wrecked');
   }
 
+  /**
+   * Debug (SPEC 9.6 暴走族を今すぐ出す): the gang appears BOSOZOKU.DEBUG_AHEAD m ahead now (READY / PLAYING),
+   * with the spawn event (horn) — the warning follows when it comes within range.
+   */
+  debugSpawnBosozoku(): void {
+    const st = this.fsm.current;
+    if (st !== 'playing' && st !== 'ready') return;
+    const plan = this.sim.spawnBosozokuNow();
+    if (!plan) return;
+    this.trafficView.setSim(this.sim.traffic);
+    this.bosoHornN = 0;
+    this.bosoHornNext = 0;
+    this.events.emit('bosozoku', { phase: 'spawn', pattern: plan.pattern });
+  }
+
   /** Debug: move the car to s (clamped / wrapped to the course) and snap the camera (SPEC 9.6). */
   debugTeleport(s: number): void {
     const sim = this.sim;
@@ -499,6 +514,18 @@ export class Game {
     this.computePose(0);
     this.cameraRig.snap(this.pose, this.surface);
     this.fx.reset();
+  }
+
+  /** Debug line (SPEC 9.6 v1.1): wall near-pin state, the bosozoku of this run, course-out. */
+  private thrillDebugLine(): string {
+    const sim = this.sim;
+    const w = sim.wallPin;
+    const pin = w.active ? `ACT ${w.side < 0 ? 'L' : 'R'} gap ${w.gap.toFixed(2)} min ${w.minGap.toFixed(2)} len ${w.len.toFixed(0)}` : `- gap ${Number.isFinite(w.gap) ? w.gap.toFixed(2) : '∞'}`;
+    const b = sim.bosozoku;
+    const boso = b
+      ? `${b.pattern} band ${b.band}-${b.band + 1} v ${b.v.toFixed(1)} meet ${b.sMeet.toFixed(0)}${sim.bosoDebug ? ' (debug)' : ''} spotted ${sim.run.bosozokuSpotted ? 1 : 0} nm ${sim.run.bosozokuNearMiss}`
+      : 'none';
+    return `pin ${pin} (${sim.run.wallPins}/${sim.run.razorPins})  boso ${boso}  courseOut ${sim.courseOut.disabled ? 'off' : 'on'}`;
   }
 
   /** Open the settings modal (TITLE / COURSE_SELECT / PAUSED, SPEC 5.6). */
@@ -544,6 +571,7 @@ export class Game {
   private resetRun(): void {
     const sim = this.sim;
     // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
+    sim.restoreTraffic(); // a debug gang (暴走族を今すぐ出す) lasts one run
     if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
     this.trafficView.setSim(sim.traffic);
     sim.mode = this.mode;
@@ -754,7 +782,7 @@ export class Game {
   autoDrive(cruise?: number): DriveInput {
     const s = this.sim;
     const cars = cruise === undefined ? s.autopilotCars(this.botCars) : null;
-    return autopilot(s.car, s.tracker.frame, s.track, cars, this.autoInput, cruise, undefined, undefined, s.tracker.sU);
+    return autopilot(s.car, s.tracker.frame, s.track, cars, this.autoInput, cruise, undefined, undefined, s.tracker.sU, s.jumps);
   }
 
   finishCruise(): DriveInput {
@@ -802,7 +830,7 @@ export class Game {
           })),
       medal,
       newMedal: saved.newMedal,
-      stats: dnf ? null : run.stats(this.sim.gates.count),
+      stats: dnf ? null : run.stats(this.sim.gates.count, modeHasDamage(this.mode)),
       theoreticalBestS: saved.theoreticalBestMs === null ? null : saved.theoreticalBestMs / 1000,
       mode: this.mode,
     };
@@ -1107,6 +1135,7 @@ export class Game {
         `traffic ${this.sim.traffic.count} seed ${this.sim.trafficSeed} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
         `nearMiss ${this.sim.run.nearMissCount} combo ${this.sim.nearMiss.combo} (max ${this.sim.run.maxCombo})  gates ${this.sim.run.gatesHit}/${this.sim.gates.count}`,
         `${this.mode} HP ${this.sim.damage.hp}${this.sim.damage.disabled ? ' (nodamage)' : ''} iframe ${this.sim.damage.invuln.toFixed(2)}  outcome ${this.sim.run.outcome}  air ${this.sim.air.airborne ? 1 : 0} h ${this.sim.air.h.toFixed(2)} vy ${this.sim.air.vy.toFixed(2)} jumps ${this.sim.run.jumps}/${this.sim.run.cleanLandings}`,
+        this.thrillDebugLine(),
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

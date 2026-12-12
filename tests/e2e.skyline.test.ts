@@ -1,25 +1,19 @@
-// E2E skyline (SPEC 8.4 v3, TASKS 4-5): the bot drives the four-lane junction course — JCT hairpin,
-// the 360° loop over its own approach, two merges — on an empty deck and through traffic.
+// E2E skyline (SPEC 8.4 v3, TASKS 4-5 / 5-14 / 5-15): the bot drives the four-lane junction course — JCT
+// hairpin, the 360° loop over its own approach, two merges — on an empty deck and through traffic.
+// v1.1: the chicane hazard is passed in the lanes, the no-fence step-down jump after G6 is taken straight
+// (no jump course-out), no damage, and the bosozoku 'on' runs finish (overtaking an early trio).
 import { describe, expect, it } from 'vitest';
 import { AP_CRUISE_FINISH } from '../src/config/autopilot';
+import { JUMP } from '../src/config/jump';
 import { FIXED_DT } from '../src/config/tuning';
 import { getCourseById } from '../src/courses';
 import { findHairpins } from '../src/gameplay/CourseRules';
-import { autopilot, type AutopilotTrafficCar } from '../src/gameplay/Autopilot';
+import { autopilot } from '../src/gameplay/Autopilot';
 import { RaceSim } from '../src/gameplay/RaceSim';
 import type { DriveInput } from '../src/physics/CarPhysics';
+import { gangPassed, runBot } from './bot';
 
 const skyline = getCourseById('skyline')!;
-
-function runBot(sim: RaceSim, avoid: boolean, maxTime = 110, onStep?: () => void) {
-  const inp: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
-  const cars: AutopilotTrafficCar[] = [];
-  for (let i = 0; i < maxTime / FIXED_DT && !sim.timing.finished; i++) {
-    autopilot(sim.car, sim.tracker.frame, sim.track, avoid ? sim.autopilotCars(cars) : null, inp, undefined, undefined, undefined, sim.tracker.sU);
-    sim.step(inp, FIXED_DT, true);
-    onStep?.();
-  }
-}
 
 describe('E2E skyline bot (TASKS 4-5)', () => {
   it('finishes an empty deck within 78 s without wall contact; progress never jumps at the crossing', () => {
@@ -34,6 +28,7 @@ describe('E2E skyline bot (TASKS 4-5)', () => {
       if (sim.tracker.s > loop.sStart && sim.tracker.s < loop.sEnd) minLoopV = Math.min(minLoopV, Math.hypot(sim.car.vx, sim.car.vz));
     });
     expect(sim.timing.finished).toBe(true);
+    expect(sim.run.outcome).toBe('goal');
     expect(sim.timing.finishTime).toBeLessThan(78);
     expect(sim.timing.splits.length).toBe(skyline.checkpoints.length + 1);
     expect(sim.run.contactsWall).toBe(0);
@@ -46,10 +41,10 @@ describe('E2E skyline bot (TASKS 4-5)', () => {
 
   it('after the goal the finish autopilot stops before the deck end', () => {
     const sim = new RaceSim(skyline, undefined, { traffic: false });
-    runBot(sim, false);
+    runBot(sim, false, 110);
     const inp: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
     for (let i = 0; i < 30 / FIXED_DT; i++) {
-      autopilot(sim.car, sim.tracker.frame, sim.track, null, inp, AP_CRUISE_FINISH);
+      autopilot(sim.car, sim.tracker.frame, sim.track, null, inp, AP_CRUISE_FINISH, undefined, undefined, sim.tracker.sU, sim.jumps);
       sim.step(inp, FIXED_DT, false);
     }
     expect(Math.hypot(sim.car.vx, sim.car.vz)).toBeLessThan(1);
@@ -61,23 +56,85 @@ describe('E2E skyline bot (TASKS 4-5)', () => {
     expect(sim.traffic.count).toBeGreaterThan(40);
     expect(sim.gates.count).toBe(6);
     expect(new Set(sim.traffic.defs.map((d) => d.lane)).size).toBe(4);
-    runBot(sim, true);
+    const r = runBot(sim, true, 110);
     expect(sim.timing.finished).toBe(true);
+    expect(sim.run.outcome).toBe('goal');
     expect(sim.timing.finishTime).toBeLessThan(80);
     expect(sim.run.contactsTraffic).toBeLessThanOrEqual(3);
     expect(sim.run.contactsWall).toBe(0);
+    expect(sim.run.damageTaken).toBe(0);
+    expect(r.breaches).toBe(0);
     expect(sim.run.gatesHit).toBeGreaterThanOrEqual(1);
     expect(sim.run.nearMissCount).toBeGreaterThanOrEqual(1);
   });
 
-  it('random layouts (5 seeds) finish well inside the limit', () => {
+  it('random layouts (5 seeds) finish well inside the limit, no damage, no course-out', () => {
     for (let seed = 1; seed <= 5; seed++) {
       const sim = new RaceSim(skyline, undefined, { trafficSeed: seed });
-      runBot(sim, true);
+      const r = runBot(sim, true, 110);
       expect(sim.timing.finished, `seed ${seed}`).toBe(true);
+      expect(sim.run.outcome, `seed ${seed}`).toBe('goal');
       expect(sim.timing.finishTime, `seed ${seed}`).toBeLessThan(95); // dense four-lane traffic can hold the bot up for a while
       expect(sim.run.contactsTraffic, `seed ${seed}`).toBeLessThanOrEqual(3);
       expect(sim.run.contactsWall, `seed ${seed}`).toBeLessThanOrEqual(1);
+      expect(sim.run.damageTaken, `seed ${seed}`).toBe(0);
+      expect(r.breaches, `seed ${seed}`).toBe(0);
+    }
+  }, 60000);
+});
+
+describe('E2E skyline v1.1: hazard, step-down jump, bosozoku (TASKS 5-14 / 5-15)', () => {
+  it('the course data: the no-fence step-down jump 90 m after G6 and 100 m before the goal, the chicane hazard', () => {
+    expect(skyline.jumps).toEqual([{ s: 2685, drop: 1.5 }]);
+    expect(skyline.hazards).toEqual([{ sStart: 2250, sEnd: 2330, side: 'right' }]);
+    expect(skyline.bosozoku).toEqual({ sRange: [600, 2400] });
+    const g6 = skyline.gates[skyline.gates.length - 1];
+    expect(2685 - g6.s).toBeGreaterThanOrEqual(JUMP.JUMP_GATE_LEAD);
+    expect(skyline.goalS! - 2685).toBe(100);
+  });
+
+  it('the bot jumps straight off the lip (no fence, no course-out), lands clean on the lowered deck and finishes', () => {
+    const sim = new RaceSim(skyline);
+    let maxH = 0;
+    let landS = 0;
+    let minDHazard = Infinity; // closest the car centre came to the open (right) edge in the hazard
+    runBot(sim, true, 110, () => {
+      const s = sim.tracker.s;
+      if (sim.air.airborne) maxH = Math.max(maxH, sim.air.clearance(s));
+      if (sim.air.landed) landS = s;
+      if (s >= 2250 && s <= 2330) minDHazard = Math.min(minDHazard, sim.track.wallRight(s) - sim.tracker.d);
+    });
+    expect(sim.run.outcome).toBe('goal');
+    expect(sim.run.jumps).toBe(1);
+    expect(sim.run.cleanLandings).toBe(1);
+    expect(maxH).toBeGreaterThan(JUMP.PARAPET_CLEAR); // high enough to clear the parapets: it had to be straight
+    expect(landS).toBeGreaterThan(2685 + 30);
+    expect(landS).toBeLessThan(skyline.goalS!); // lands before the goal line
+    expect(minDHazard).toBeGreaterThan(3); // never in the outermost (right) lane there
+  });
+
+  it("bosozoku 'on' (3 seeds × snake / trio): finishes, no damage, no course-out", () => {
+    for (const pattern of ['snake', 'trio'] as const) {
+      for (const seed of [1, 2, 3]) {
+        const sim = new RaceSim(skyline, undefined, { trafficSeed: seed, bosozoku: 'on', bosozokuPattern: pattern });
+        expect(sim.bosozoku, `${pattern} ${seed}`).not.toBeNull();
+        const r = runBot(sim, true, 110);
+        expect(sim.run.outcome, `${pattern} ${seed}`).toBe('goal');
+        expect(sim.run.damageTaken, `${pattern} ${seed}`).toBe(0);
+        expect(r.breaches, `${pattern} ${seed}`).toBe(0);
+        expect(sim.timing.finishTime, `${pattern} ${seed}`).toBeLessThan(95);
+      }
+    }
+  }, 60000);
+
+  it('the bot overtakes a trio met early on a free lane (band occupied, SPEC 5.8)', () => {
+    const early = { ...skyline, bosozoku: { sRange: [300, 700] as [number, number] } };
+    for (const seed of [3, 6, 11]) {
+      const sim = new RaceSim(early, undefined, { trafficSeed: seed, bosozoku: 'on', bosozokuPattern: 'trio' });
+      runBot(sim, true, 110);
+      expect(sim.run.outcome, `seed ${seed}`).toBe('goal');
+      expect(sim.run.damageTaken, `seed ${seed}`).toBe(0);
+      expect(gangPassed(sim), `seed ${seed}`).toBe(3);
     }
   }, 60000);
 });

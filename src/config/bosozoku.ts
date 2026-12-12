@@ -17,6 +17,7 @@ export const BOSOZOKU = {
   BOSO_BLINK_HZ: 2.5, // hazard lamps (render)
   ON_AHEAD: 400, // m: 'on' without course data meets in [startS + this, goal − ON_BEFORE_GOAL]
   ON_BEFORE_GOAL: 300, // m
+  DEBUG_AHEAD: 300, // m: lil-gui「暴走族を今すぐ出す」places the lead car this far ahead of the player
 };
 
 /** Bosozoku look (SPEC 11.4 演出, proceduralBosozoku + TrafficView's dedicated pool). */

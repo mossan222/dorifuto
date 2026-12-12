@@ -40,13 +40,26 @@ export interface ResultActions {
   title(): void;
 }
 
-/** The two statistics lines of SPEC 9.4 (plain text, unit-tested). */
-export function statsLines(s: RunStats): [string, string] {
+/**
+ * The statistics lines of SPEC 9.4 (plain text, unit-tested): two lines, plus the v1.1 line — jumps (when
+ * the run had any), near-pins, the bosozoku near misses (when they showed up) and the HP left (SURVIVAL).
+ */
+export function statsLines(s: RunStats): string[] {
   const [b, o, p] = s.mtCount;
-  return [
+  const lines = [
     `最高速 ${fmtKmh(s.maxSpeed)} km/h ／ ドリフト ${s.driftCount} 回 ／ ミニターボ 青${b}・橙${o}・紫${p}`,
     `ニアミス ${s.nearMissCount}（最大コンボ ×${s.maxCombo}）／ ゲート ${s.gatesHit}/${s.gatesTotal} ／ 接触 一般車 ${s.contactsTraffic}・壁 ${s.contactsWall}`,
   ];
+  const t = s.thrill;
+  if (t) {
+    const parts: string[] = [];
+    if (t.jumps > 0) parts.push(`ジャンプ ${t.jumps}（NICE LANDING ${t.cleanLandings}）`);
+    parts.push(`ニアピン ${t.wallPins}（RAZOR ${t.razorPins}）`);
+    if (t.bosozokuMet) parts.push(`暴走族 ×${t.bosozokuNearMiss}`);
+    if (t.hp !== null) parts.push(`残り HP ${t.hp}`);
+    lines.push(parts.join(' ／ ').replace(/） ／/g, '）／')); // SPEC 9.4: no space after a closing bracket
+  }
+  return lines;
 }
 
 export class ResultScreen {

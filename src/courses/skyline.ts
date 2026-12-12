@@ -33,7 +33,7 @@ export const skyline: CourseDef = {
     { kind: 'arc', radius: 100, angle: -40 }, // … (left)
     { kind: 'straight', length: 120, rise: -6 },
     { kind: 'arc', radius: 110, angle: 80, rise: -2 }, // final right → G6
-    { kind: 'straight', length: 410 }, // jump straight (TASKS 5-15), goal, run-off
+    { kind: 'straight', length: 410 }, // G6 → step-down jump (no fence) → goal, run-off
   ],
   lanes: 4,
   extraLanes: [
@@ -52,7 +52,9 @@ export const skyline: CourseDef = {
     { s: 2062, lane: 3 }, // G5: loop exit, inside
     { s: 2595, lane: 2, lanes: 2 }, // G6: final right exit, inside → jump
   ],
-  // jumps / hazards / bosozoku: added in TASKS 5-15 (SPEC 8.4)
+  jumps: [{ s: 2685, drop: 1.5 }], // no fence: G6 → step-down jump → goal
+  hazards: [{ sStart: 2250, sEnd: 2330, side: 'right' }], // chicane 2nd half (left curve), outside
+  bosozoku: { sRange: [600, 2400] },
   traffic: {
     seed: 303,
     laneChangeProb: 0.25,

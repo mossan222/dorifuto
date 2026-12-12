@@ -21,6 +21,15 @@ export interface AutopilotConfig {
   /** Stuck behind a car: target speed = v_car + AP_FOLLOW_K·(gap − AP_FOLLOW_GAP). */
   AP_FOLLOW_GAP: number;
   AP_FOLLOW_K: number;
+  /** v1.1: no lane change and ψdes = 0 within this distance before a jump lip (straight take-off). */
+  AP_JUMP_ALIGN_DIST: number;
+  /** v1.1: a bosozoku occupies its 2-lane band while Δs ∈ [−AP_SIDE_CLEAR, AP_AVOID_DIST + this]. */
+  AP_BOSO_EXTRA: number;
+  /**
+   * v1.1: from this far before a hazard section to its end, the outermost lane on the hazard side is
+   * not used (a lane change or a slide on the outside of the curve would leave the deck there).
+   */
+  AP_HAZARD_LEAD: number;
   /** Sprint run-off: target speed tapers to 0 this far before the deck end … */
   AP_STOP_MARGIN: number;
   /** … with this deceleration (m/s²). */
@@ -43,6 +52,9 @@ export const AUTOPILOT: AutopilotConfig = {
   AP_FOLLOW_LAT: 2.4, // m
   AP_FOLLOW_GAP: 14, // m centre to centre
   AP_FOLLOW_K: 0.6, // 1/s
+  AP_JUMP_ALIGN_DIST: 60, // m before a lip
+  AP_BOSO_EXTRA: 40, // m
+  AP_HAZARD_LEAD: 150, // m (the first warning sign)
   AP_STOP_MARGIN: 15, // m
   AP_STOP_DECEL: 6, // m/s²
 };

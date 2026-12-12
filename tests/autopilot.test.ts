@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AUTOPILOT } from '../src/config/autopilot';
 import { FIXED_DT, TUNING } from '../src/config/tuning';
-import { autopilot, laneAt } from '../src/gameplay/Autopilot';
+import { autopilot, hazardLanes, laneAt } from '../src/gameplay/Autopilot';
 import { createCarState, resetCarState, stepCar, type DriveInput } from '../src/physics/CarPhysics';
+import { JumpProfile } from '../src/physics/track/JumpProfile';
 import { Track } from '../src/physics/track/Track';
 import { TrackTracker } from '../src/physics/track/TrackTracker';
 import { straightSource } from './fixtures';
@@ -140,5 +141,70 @@ describe('Autopilot (SPEC 5.8)', () => {
     }
     expect(Math.abs(tr.d - t.laneCenter(0))).toBeLessThan(0.3);
     expect(minD).toBeGreaterThan(t.laneCenter(0) - 0.5);
+  });
+
+  it('v1.1 jump: within AP_JUMP_ALIGN_DIST of a lip no lane change and no lateral correction (straight take-off)', () => {
+    const { t, tr, car } = botAt(1, 40);
+    const out = inp();
+    const slow = [{ sU: 130, lane: 1, v: 20 }];
+    const near = new JumpProfile([{ s: 100 + AUTOPILOT.AP_JUMP_ALIGN_DIST - 5 }], t);
+    const far = new JumpProfile([{ s: 100 + AUTOPILOT.AP_JUMP_ALIGN_DIST + 5 }], t);
+    autopilot(car, tr.frame, t, slow, out, undefined, undefined, undefined, 100, far);
+    expect(out.steer).toBeLessThan(-0.05); // still free to change lanes
+    autopilot(car, tr.frame, t, slow, out, undefined, undefined, undefined, 100, near);
+    expect(Math.abs(out.steer)).toBeLessThan(1e-9); // ψdes = 0, heading already along the track
+    expect(out.brake).toBeGreaterThan(0); // still follows the car ahead
+    expect(near.distToLip(100)).toBeCloseTo(AUTOPILOT.AP_JUMP_ALIGN_DIST - 5, 9);
+    expect(near.distToLip(200)).toBe(Infinity); // past the lip (sprint)
+  });
+
+  it('v1.1 bosozoku: the band lanes are never taken; on the band the bot leaves only for a free lane', () => {
+    const band = (lo: number, sU: number) => [
+      { sU, lane: lo, v: 35, boso: true },
+      { sU, lane: lo + 1, v: 35, boso: true },
+    ];
+    const out = inp();
+    // in lane 2 behind a slow car, band [0, 1] ahead: lane 1 is not an escape → stay and follow
+    let b = botAt(2, 40);
+    autopilot(b.car, b.tr.frame, b.t, [{ sU: 130, lane: 2, v: 20 }, ...band(0, 180)], out);
+    expect(Math.abs(b.car.heading)).toBe(0);
+    expect(Math.abs(out.steer)).toBeLessThan(0.05);
+    expect(out.brake).toBeGreaterThan(0);
+    // on the band [1, 2]: lane 0 is free → steer left
+    b = botAt(1, 40);
+    autopilot(b.car, b.tr.frame, b.t, band(1, 190), out);
+    expect(out.steer).toBeLessThan(-0.05);
+    // on lane 0 of the band [0, 1]: cross lane 1 to the free lane 2 → steer right
+    b = botAt(0, 40);
+    autopilot(b.car, b.tr.frame, b.t, band(0, 190), out);
+    expect(out.steer).toBeGreaterThan(0.05);
+    // … but not into lane 2 with a slow car 40 m ahead (< AP_AVOID_DIST): stay on the band and follow
+    autopilot(b.car, b.tr.frame, b.t, [...band(0, 190), { sU: 140, lane: 2, v: 18 }], out);
+    expect(Math.abs(out.steer)).toBeLessThan(0.05);
+  });
+
+  it('v1.1 hazard: the outermost lane on the hazard side is left from AP_HAZARD_LEAD before the section', () => {
+    const t = Track.fromSource({ ...straightSource(1000, 3), hazards: [{ sStart: 300, sEnd: 380, side: 'left' }] });
+    expect(hazardLanes(t, 300 - AUTOPILOT.AP_HAZARD_LEAD - 15)).toBe(0);
+    expect(hazardLanes(t, 300 - AUTOPILOT.AP_HAZARD_LEAD + 5)).toBe(1); // lane 0
+    expect(hazardLanes(t, 350)).toBe(1);
+    expect(hazardLanes(t, 390)).toBe(0);
+    const right = Track.fromSource({ ...straightSource(1000, 3), hazards: [{ sStart: 300, sEnd: 380, side: 'right' }] });
+    expect(hazardLanes(right, 350)).toBe(1 << 2);
+    // bot in lane 0 at s 200 (hazard 100 m ahead), no traffic: moves inward (steer right)
+    const tr = new TrackTracker(t);
+    const car = createCarState();
+    const p = t.toWorld(200, t.laneCenter(0), { x: 0, y: 0, z: 0 });
+    resetCarState(car, p.x, p.z, 0, 40);
+    tr.reset(200, t.laneCenter(0));
+    tr.update(car.x, car.z);
+    const out = inp();
+    autopilot(car, tr.frame, t, null, out);
+    expect(out.steer).toBeGreaterThan(0.05);
+    // with traffic: the hazard lane is not taken to pass a slow car in lane 1 (lane 2 is blocked)
+    const b = botAt(1, 40);
+    const tb = Track.fromSource({ ...straightSource(1000, 3), hazards: [{ sStart: 150, sEnd: 230, side: 'left' }] });
+    autopilot(b.car, b.tr.frame, tb, [{ sU: 130, lane: 1, v: 20 }, { sU: 102, lane: 2, v: 30 }], out);
+    expect(Math.abs(out.steer)).toBeLessThan(0.05);
   });
 });

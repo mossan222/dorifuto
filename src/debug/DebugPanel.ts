@@ -1,8 +1,8 @@
 // ?debug=1 parameter panel (lil-gui, loaded on demand). Edits the live config objects in place,
 // so changes apply on the next physics step / frame (SPEC 9.6, TASKS 4-8): every Phase 1–4 group
 // (走行 … オーディオ) and the tools — s teleport, traffic stop, contacts off, JSON dump of the configs.
-// The v1.1 groups / tools are added with their Phase 5 tasks (5-2 / 5-4: 強制クラッシュ・ダメージ無効・耐久,
-// 5-6: ジャンプ).
+// v1.1 (TASKS 5-16): 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン groups and the tools ダメージ無効・
+// コースアウト無効・強制クラッシュ・暴走族を今すぐ出す.
 import type GUIType from 'lil-gui';
 import { AUDIO, ENGINE, LOOPS, SFX } from '../config/audio';
 import { AUTOPILOT } from '../config/autopilot';
@@ -17,6 +17,28 @@ import { TUNING } from '../config/tuning';
 import type { Game } from '../core/Game';
 
 type Range = [number, number, number]; // min, max, step
+
+/** The course-out tunables of TUNING (SPEC 11.3), edited through this view so they show in their own group. */
+const WALL_BREACH = {
+  get WALL_BREACH_IMPACT() {
+    return TUNING.WALL_BREACH_IMPACT;
+  },
+  set WALL_BREACH_IMPACT(v: number) {
+    TUNING.WALL_BREACH_IMPACT = v;
+  },
+  get WALL_BREACH_MIN_SPEED() {
+    return TUNING.WALL_BREACH_MIN_SPEED;
+  },
+  set WALL_BREACH_MIN_SPEED(v: number) {
+    TUNING.WALL_BREACH_MIN_SPEED = v;
+  },
+  get WALL_BREACH_ENABLED() {
+    return TUNING.WALL_BREACH_ENABLED;
+  },
+  set WALL_BREACH_ENABLED(v: boolean) {
+    TUNING.WALL_BREACH_ENABLED = v;
+  },
+};
 type Group = { title: string; open?: boolean; target: object; keys: [string, Range][] };
 
 const GROUPS: Group[] = [
@@ -152,7 +174,7 @@ const AUTO_GROUPS: { title: string; parts: [string, object][] }[] = [
   },
   { title: 'オーディオ', parts: [['AUDIO', AUDIO], ['ENGINE', ENGINE], ['LOOPS', LOOPS], ['SFX', SFX]] },
   { title: '自動走行', parts: [['AUTOPILOT', AUTOPILOT]] },
-  { title: '耐久・クラッシュ', parts: [['DAMAGE', DAMAGE]] },
+  { title: '耐久・コースアウト', parts: [['DAMAGE', DAMAGE], ['WALL_BREACH', WALL_BREACH]] },
   { title: 'ジャンプ', parts: [['JUMP', JUMP], ['JUMP_VIEW', JUMP_VIEW]] },
   { title: 'ニアピン', parts: [['WALL_PIN', WALL_PIN]] },
   { title: '暴走族', parts: [['BOSOZOKU', BOSOZOKU]] },
@@ -217,6 +239,7 @@ export async function createDebugPanel(game: Game): Promise<void> {
     .name('コースアウト無効')
     .onChange(() => game.setDebugFlags(st));
   tools.add({ crash: () => game.debugCrash() }, 'crash').name('強制クラッシュ（PLAYING 中）');
+  tools.add({ boso: () => game.debugSpawnBosozoku() }, 'boso').name('暴走族を今すぐ出す（300 m 先）');
   tools
     .add({ dump: () => console.log(JSON.stringify(allConfigs(), null, 2)) }, 'dump')
     .name('TUNING ほか全設定を JSON 出力');

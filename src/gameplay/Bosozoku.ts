@@ -76,6 +76,30 @@ export function planBosozoku(
 }
 
 /**
+ * Debug (SPEC 9.6 暴走族を今すぐ出す): the same gang moved so that its lead car is `ahead` m in front of
+ * progress sU at world time t (trio cars keep BOSO_TRIO_SPACING behind it). t_meet becomes the time the
+ * reference player (V_REF) catches it, which sets the band clearing window of addBosozoku.
+ */
+export function placeBosozokuAhead(
+  plan: BosozokuPlan,
+  track: Track,
+  sU: number,
+  t: number,
+  ahead: number,
+  cfg = BOSOZOKU,
+  tcfg: TrafficConfig = TRAFFIC,
+): BosozokuPlan {
+  const front = sU + ahead;
+  const tMeet = t + ahead / Math.max(1, tcfg.V_REF - plan.v);
+  const s0 = front - plan.v * t;
+  const cars = plan.cars.map((c, k) => {
+    const s = s0 - k * cfg.BOSO_TRIO_SPACING;
+    return { ...c, s0: track.closed ? track.wrapS(s) : s, weave: { ...c.weave! } };
+  });
+  return { ...plan, sMeet: front + plan.v * (tMeet - t), tMeet, cars };
+}
+
+/**
  * The traffic with the gang added (a new array; `traffic` is not modified). 1: ordinary cars on the band
  * lanes (changing in / out included) that come within BOSO_CLEAR of a gang car at any t ∈ [0, t_meet +
  * CLEAR_AFTER] are removed; 2: the wall check runs again with the band occupied (ordinary cars only).
