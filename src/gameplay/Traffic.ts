@@ -358,6 +358,9 @@ export interface TrafficCarState extends TrafficPose {
 
 const tmpP = createTrackPoint();
 
+/** v1.3 (SPEC 13.5): a stretch of course s the traffic leaves (gap jumps), [from, to] not wrapped. */
+export type ClosedWindow = readonly [number, number];
+
 export class TrafficSim {
   readonly cars: TrafficCarState[];
 
@@ -366,6 +369,8 @@ export class TrafficSim {
     readonly track: Track,
     private tuning: Tuning = TUNING,
     private cfg: TrafficConfig = TRAFFIC,
+    /** v1.3 (SPEC 13.5): cars inside these are inactive (schedules, bumps untouched → still deterministic). */
+    readonly closed: readonly ClosedWindow[] = [],
   ) {
     this.cars = defs.map((d, index) => {
       const spec = TRAFFIC_TYPES[d.type];
@@ -444,6 +449,39 @@ export class TrafficSim {
     c.vbD += dvLat;
   }
 
+  /** Car i takes part (contacts, near misses, autopilot, drawing) — false off the open course / in a closed window. */
+  isActive(i: number): boolean {
+    return this.cars[i].active;
+  }
+
+  /** s inside a closed window (SPEC 13.5; closed tracks: wrapped). */
+  inClosed(s: number): boolean {
+    const tr = this.track;
+    for (const [a, b] of this.closed) {
+      if (tr.closed ? tr.wrapS(s - a) <= b - a : s >= a && s <= b) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Visual scale of a car at s moving at v near a closed window (SPEC 13.5): 1 → 0 over the last
+   * fadeTime seconds before the entry, 0 → 1 over the first after the exit, 0 inside, 1 elsewhere.
+   */
+  closureScale(s: number, v: number, fadeTime: number): number {
+    if (this.closed.length === 0) return 1;
+    const tr = this.track;
+    const reach = Math.max(1, Math.abs(v)) * fadeTime;
+    let k = 1;
+    for (const [a, b] of this.closed) {
+      const before = tr.closed ? tr.deltaS(a, s) : a - s; // > 0: the window is still ahead
+      const after = tr.closed ? tr.deltaS(s, b) : s - b; // > 0: past its exit
+      if (before <= 0 && after <= 0) return 0;
+      if (before > 0 && before < reach) k = Math.min(k, before / reach);
+      if (after > 0 && after < reach) k = Math.min(k, after / reach);
+    }
+    return k;
+  }
+
   /** Signed distance along the track from progress sU to car c (closed: folded). */
   deltaS(c: TrafficPose, sU: number): number {
     const tr = this.track;
@@ -494,7 +532,7 @@ export class TrafficSim {
     const p = tr.sampleAt(s, tmpP);
     const sn = Math.sin(p.psi);
     const cs = Math.cos(p.psi);
-    out.active = tr.closed || (s >= 0 && s <= tr.length - this.cfg.OPEN_END_CLEAR);
+    out.active = (tr.closed || (s >= 0 && s <= tr.length - this.cfg.OPEN_END_CLEAR)) && (this.closed.length === 0 || !this.inClosed(s));
     out.s = s;
     out.d = d;
     // moving right (d increasing) turns the nose right, i.e. heading decreases (SPEC 0.3)

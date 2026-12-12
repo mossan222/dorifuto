@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）詳細仕様書（SPEC）
 
-> 版: v1.2（2026-12-12 立体交差・スカイライン v3。v1.1 2026-12-11 スリル要素追加、v1.0 同日全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
+> 版: v1.3（2026-12-12 大ジャンプ／道路ギャップ・PWA・オンラインランキング・ルーム対戦を追加（13〜16章、**未実装**。TASKS Phase 6）。v1.2 同日 立体交差・スカイライン v3、v1.1 2026-12-11 スリル要素追加、v1.0 同日全面改訂） / 対象: Webブラウザ（PC・キーボード主体＋スマホのタッチ操作（3.8）、ゲームパッドは Phase 4 任意）
 > 本書の数値はすべて **初期値**。`src/config/*.ts` に集約し、`?debug=1` の lil-gui パネルから実行時に調整できること。
 > コースの座標・配置データは `src/courses/`（旧 `src/stages/` と同じ「データ」扱い）に置く。
 
@@ -12,6 +12,7 @@
 | v1.0 | **ゲーム性を「高速道路ドリフト・タイムアタック」へ全面転換**。パーキング判定・停車確定・旧ステージを廃止し、スプライン高架コース／ボタン式ドリフト＋3段階ミニターボ／決定論的トラフィック＋ニアミス・ブースト／加速ゲート／チェックポイント差分／ゴースト／スピード演出／プロシージャルSE を新設 |
 | v1.1 | **スリル要素を追加（11章）**: 耐久 HP=2 とクラッシュ／コースジャンプ（空中状態）／コースアウト（危険区間・ジャンプ・ガードレール突破）／低確率の暴走族イベント／ヘアピン（R55〜75）とウォール・ニアピン。新状態 `WRECKED`、`MIN_RADIUS` 60→50 m、ミッドタウン・スカイラインのレイアウトを v2 に変更（8.3, 8.4） |
 | v1.2 | **立体交差とスカイライン v3**: スプラインをタートルの正確な接線による 3 次 Hermite に変更（2.3）。ヘアピンを「同方向 arc の連続」で判定（2.8-9）。2.8-5 を分離（5a）・立体交差（5b）・ガントリー（5c）に分割。スカイラインを 360° JCT ループ（自分の進入路の上を越える）入りの v3 に変更（8.4）。ボットの `AP_GRIP_MARGIN` 0.9→0.8（5.8） |
+| v1.3 | **大ジャンプ・オンライン化（仕様のみ）**: 途切れた高架を飛び越える **ギャップジャンプ**（`JumpDef.kind: 'gap'`、80〜120 m 級、届かなければ `COURSE OUT!`、13章）と midtown v2 / skyline v2 への適用案（13.8）。**PWA**（manifest・アイコン・自作 Service Worker・更新トースト・インストール導線・版表示、14章）。**Firebase**（匿名認証＋Realtime Database）の **オンラインランキング**（コース×モード別、15章）と **4 人ルーム対戦**（シード同期・非権威のすり抜け表示、16章）。前提 6・7 を追加。**同日追記（ユーザー決定）**: midtown / skyline の v2 改版を採用、Firebase は `asia-southeast1`・Spark（RTDB / Auth / ルールのみ）、公開先は **Vercel**、App Check は初期リリース見送り、対戦記録もランキング送信、アイコン仮案で確定、4 桁コード可。16 章に **クイックマッチ（公開ルーム）** を追加（16.15） |
 
 ### 本書で確定した前提（変更したい場合はここを直してから実装する）
 1. ドリフトは **ボタン式（Space / Shift 長押し＋ステア）**。旧仕様の「スリップ角で自動突入」「サイドブレーキで90°旋回」は廃止。
@@ -19,6 +20,8 @@
 3. 一般車は **キネマティック**（`s(t) = s0 + v·t` の時間関数＋接触時の小さな押され量）。プレイヤーに反応して避けたりはしない。暴走族（11.4）も同じく時間関数（蛇行は `d(t)` の正弦）。
 4. タイム比較は **自己ベスト（PB）走行のスプリット** と行う。ゴーストも PB 走行を再生する。
 5. 走行の終わり方は `goal` / `dnf` / `crash`（HP 0）/ `courseOut` の 4 種。`crash` と `courseOut` は **`WRECKED` 状態** に入り、記録は保存せず、`R`／タップで即リトライする（11章）。
+6. **オンライン機能（ランキング・対戦）は任意レイヤー**（v1.3）。Firebase 未設定・オフライン・障害時もソロは完全に動作し、例外をゲームへ漏らさない。`src/physics/` `src/gameplay/` は通信・PWA を一切 import せず、決定論（0.3）は変わらない（15章）。
+7. **対戦は非権威・すり抜け**（v1.3）。各クライアントは自分の車だけを従来どおり計算し、他プレイヤーは受信状態の表示のみ（接触なし）。共有するのは開始時刻とシード（コース・モード・一般車／暴走族）だけ（16章）。
 
 ---
 
@@ -46,6 +49,8 @@
 | デバッグ | lil-gui（`?debug=1`） | 流用＋項目差し替え |
 | 保存 | localStorage | PB・スプリット・ゴースト・設定 |
 | アセット | Kenney City Kit Commercial / Roads（CC0, `public/models/city/`） | 流用＋使用モデル追加 |
+| オンライン（v1.3） | Firebase JS SDK（モジュラー版: app / auth / database）。匿名認証＋Realtime Database | 動的 import の別チャンク（初回ロードに含めない、15.1） |
+| PWA（v1.3） | Web App Manifest ＋ 自作 Service Worker（ビルド時生成の小さな Vite プラグイン） | 実行時の依存追加なし（14章）。アイコン生成のみ devDependency `sharp` |
 
 ### 0.3 共通規約
 - **単位**: 1 unit = 1 m、角度は内部 rad／表示 deg、時間 s、速度 m/s（表示は km/h = ×3.6）。
@@ -127,9 +132,13 @@
 | `FINISH` | タイマー停止。入力を自動走行（Autopilot, 5.8）に切替えて減速。`FINISH!` とタイム・PB差を表示。NEW RECORD 時はスロー演出（6.10） | R / Enter（スキップ） | 1.2 s 後→`RESULT` |
 | `RESULT` | リザルト表示。PB 更新時は保存（5.6）。背後で自動走行を継続 | R:リトライ Enter:次コース G:ゴースト切替 Esc:タイトル(P4) | |
 | `PAUSED`（P4） | READY / PLAYING の上に重ねる（`StateMachine.suspend`。下の状態は exit も再 enter もしない）。timeScale=0、音はミュート、メニュー。タブが非表示になったら自動でポーズ | Esc / P:再開 R:リトライ O:設定 Q:タイトル（タッチは ❚❚ ボタン） | |
+| `ONLINE_MENU`（v1.3） | クイックマッチ／部屋を作る（公開・非公開）／コードで参加（16.2, 16.15） | ↑↓ Enter Esc 数字 | →`LOBBY` / `TITLE` |
+| `LOBBY`（v1.3） | ルームの参加者・設定・READY（16.2） | Space Enter Esc ほか | 開始→`READY`（MP） |
+| `MP_RESULT`（v1.3） | 対戦リザルト・再戦（16.9） | Enter L Esc | →`READY`（再戦）/ `LOBBY` / `TITLE` |
+- v1.3: 対戦中（16章）は `READY` / `PLAYING` / `FINISH` / `WRECKED` をそのまま流用する。ただし `PAUSED`・即リトライ・ゴーストは無効、PLAYING 中の timeScale は 1 固定（16.5）。
 
 ### 1.3 即リトライ（`R`、TITLE / COURSE_SELECT 以外の全状態で受付）
-押下フレーム内で以下をすべて行い、同フレームで `READY` に入る（旧仕様の方式を流用）。
+押下フレーム内で以下をすべて行い、同フレームで `READY` に入る（旧仕様の方式を流用）。**対戦中（v1.3、16章）は受け付けない**（対戦開始時の初期化には同じ手順を「指定シード」で使う、16.4）。
 1. `resetCarState`（コース開始位置 `startS`・`startLane`・向き=ψ(startS)、速度 0）、`prev/pose` も同値に。
 2. `TrackTracker.reset(startS)`、`RunSession.reset()`、`Timing.reset()`。
 3. `Boost.reset()`、`MiniTurbo.reset()`、`NearMiss.reset()`、`Gates.reset()`、`Damage.reset()`（HP=2）、`Airborne.reset()`、`WallPin.reset()`、`run.outcome = 'running'`。
@@ -177,8 +186,9 @@
 | `nearMiss` | `tier: 'near'\|'close'\|'boso', combo, side: -1\|1, carId` | HUD, Audio |
 | `damage`（v1.1） | `hp, amount: 1\|2, cause: 'sedan'\|'van'\|'truck'\|'bosozoku', x, y, z` | HUD, FX(煙・火花), Camera, Audio |
 | `crash`（v1.1） | `cause, side` | TimeFx, HUD, FX, Camera, Audio |
-| `courseOut`（v1.1） | `kind: 'edge'\|'jump'\|'breach', side: -1\|1` | TimeFx, HUD, FX(落下), Camera, Audio |
-| `takeoff` / `land`（v1.1） | `vy` / `sev, clean: boolean` | Camera, FX, Audio, HUD |
+| `courseOut`（v1.1） | `kind: 'edge'\|'jump'\|'breach'\|'gap'（v1.3）, side: -1\|1` | TimeFx, HUD, FX(落下), Camera, Audio |
+| `takeoff` / `land`（v1.1） | `vy` / `sev, clean: boolean, catch?: boolean`（v1.3 エッジキャッチ） | Camera, FX, Audio, HUD |
+| `gap`（v1.3） | `phase: 'approach'\|'takeoff'\|'clear'\|'catch', index, margin?`（clear: 着地 s − gapEnd） | HUD, Camera, Audio |
 | `wallPin`（v1.1） | `phase: 'start'\|'award'\|'fail', tier?: 'near'\|'razor', side, inOut?: 'in'\|'out', len?` | HUD, Audio |
 | `bosozoku`（v1.1） | `phase: 'spawn'\|'spotted', pattern: 'snake'\|'trio'` | HUD, Audio |
 | `contact` | `kind: 'traffic'\|'wall', sev, x, y, z, carId?` | Camera(シェイク), FX(火花), Audio |
@@ -216,6 +226,8 @@ interface JumpDef {                 // ジャンプ台（11.2）。斜路は全�
   angle?: number;                   // 発射角 deg（既定 JUMP_ANGLE）
   drop?: number;                    // 段差: 着地側デッキの下がり量 m（既定 0、≤ JUMP_DROP_MAX）
   fence?: boolean;                  // true = 高欄付き（空中でも壁判定あり＝飛び出さない）。既定 false
+  kind?: 'kicker' | 'gap';          // v1.3。既定 'kicker'（従来）。'gap' = 途切れた高架を飛び越える（13章）
+  gap?: number;                     // v1.3、kind 'gap' のみ: リップから対岸の道路端までの長さ m
 }
 interface HazardDef { sStart: number; sEnd: number; side: 'left' | 'right' }   // ガードレール欠損の危険区間（11.3）
 interface BosozokuDef { sRange: [number, number] }                             // 暴走族と出会う s の範囲（11.4）
@@ -328,6 +340,13 @@ interface CourseDef {
 7. **ジャンプ**（v1.1）: `[s − rampLength − 20, s + JUMP_CLEAR_AFTER (110 m)]` が直線（`abs(kappa) ≤ 1/1000`）。この範囲に extraLanes・危険区間・スタート（`startS ± 50`）が重ならない。ゲートは踏切の `JUMP_GATE_LEAD (40 m)` 以上手前、または着地域の後（`s + JUMP_CLEAR_AFTER` 以降）。`drop ≤ JUMP_DROP_MAX`、lap コースでは `drop = 0`。
 8. **危険区間**（v1.1）: 長さ 40〜120 m、1 コース 2 か所まで。`[sStart − 50, sEnd]` の曲率半径 ≥ 80 m。`[sStart, sEnd]` がカーブ中なら `side` は **アウト側**（右カーブ κ<0 なら `'left'`）。extraLanes・ジャンプ・ゲート・`startS`／`goalS` ±50 m と重ならない。直前のヘアピン終端から 100 m 以上離す。
 9. **ヘアピン**（v1.1、v1.2 で連続 arc 対応）: **同方向の arc の連続（間に直線・逆向き arc を挟まない）を 1 つのカーブ**とみなし、その最小 R ≤ `HAIRPIN_MAX_RADIUS` かつ合計角 `abs ≥ HAIRPIN_MIN_ANGLE` ならヘアピン（`findHairpins`。例: スカイラインの 360° ループ = R65→70→80→85 の右 90°×4）。ヘアピンは最小 R ≥ `HAIRPIN_MIN_DATA_RADIUS (55 m)`、直前 `HAIRPIN_LEAD (100 m)` の PathSeg が直線または R ≥ 150 の緩いカーブ（減速区間が見通せる。lap は末尾から巡回して数える）。
+10. **ギャップジャンプ**（v1.3、13章。`kind: 'gap'` には 7 の代わりにこちらを適用）:
+    - (a) 長さ: `GAP_MIN (25 m) ≤ gap ≤ min(GAP_MAX (60 m), flight(GAP_DESIGN_SPEED).distance − GAP_LAND_MARGIN)`（既定形状では ≤ 53.8 m。44 m/s = 158 km/h で対岸に 10 m 以上の余裕）。
+    - (b) `[s − rampLength − 20, s + GAP_CLEAR_AFTER (150 m)]` が直線（`abs(kappa) ≤ 1/1000`）。
+    - (c) `fence` は false（true はエラー）、`drop ≤ JUMP_DROP_MAX`。**lap でも drop 可**（着地デッキの下がり区間 `[gapEnd, gapEnd + GAP_LAND_FLAT + drop / JUMP_DROP_RECOVER_GRADE]` が CP・ゴール（lap は s = 0）・他のジャンプに重ならないこと）。
+    - (d) `[s − rampLength, gapEnd + 20]` に CP・ゴール・スタート・ゲート・extraLanes・危険区間を置かない（ゲートは 7 と同じく踏切の `JUMP_GATE_LEAD` 以上手前も満たす）。
+    - (e) 一般車の閉鎖窓 `[s − GAP_TRAFFIC_BEFORE, gapEnd + GAP_TRAFFIC_AFTER]`（13.5）が `startS ± 50` と暴走族の `sRange` に重ならない。
+    - (f) ボットの踏切速度での着地余裕 ≥ `GAP_BOT_MARGIN`（E2E で検証、13.6）。
 
 ### 2.9 ガードレール判定と応答（`physics/WallCollision.ts`）
 ```
@@ -837,6 +856,7 @@ steer = clamp(ff + AP_K_PSI·(ψ_rel − ψdes), −1, 1);  drift = false
 | `AP_BOSO_EXTRA` | 40 m（v1.1。暴走族の帯を占有とみなす前方距離 = `AP_AVOID_DIST` ＋ これ） |
 | `AP_HAZARD_LEAD` | 150 m（v1.1。危険区間のこの手前から危険側の最外車線を使わない） |
 - v1.1: ヘアピンは上の曲率先読みでそのまま減速する（R60 で vT ≈ 27.7 m/s、R65 で ≈ 28.8 m/s）。ジャンプ踏切の `AP_JUMP_ALIGN_DIST (60 m)` 手前からは車線変更を禁止し `ψdes = 0`（真っすぐ踏み切る）。空中は入力が効かないので出力は不問。危険区間は `AP_HAZARD_LEAD` 手前から危険側の最外車線を「占有」とみなして避ける（外側車線のままシケインに入ると 1〜3 m 膨らむため）。暴走族の帯・危険車線の上からの退避は、前方 `AP_AVOID_DIST` 以上空いた車線にだけ移り（隣が帯なら 1 車線越え）、無ければ車線を保って追従する（遅い車線への急な割り込みで追突しない）。ボットはウォール・ニアピンや暴走族のニアミスを狙わない（安全側）。E2E の合格条件に「ダメージ 0・コースアウト 0」を加える（10.5）。
+- v1.3（ギャップ、13.6）: リップの `AP_GAP_RUNUP (250 m)` 手前からは `vT = AP_CRUISE`（FINISH / RESULT / デモの 18 m/s 巡航も上書き）、`AP_GAP_ALIGN_DIST (120 m)` 手前から車線変更・退避を禁止して `ψdes = 0`。閉鎖窓（13.5）には一般車がいないので追従で失速しない。
 
 ---
 
@@ -984,6 +1004,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆360° ループ＆ジャンプ） | sprint | 4 | 2999 m | 2755 m（30→2785） | 60〜72 s（暫定） | Phase 4 |
 - 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。弧長差 550 m 以上の区間同士の最小水平距離は bayside v2 ≈ 298 m、midtown v2 ≈ 132 m（2 つのヘアピンの往復路）、skyline v3 ≈ 102 m（ループと後続シケイン）で、いずれも 2.8-5a（≥ 100 m）を満たす。立体交差は skyline のループ終盤が自分の進入路（s ≈ 1500）の上を中心線の y 差 ≈ 13 m で越える 1 か所（2.8-5b）。
 - v1.1 の新要素の配置: midtown = ヘアピン ×2・シケイン・高欄付きジャンプ ×1・危険区間 ×1、skyline = JCT ヘアピン ×1・360° JCT ループ（2.8-9 上はヘアピン扱い）・シケイン・段差ジャンプ（高欄なし、ゲート直後）×1・危険区間 ×1。bayside は形状を変えず（PB 維持）、耐久・突破・ニアピン・暴走族のみ適用（任意の v3 調整案は 8.2 末尾）。
+- **v1.3（13.8、採用決定・未実装）**: midtown を v2（半周の #9 を 40→90 m、L 1862.8 m、高欄付きキッカー → ギャップ 40 m）、skyline を v2（パス不変、段差ジャンプ → ギャップ 50 m）に改版する。下の 8.3 / 8.4 は実装済みの現行データ。
 
 ### 8.2 ベイサイド・ハイウェイ（入門）
 - 狙い: R90〜125 の中速コーナー（90〜135°）と切り返しの S 字 2 か所でドリフトとミニターボを覚える。主要コーナーはすべて全開グリップの限界半径（50² / GRIP_LAT_ACCEL ≈ 156 m）より小さく、**グリップ全開ではアウトの壁に膨らみ、タイトドリフト（DRIFT_ALAT_TIGHT 26 m/s²）＋ MT でインを抜けると速い**曲率バランス。中盤の 135° 右で Lv3 を狙える。合流部で幅を使ったすり抜けを体験。
@@ -1215,8 +1236,10 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   最高速 241 km/h ／ ドリフト 7 回 ／ ミニターボ 青2・橙3・紫1
   ニアミス 9（最大コンボ ×4）／ ゲート 3/3 ／ 接触 一般車 1・壁 2
   ジャンプ 1（NICE LANDING 1）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1
-  [R] リトライ   [Enter] 次のコース   [G] ゴースト ON/OFF   [Esc] タイトル
+  ONLINE  #23 / 自己ベスト更新!                         ← v1.3（15.7）
+  [R] リトライ   [Enter] 次のコース   [G] ゴースト ON/OFF   [L] ランキング   [Esc] タイトル
 ```
+- v1.3: ジャンプ行はギャップがあるコースで `ジャンプ n（NICE LANDING n・GAP n・最長 97 m）`（13.7）。`ONLINE` 行と `[L]` はオンライン有効時のみ（15.7）。
 - コース名の右にモードバッジ（12 章）。NEW RECORD・PB差・スプリット差・メダル・理論ベストはすべて走行中モードの記録と照合する。
 - Phase 1 の MVP はタイム・PB差（メモリ内）・`[R]/[Enter]` のみ。スプリット表は Phase 2、メダル・理論ベスト・統計は Phase 4。
 
@@ -1242,6 +1265,11 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?bosozoku=1` / `?bosozoku=0` | 暴走族を確定出現 / 無効（省略時は抽選 `BOSO_CHANCE`、11.4）。`?bosozoku=snake` / `?bosozoku=trio` でパターンも固定して確定出現 |
 | `?mode=timeattack` / `?mode=survival` | ゲームモードを指定（12 章。その起動中のみ、保存しない。省略時は最後に選んだモード、初回は `survival`） |
 | `?nodamage=1` | ダメージ・クラッシュ無効（演出確認・コース走り込み用。コースアウトは有効）。モードとは独立したデバッグフラグで、記録は現在モードに保存される |
+| `?jumpgap=S&gap=L`（v1.3） | `?debug=1` 時のみ。s = S に長さ L（既定 45 m）のギャップジャンプを仮追加（13章の確認用。コースデータは変更しない） |
+| `?online=0` / `?online=mock`（v1.3） | オンライン機能を無効 / Firebase なしのメモリ内バックエンドで UI を動かす（15.2）。`&mockbots=N`（1〜3）で対戦のボット参加者、`&mockrooms=N` `&mockjoin=N` でクイックマッチの確認（16.13, 16.15） |
+| `?room=NNNN`（v1.3） | 起動後にルーム NNNN への参加を試みる（16.2。共有 URL） |
+| `?sw=0`（v1.3） | Service Worker を登録せず、登録済みなら解除してキャッシュを削除（14.5） |
+- v1.3: ランキング対象外になるパラメータは 15.6。lil-gui に「ギャップ」グループ（13.4 の `GAP`）と「オンライン / 対戦」表示（RTT・時計ずれ・受信 Hz、16.13）を追加。
 - lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ / 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン（v1.1）。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`ダメージ無効`、`コースアウト無効`、`暴走族を今すぐ出す`（同じシードで確定出現に再抽選し、先頭車を現在の sU + 300 m に置いて再生成。そのランのみ、リトライで元に戻る）、`TUNING を JSON 出力`。デバッグ表示に HP・`h`・`vy`・ニアピン状態・暴走族の有無とパターンを追加。
 
 ---
@@ -1281,12 +1309,24 @@ src/
 ├─ ui/          Hud.ts  Popups.ts  ResultScreen.ts  format.ts  styles.css
 │               (P4) TitleScreen.ts  CourseSelect.ts  PauseMenu.ts
 ├─ save/        SaveStore.ts
+├─ online/      （v1.3、Three 非依存）OnlineService.ts  PlayerName.ts
+│  ├─ backend/  Backend.ts  NullBackend.ts  MemoryBackend.ts  FirebaseBackend.ts（firebase を import する唯一のファイル）
+│  ├─ ranking/  boardKey.ts  eligibility.ts  validate.ts  submitQueue.ts  Ranking.ts
+│  └─ mp/       Room.ts  RoomCode.ts  StateCodec.ts  RemoteInterpolator.ts  RaceClock.ts  Standings.ts  MpSession.ts  QuickMatch.ts  LobbyIndex.ts
+├─ pwa/         （v1.3）version.ts  registerSW.ts  install.ts  UpdateFlow.ts
 └─ debug/       DebugPanel.ts
+（v1.3 の追加）config/ online.ts  mp.ts  pwa.ts ／ states/ OnlineMenuState.ts  LobbyState.ts  MpResultState.ts
+              ui/ RankingPanel.ts  NameDialog.ts  OnlineMenu.ts  LobbyScreen.ts  MpHud.ts  MpResultScreen.ts  InstallGuide.ts  UpdateToast.ts
+              render/ RemoteCarView.ts  NameTags.ts
+              ルート: public/manifest.webmanifest  public/icons/*  tools/vite-plugin-sw.ts  scripts/gen-icons.mjs
+                      scripts/gen-online-config.mjs  database.rules.json  firebase.json（database のみ）  vercel.json  .env.example
 tests/
    math2d  collision  carPhysics  drift  wallCollision  catmullRom  pathBuilder  track  tracker  courses
    miniTurbo  boost  traffic  trafficSim  trafficCollision  nearMiss  gates  timing  ghost  saveStore
    autopilot  highwayCityLayout  e2e.bayside  e2e.midtown  e2e.skyline  determinism
    damage  wreck  jumpProfile  airborne  courseOut  wallPin  bosozoku（v1.1）  stacking（v1.2）
+   gapJump  precache  updateFlow  installMode  version  playerName  ranking  submitQueue  onlineService
+   roomCode  stateCodec  remoteInterp  raceClock  standings  room  quickMatch  lobbyIndex  e2e.multiplayer（v1.3）
 ```
 
 ### 10.2 主要インターフェース
@@ -1361,6 +1401,7 @@ function rollBosozoku(course: CourseDef, track: Track, seed: number, mode: 'auto
 
 ### 10.3 依存の向き
 `states → (gameplay, physics, render, camera, audio, ui, save)`。`physics` は他モジュールに依存しない。`gameplay` は `physics` と `config` のみ。`courses` は型だけを `physics/track`・`gameplay` から参照。`render / audio / ui / camera` は `EventBus` を購読し、ゲーム状態は読み取り専用で参照する。
+- v1.3: `online` は `config`・`courses`（コース情報）と `gameplay` / `physics` の **型と純粋関数** だけを参照する（`StateCodec` は `Track` を使わない、補間は s・d のまま）。`physics` / `gameplay` は `online` / `pwa` を参照しない。`states` が `online` を呼び、`render` / `ui` は `online` の結果を読むだけ。`pwa` は `main.ts` と `ui` からのみ使う。
 
 ### 10.4 非機能要件
 - 60 fps（ミドル帯ノートPC内蔵GPU、1920×1080、`devicePixelRatio` 上限 2。モバイルは上限 1.5、3.8）。目安: draw calls ≤ 250、三角形 ≤ 1.2M（チャンクカリング後）。
@@ -1368,12 +1409,14 @@ function rollBosozoku(course: CourseDef, track: Track, seed: number, mode: 'auto
 - コース切替時のビルド < 300 ms（キャッシュ後 0 ms）。都市モデルのベイクが数百 ms かかるため、TITLE / COURSE_SELECT / RESULT 中に未ビルドのコースを `PREWARM_DELAY (1 s)` ごとに 1 コースずつ先にビルドしておく（走行中はしない）。
 - フォグカリング（`render/builders/FogCull.ts`）: 都市チャンクの外接球が「ビュー深度 − 半径 > fogFar」なら非表示（フォグ色＝空の地平色に完全に溶けている部分なので見た目は不変）。
 - 即リトライはフレーム落ちなし（リセットは O(一般車数) の値の書き換えのみ、アロケーションなし）。
+- v1.3: Firebase SDK は動的 import の別チャンク（目安 ≤ 120 KB gzip）で、上の初回バンドル予算に含めない。Service Worker のプリキャッシュは dist 全体（約 6 MB、GLB 込み）。対戦中もリモート 3 台・ネームタグ込みで draw calls ≤ 250・60 fps を維持する（16.7）。オンライン処理は固定ステップ内で await・アロケーションしない（送信フレームはモジュールスコープのオブジェクトを再利用）。
 
 ### 10.5 テスト方針
 - 純粋ロジック（physics / gameplay / track / HighwayCityLayout / SaveStore）は単体テスト必須。
 - E2E（Node 上で固定ステップを回す）: Autopilot ボットで各コースを完走できること、時間が想定範囲内であること、同一入力で 2 回走らせて全状態が一致すること（決定論）。
 - v1.1: E2E は「ダメージ 0・コースアウト 0・`outcome === 'goal'`」も確認する。暴走族は `RaceSimOptions.bosozoku`（既定 `'off'`＝既存テストの結果を変えない）で `'on'` を指定したケースを各コース 3 シード以上追加。決定論テストは暴走族 ON・ジャンプありのコースでも 2 回一致を確認する。クラッシュ・コースアウトは入力列を与えた単体テストで再現する（11.7）。
 - 描画・音は手動確認（`npm run dev`、`?debug=1`）。各タスクの完了条件に確認手順を書く。
+- v1.3: 既存テスト（423 件）は Firebase 設定なしでそのまま通ること（Vitest では `VITE_FIREBASE_*` が無く、オンラインは自動で無効）。オンラインのロジックは `MemoryBackend` を注入した単体テストで検証し、実 Firebase・Service Worker・実機は手動確認（13.9 / 14.9 / 15.10 / 16.14）。ギャップ適用で midtown / skyline のコースデータが変わる場合、その E2E の期待値（タイム帯）は 13.6 の合格条件に置き換えて更新する。
 
 ---
 
@@ -1657,3 +1700,747 @@ PLAYING ──HP 0──────────▶ WRECKED(crash) ──(R / En
 - 記録（PB・CP スプリット・理論ベスト・ゴースト・メダル・プレイ回数）はコース × モードごとに独立（5.6）。HUD の PB・ゴースト・ゴースト差、FINISH / リザルトの NEW RECORD・PB 差は現在モードの記録と照合する。
 - UI: コース選択上部のモードタブ（9.5）、HUD のモードバッジ（9.2）、リザルトのモードバッジ（9.4）。
 - テスト: `gameMode.test.ts`（`?mode=` パース、TIME ATTACK でトラックに突っ込んでも HP・ダメージ 0 で走行継続、SURVIVAL はクラッシュ、モード切替が次ステップから有効、TIME ATTACK でもコースアウト有効）、`saveStore.test.ts`（モード別の独立保存・ゴースト、最後のモード、v1 → v2 移行とストレージ失敗時の継続、壊れた v2 records）。
+
+---
+
+## 13. 大ジャンプと道路ギャップ（v1.3：道路から道路へ飛ぶ）
+
+既存設計を崩さないための共通ルール:
+- 11.2 のジャンプモデル（平面物理＋空中高さ `h` の 1 次元積分、`JUMP_GRAVITY` 18 m/s²）をそのまま使い、**新しい物理は足さない**。変えるのはジャンプ台の形状と「ギャップの上では着地できない」判定だけ。
+- 既定の `kind: 'kicker'`（従来）は数値・挙動とも不変 → bayside と既存の jumpProfile / airborne / E2E テストの結果は変わらない。
+- 判定は `physics/track/JumpProfile.ts`・`gameplay/Airborne.ts`・`gameplay/CourseOut.ts`・`gameplay/Traffic.ts`（閉鎖窓）の純粋 TS。数値は `config/jump.ts` の新グループ `GAP`（lil-gui「ギャップ」）。
+
+### 13.1 データと区間
+- `JumpDef` に `kind: 'gap'` と `gap`（m）を追加（2.1）。gap 型の既定値: `rampLength 40 m`、`lipHeight 1.5 m`、`angle 14°`、`drop 2.0 m`、`fence` は常に false（true は 2.8-10 でエラー）。個別指定は従来どおり上書き可。
+- 区間（lip = `s`、`gapEnd = s + gap`）:
+
+| 区間 | 範囲 | 内容 |
+|---|---|---|
+| 斜路 | `[s − rampLength, s]` | 従来の斜路（全幅、見た目の高さ 0 → lipHeight、勾配 3.75%） |
+| **ギャップ** | `(s, gapEnd)` | **路面・欄干・橋脚なし**。着地不可 |
+| 着地デッキ | `[gapEnd, gapEnd + GAP_LAND_FLAT]` | `−drop` 下がった平坦な路面（対岸の道路） |
+| 復帰 | その後 `drop / JUMP_DROP_RECOVER_GRADE` m | 線形に 0 へ戻る（11.2 の段差と同じ） |
+
+- `JumpProfile` の追加 API: `gapAt(s): number`（ギャップ内ならジャンプ index、外なら −1）、`gapEndCrossed(sUPrev, sU): number`（対岸の端の掃引判定）、`deckOffset(s)` は gap 型では着地デッキ側の −drop（ギャップ内は `gapAt` で区別し、着地判定に使わない）、`gapSpec(i)`（vMin・vRec・閉鎖窓を含む）。既存の `flight(spec, vT)` をそのまま使う（drop 込み）。
+
+### 13.2 飛距離（gap 既定値・g 18・drop 2.0。空気抵抗なし。`AIR_DRAG` 込みでは −1〜3%）
+
+| 踏切速度 | km/h | 最高点 h | 滞空 | 飛距離（リップ→着地） |
+|---|---|---|---|---|
+| 36 m/s | 130 | 3.6 m | 1.27 s | 46 m |
+| 40 m/s | 144 | 4.1 m | 1.36 s | 54 m |
+| 44 m/s（設計速度） | 158 | 4.6 m | 1.45 s | 64 m |
+| 48 m/s（ボット巡航） | 173 | 5.2 m | 1.54 s | 74 m |
+| 50 m/s（全開巡航） | 180 | 5.6 m | 1.59 s | 79 m |
+| 56 m/s | 202 | 6.6 m | 1.73 s | 97 m |
+| 62 m/s | 223 | 7.8 m | 1.87 s | 116 m |
+| 64 m/s（ゲート直後） | 230 | 8.2 m | 1.92 s | 123 m |
+
+- 式は 11.2 と同じ: `vy = vT·sin(angle)`、`t = (vy + sqrt(vy² + 2g·(lipHeight + drop))) / g`、`dist = vT·t`、最高点 `lipHeight + vy²/(2g)`（水平速度は vT のまま）。
+- 全開巡航で約 80 m、ブースト・ゲート直後で 100〜120 m 級。従来キッカー（46 m/s で 53 m・1.15 s）より滞空が 0.4〜0.8 s 長い。
+- **最低速度 `vMin`**: `flight(vMin).distance = gap`。**推奨速度 `vRec`**: `flight(vRec).distance = gap + GAP_LAND_MARGIN`。二分法で解き、表示は 5 km/h 単位に切り上げ（gap 40 m → vRec 38.0 m/s ≈ 140 km/h、50 m → 42.4 m/s ≈ 155 km/h）。
+
+### 13.3 判定（1.4 ステップ 5・6・7 の拡張）
+```
+踏切（地上で lipCrossed、gap 型）:
+  vT = v·t(s)
+  airborne = true; h = lipHeight; vy = vT ≥ JUMP_MIN_SPEED ? vT·sin(angle) : 0     // 低速でも必ず空中へ（＝落ちる）
+  takeoff(vy)、gap(phase:'takeoff') 発行
+地上のままギャップに入った（gapAt(s) ≥ 0 かつ !airborne。対岸から後退して戻る等）:
+  airborne = true; h = 対岸側から入ったなら −drop、それ以外は 0; vy = 0
+空中かつ gapAt(s) ≥ 0（ギャップの真上）:
+  壁判定なし（欄干がない）。中心 d が壁線（wallLeft / wallRight。着地デッキと同じ幅）の外 → courseOut('gap', side)
+  h < −drop − GAP_EDGE_CATCH → courseOut('gap', side = sign(d)、0 なら +1)              // 対岸の路面より下＝届かない
+対岸の端を通過（空中、gapEndCrossed(sU_prev, sU) ≥ 0）:
+  m = h（ステップ内で線形補間した通過時点の値）+ drop                                   // 着地デッキ面からの高さ
+  m ≥ 0                   : そのまま飛行。以降は 11.2 の空中・着地（着地面 = 着地デッキ）。着地時に gap(phase:'clear', margin = 着地 s − gapEnd)
+  −GAP_EDGE_CATCH ≤ m < 0 : エッジキャッチ。その場で着地（clean = false 強制、v ×= 1 − GAP_CATCH_LOSS、gripBlend = 0）、
+                            land(sev, clean:false, catch:true)、gap(phase:'catch')
+courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTime = t → WRECKED（記録は保存しない）
+```
+- 着地デッキに着く前の空中で `h − deckOffset > PARAPET_CLEAR` の間は、11.3 の `jump`（高欄越え）と同じく壁なし。gap 型は fence なしなので、斜めに飛び出せば対岸の欄干の外へ落ちる。
+- **斜め飛び出しの目安**（空中は速度ベクトルの向き不変、ステアは姿勢 θ しか直せない、11.2）: 62 m/s・滞空 1.87 s で、進行方向とコースのずれ 1° → 横 2.0 m、2° → 4.0 m、3° → 6.1 m。3 車線の外側車線（d = ±3.6 m）から 2° ずれると壁線 6.8 m を越える。
+- **非計測**（タイトルのデモ・FINISH・RESULT の背景走行）では 11.3 と同様にコースアウトしない。`courseOut('gap')` 相当になったら **静かにリスポーン**: `gapEnd + GAP_RESPAWN_AFTER` の現在車線中心へ、速度 30 m/s・向き ψ で置き直す（バナー・SE・記録なし）。ボットは 13.6 により通常これを使わない。
+- 一般車・暴走族はギャップに入らない（13.5）。ゴーストは位置記録なのでそのまま飛ぶ（5.5）。ゲート・ニアミス・ウォール・ニアピン・CP / ゴールの空中の扱いは 11.2 の表のまま。
+- 統計（5.2 追加）: `run.gapClears`（clear + catch の回数）、`run.maxJumpDist`（全ジャンプの最長飛距離）。
+
+### 13.4 パラメータ（`config/jump.ts` の `GAP`）
+
+| パラメータ | 値 |
+|---|---|
+| `GAP_RAMP_LENGTH` / `GAP_LIP_HEIGHT` / `GAP_ANGLE` / `GAP_DROP` | 40 m / 1.5 m / 14° / 2.0 m |
+| `GAP_MIN` / `GAP_MAX` | 25 m / 60 m |
+| `GAP_DESIGN_SPEED` / `GAP_LAND_MARGIN` | 44 m/s / 10 m（2.8-10） |
+| `GAP_LAND_FLAT` | 120 m（着地デッキの平坦部、gapEnd から） |
+| `GAP_CLEAR_AFTER` | 150 m（リップから。64 m/s の着地 123 m ＋余裕） |
+| `GAP_EDGE_CATCH` / `GAP_CATCH_LOSS` | 0.6 m / 0.25 |
+| `GAP_RESPAWN_AFTER` | 30 m（非計測時のリスポーン位置） |
+| `GAP_TRAFFIC_BEFORE` / `GAP_TRAFFIC_AFTER` | 200 m / 150 m（13.5） |
+| `GAP_WARN_AT` | [400, 200] m（看板・HUD 予告） |
+| `GAP_CAM_PULLBACK` / `GAP_CAM_RISE` / `GAP_CAM_FOV` | 2.5 m / 1.2 m / +5° |
+| `GAP_BOT_MARGIN` | 10 m（13.6） |
+
+### 13.5 一般車・暴走族の閉鎖区間
+- 意味づけ: 「高架の一部が未完成で本線は通行止め。一般車は手前の出口で降り、先の入口から合流する」。
+- 判定: `TrafficSim` は各車の `s_j(t)` が **閉鎖窓** `[lip − GAP_TRAFFIC_BEFORE, gapEnd + GAP_TRAFFIC_AFTER]` 内にある間、その車を **非アクティブ** にする（`nearby()` / `boxes()` に出さない＝接触・ニアミス・ボット回避の対象外、描画しない）。時間関数・車線変更スケジュール・押され量の積分は変えないので **決定論は不変**、ギャップの無いコースでは全状態が従来と一致する。
+- 暴走族も同じ窓で非アクティブ。会合範囲 `sRange` は窓と重ねない（2.8-10 (e)）。
+- 見た目: 窓の入口に左側の出口ランプ、出口に右側の入口ランプ（装飾・衝突なし。8.5 の合流ランプと同じ作り）、入口に頭上看板 `本線通行止め / EXIT ONLY`。窓の端で 0.3 s かけてスケール 1→0 / 0→1（見た目のみ）。
+- スタート安全域・全車線封鎖の検証（4.2）は窓を考慮しない（窓内は空くだけなので安全側）。
+
+### 13.6 ボット（Autopilot）と検証ルール
+- `AP_GAP_RUNUP (250 m)`: リップの手前 250 m からは `vT = AP_CRUISE`（非計測の 18 m/s 巡航も上書き）。曲率先読みは有効のまま（2.8-10 (b) で踏切前後は直線）。
+- `AP_GAP_ALIGN_DIST (120 m)`: 手前 120 m から車線変更・危険車線／暴走族の帯からの退避を禁止し `ψdes = 0`（キッカーの `AP_JUMP_ALIGN_DIST` 60 m をギャップでは延長）。
+- 閉鎖窓に一般車はいないので、窓の入口で 18 m/s まで追従減速していても、窓に入れば全開で踏切までに ≥ 45 m/s へ届く（ENGINE_ACCEL 20 m/s²）。
+- **E2E の合格条件**（10.5 に追加）: ギャップのある全コースで、既定シード＋ランダム 10 シード × 暴走族 off / on の全走で `outcome === 'goal'`・ダメージ 0・コースアウト 0、**各ギャップの着地余裕 `landS − gapEnd ≥ GAP_BOT_MARGIN (10 m)`**、踏切時の `abs(τ) ≤ 1°`。lap（midtown）は RESULT 背景走行（18 m/s 巡航）で 2 周、リスポーンなしで越えること。
+- **データ作成ルール**: ボットの踏切速度の実測値 `v_bot`（≈ AP_CRUISE 48 m/s → 74 m）に対し `flight(v_bot).distance ≥ gap + GAP_BOT_MARGIN + 5 m`。満たさなければ gap を縮める（見せ場よりボット完走を優先）。
+
+### 13.7 描画・演出（`JumpRampView` 拡張、`HighwayDeck`、`HighwayProps`）
+- **デッキ**: `HighwayDeck` は `(lip, gapEnd)` のリングを生成しない（路面・区画線・パラペット・レール・デッキ側面なし。帯 ringRuns はリップと gapEnd で分割）。両端に **断面キャップ**（デッキ厚 1.4 m のコンクリート断面、端面に鉄筋の暗い点列テクスチャ）。ギャップ内には橋脚・街灯・矢印板を置かず、両端の直下に幅 = デッキ幅の太い橋台を立てる（`StackedLayout` の橋脚スキップと同じ仕組み）。
+- **踏切側**: 斜路の黄黒シェブロン＋白リップライン（従来）に加え、リップ手前 6 m に黄黒ゼブラ帯、両側の欄干の端に赤い回転灯（2 Hz、加算スプライト）。
+- **着地側**: 端面に黄黒縞（`cautionStripeTexture` 流用）、端から 30 m の路面に **着地誘導ライト**（全幅に 1.5 m 間隔の緑 LED 列を 5 m ごと、手前→奥へ 6 Hz で流れる点灯）とペイント `LANDING ▲`、着地帯（vRec〜64 m/s の着地点）を緑の帯で表示（従来の着地帯と同型）。
+- **予告**: リップの 400 / 200 m 手前に頭上看板（アンバー地）`GAP 50m ／ MIN 155 km/h`（vRec）と路面ペイント `GAP`。
+- **ギャップの下**: 地上の側道が見える（任意で工事用の柵・コーンを既存 Kenney モデルで配置）。ギャップ越しに地上と対岸の道路がはっきり見えること。
+- 描画コスト: +6 draw calls 以内（キャップ・橋台・ゼブラ／縞・誘導ライト・回転灯・看板をそれぞれ 1 バッチ）。
+- **HUD**（9.2 追加）: `GAP_WARN_AT[0]` から踏切まで、速度計の外周に推奨速度マーカー。`v ≥ vRec` 緑 / `v ≥ vMin` 橙 / 未満 赤で外周が光る。予告開始時に中央上へ `GAP 50m AHEAD` を 2 s（`gap(phase:'approach')`）。
+- **ポップアップ**（9.3 追加）: `GAP CLEAR! +23m`（シアン、着地余裕つき）、`EDGE CATCH!`（橙）。clean 着地の `NICE LANDING!` は従来どおり併発する。
+- **カメラ**: gap の踏切で追従距離 +`GAP_CAM_PULLBACK`・高さ +`GAP_CAM_RISE`・FOV +`GAP_CAM_FOV` へ 0.3 s で移り、着地で 0.4 s かけて戻す（`JUMP_CAM_Y_RATE` の浮遊感は従来どおり）。スローモーションは使わない（対戦の時計と整合させるため、16.5）。
+- **音**: 滞空 0.8 s 以降は風切りループを強め、着地音は sev に応じて重く。失敗は落下の風音＋遠い衝突音。
+- **落下**（`courseOut('gap')`）: 11.3 の落下演出を流用（外向きロールなし、ノーズダウン 60°/s、地上で砂煙）。カメラはギャップの手前の端で停止して見下ろす。
+- **リザルト**（9.4）: ジャンプ行を `ジャンプ n（NICE LANDING n・GAP n・最長 97 m）`。
+
+### 13.8 既存コースへの適用（v1.3。**採用決定**（2026-12-12）: `version` を 2 に上げ、PB・ゴーストを破棄＝5.6）
+**ミッドタウン・ループ v2（中級）**
+- パス: 半周の #9 straight を **40 → 90 m**（点対称の半周 ×2 なので閉合は自動、半周の累積ヨーは −180° のまま）。半周 931.4 m、**L = 1862.8 m**（+100 m、ボットで約 +2 s）。後半の S/F 直線は前半 #9（841.4〜931.4）＋後半 #1（931.4〜1091.4）の 250 m。2.8-5a の分離は直線を伸ばすだけなので悪化しない（courses テストで確認）。
+- `jumps`: `{ s: 940, kind: 'gap', gap: 40 }`（高欄付きキッカー s 930 を置換）。斜路 900〜940、ギャップ 940〜980、着地デッキ −2.0 m、`s + GAP_CLEAR_AFTER = 1090 ≤ 1091.4`（シケイン手前）。vMin ≈ 121 km/h、vRec 140 km/h。ボット 48 m/s で着地 1014（余裕 34 m）。
+- 後半の s が +50: `checkpoints [600, 1250]`、`gates` `{ s:300, lane:1 }` `{ s:590, lane:2 }` `{ s:1232, lane:0 }` `{ s:1520, lane:2 }`、`hazards` は前半のまま `{ sStart:760, sEnd:840, side:'left' }`、閉鎖窓 740〜1130、`bosozoku.sRange` は窓を避けて `[150, 700]`。
+- 2.8-7 の「lap では drop = 0」は gap 型に限り解除（2.8-10 (c)。着地デッキの下がり区間 980〜1140 に CP・ゴール・他ジャンプなし）。
+- `version 2`。medals は暫定で各 +2 s（gold 47.00 / silver 51.00 / bronze 58.00）→ TASKS 6-8 の実測で確定。
+**スカイライン・ジャンクション v2（上級）**
+- パスは不変（L 2998.6 m）。`jumps`: `{ s: 2700, kind: 'gap', gap: 50 }`（段差ジャンプ s 2685 / drop 1.5 を置換）。斜路 2660〜2700、ギャップ 2700〜2750、ゴール 2785 は対岸の 35 m 先。G6（s 2595）は斜路の 65 m 手前。ゲート直後の 64 m/s なら **ゴールラインを空中で通過** して 2823 に着地（空中通過でもゴール有効、11.2）。vMin ≈ 137 km/h、vRec 155 km/h。ボット 48 m/s で着地 2774（余裕 24 m）。
+- 閉鎖窓 2500〜2900（最終右コーナーの立ち上がりから一般車が消える）。`bosozoku.sRange [600, 2400]`・`hazards` はそのまま。
+- `version 2`。medals は据え置き（パス不変）→ 6-8 の実測で確認。
+**ベイサイド**: 変更なし（TASKS 5-17 の判断どおり、入門コースにはジャンプを入れない）。
+
+### 13.9 テスト（Vitest）
+
+| テスト | 主な確認内容 |
+|---|---|
+| `jumpProfile.test.ts` 追加 | gap 既定値の補完、`gapAt` の区間（端点の開閉）、`gapEndCrossed` の掃引（75 m/s でも取りこぼさない、lap の L 跨ぎ）、着地デッキの deckOffset、vMin / vRec の算出 |
+| `gapJump.test.ts`（新規） | 13.2 の表 ±3%（AIR_DRAG 込み）、48 m/s で gap 40 を越える・30 m/s で `courseOut('gap')`、エッジキャッチ（m = −0.3 → catch・速度 ×0.75）、斜め 3° で側方へ `courseOut('gap')`、低速でリップから落ちる、後退で対岸から落ちる、非計測ではリスポーン、kicker の既存ケースは不変 |
+| `trafficSim.test.ts` 追加 | 閉鎖窓内の車・暴走族が `nearby` / `boxes` に出ない、窓の外では従来と同一、ギャップ無しコースで全状態一致 |
+| `courses.test.ts` 追加（2.8-10） | 違反データ（gap 長すぎ・短すぎ、曲線上、fence:true、CP / ゲートがギャップ近傍、暴走族 sRange が窓と重なる）で落ちる |
+| `autopilot.test.ts` 追加 | 250 m 手前から AP_CRUISE（非計測でも）、120 m 手前から車線変更なし |
+| E2E（midtown / skyline）・決定論 | 13.6 の合格条件、ギャップ・暴走族 on で同一入力 2 回が完全一致 |
+
+---
+
+## 14. アプリインストール対応（PWA、v1.3）
+
+### 14.1 目標と方針
+- PC（Chrome / Edge）・Android（Chrome）・iOS / iPadOS（Safari 16.4 以降）でホーム画面／デスクトップにインストールし、アドレスバーなしの `standalone`・横画面で遊べる。
+- 2 回目以降の起動は **オフラインでもソロ全機能**（3 コース・両モード・PB・ゴースト・設定）が動く。オンライン機能はオフライン時に 15.3 のとおり安全に無効化される。
+- 実行時の依存は追加しない: manifest は静的ファイル、Service Worker（SW）はビルド時に自作の小さな Vite プラグインで生成する。アイコン生成だけ devDependency `sharp`（生成物はコミットし、ビルドでは実行しない）。
+- 公開先は **Vercel**（GitHub 連携・HTTPS 標準、14.10）。SW は HTTPS 必須。`base: './'`（vite.config.ts）のままサブパス配信にも対応する。Firebase は RTDB・Auth・ルール管理だけに使い、Firebase Hosting は使わない。
+
+### 14.2 ファイル
+```
+public/manifest.webmanifest
+public/icons/  icon.svg（マスター）  icon-192.png  icon-512.png  icon-maskable-512.png  apple-touch-icon.png（180）  favicon-32.png
+tools/vite-plugin-sw.ts     // vite.config.ts から使う（apply: 'build'）。dist の一覧から dist/sw.js を生成
+scripts/gen-icons.mjs       // npm run icons（SVG → PNG、sharp）
+src/pwa/  version.ts  registerSW.ts  install.ts  UpdateFlow.ts
+src/ui/   InstallGuide.ts  UpdateToast.ts
+src/config/pwa.ts
+```
+
+### 14.3 manifest（`public/manifest.webmanifest`）
+```json
+{
+  "name": "HIGHWAY DRIFT ATTACK",
+  "short_name": "DRIFT ATTACK",
+  "id": "./",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "lang": "ja",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
+```
+- パスはすべて相対（`base: './'`）。`?source=pwa` は起動元の判定（インストール案内を出さない）にだけ使い、他の URL パラメータ処理（9.6）に影響しない。
+- `index.html` に追加: `<link rel="manifest" href="./manifest.webmanifest">`、`<link rel="icon" type="image/png" href="./icons/favicon-32.png">`、`<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">`、`<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">`、`<meta name="apple-mobile-web-app-title" content="DRIFT ATTACK">`。既存の `apple-mobile-web-app-capable`・`mobile-web-app-capable`・`theme-color`・viewport（3.8）は維持。
+
+### 14.4 アイコン生成方針
+- マスター `icon.svg`（1024 基準）: 背景は `#0b0d12`→`#1a1f2b` の縦グラデーション、中央にプレイヤー車（赤 `#e8202a`）の斜め後方シルエット、後輪から青→橙→紫（ミニターボ段階色）のドリフト火花の弧、下部に高架のライン。**文字は入れない**（192 px 以下で潰れるため）。この仮案で確定（後から差し替え可能）。
+- 書き出し（`npm run icons`）:
+
+| ファイル | サイズ | 仕様 |
+|---|---|---|
+| `icon-192.png` / `icon-512.png` | 192 / 512 | `purpose: any`。余白 6%、角は透過のまま（OS が整形） |
+| `icon-maskable-512.png` | 512 | 重要要素を中央 80% の円（セーフゾーン）に収め、背景を全面に塗る |
+| `apple-touch-icon.png` | 180 | **透過なし**（iOS は透過部を黒にする）。角丸は付けない（iOS が付ける） |
+| `favicon-32.png` | 32 | 車のシルエットのみの簡略版 |
+
+### 14.5 Service Worker（`dist/sw.js`、ビルド時生成）
+- 生成: `tools/vite-plugin-sw.ts` が `writeBundle` で `dist/` の全ファイル（`sw.js` と `*.map` を除く）を列挙し、各ファイルの内容ハッシュを revision とする `PRECACHE`（URL → revision）と `BUILD_ID`（14.8）を埋め込んだ `sw.js` を書き出す。列挙と revision 付けは純粋関数 `buildPrecacheList(files)` に分けてテストする。
+- キャッシュ名: `hda-precache-<BUILD_ID>`（JS / CSS / HTML / manifest / アイコン / `models/**`、合計約 6 MB）。
+- `install`: 全 PRECACHE を取得してキャッシュ（1 件でも失敗したらインストール失敗＝旧版のまま動く）。`skipWaiting()` は **しない**（14.6 のフローで適用）。
+- `activate`: `hda-precache-*` のうち現行以外を削除し、`clients.claim()`。
+- `fetch`（**同一オリジンの GET だけ**を扱う。それ以外は素通り＝Firebase の通信には一切触れない）:
+  - ナビゲーション（`request.mode === 'navigate'`）: キャッシュ済み `index.html` を返す（クエリ違いも同じアプリシェル、`ignoreSearch`）。無ければネットワーク。
+  - その他: キャッシュ優先 → 無ければネットワーク（PRECACHE に無いものはキャッシュしない）。
+- `message`: `{ type: 'SKIP_WAITING' }` を受けたら `skipWaiting()`。
+- 登録（`src/pwa/registerSW.ts`、`main.ts` からのみ）: `import.meta.env.PROD` かつ `'serviceWorker' in navigator` かつ `?sw=0` でないとき、`register('./sw.js', { updateViaCache: 'none' })`。`?sw=0` は登録済み SW を `unregister()` し `hda-precache-*` を削除（トラブル時の逃げ道）。`npm run dev` と Vitest では登録しない。
+- ホスティング側のヘッダ（**Vercel** の `vercel.json`、14.10）: `sw.js`・`index.html`・`manifest.webmanifest` は `Cache-Control: no-cache`、ハッシュ付きの `assets/*` は `public, max-age=31536000, immutable`。
+
+### 14.6 更新の反映（`src/pwa/UpdateFlow.ts`、`ui/UpdateToast.ts`）
+```
+起動時: register → registration.update()
+  以後 TITLE / COURSE_SELECT に入るたび、前回から UPDATE_CHECK_INTERVAL (30 分) 以上なら update()
+新しい SW が waiting になった（UpdateFlow: idle → available）:
+  READY / PLAYING / FINISH / WRECKED / PAUSED / 対戦中 → 保留（通知しない）
+  TITLE / COURSE_SELECT / RESULT / LOBBY に入ったとき → トースト
+    「新しいバージョンがあります（v0.2.1）  [更新して再起動]  [あとで]」（右下、10 s 後に小さなバッジへ縮小）
+  [更新] → waiting.postMessage({ type: 'SKIP_WAITING' }) → controllerchange → location.reload()（1 回だけ）
+  [あとで] → そのセッションでは再表示しない（バッジは残す）。全タブを閉じた次回起動で新版が有効になる
+```
+- localStorage（PB・ゴースト・設定・オンライン）は SW のキャッシュと独立なので更新で消えない。SaveStore の version 移行（5.6）は従来どおり。
+- 対戦の互換（16.3）: ルームの `protocol` が合わず参加できないときは「最新版に更新してください」を出し、`registration.update()` → waiting があれば即トースト。
+- `UpdateFlow` は純粋な状態機械（`idle | available | deferred | applying`、入力は「SW waiting」「画面状態」「ユーザー操作」）としてテストする。
+
+### 14.7 インストール導線（`src/pwa/install.ts`、`ui/InstallGuide.ts`）
+- 判定は純粋関数 `installMode(env)`（`env` = UA・`maxTouchPoints`・`display-mode`・`navigator.standalone`・BIP 受信有無）:
+
+| 条件 | mode | 表示 |
+|---|---|---|
+| `display-mode: standalone / fullscreen` または `navigator.standalone` | `installed` | 何も出さない |
+| `beforeinstallprompt`（BIP）を受信済み | `prompt` | タイトル右下と設定に `📲 アプリとしてインストール`。押下で `prompt()` → `userChoice` |
+| iOS / iPadOS の Safari（UA と `maxTouchPoints` で iPadOS の Mac 偽装も判定） | `ios-guide` | 同ボタンで案内モーダル: 「① 共有ボタン（□↑）→ ②『ホーム画面に追加』→ ③『追加』」の図解 |
+| iOS のその他ブラウザ（CriOS / FxiOS / アプリ内ブラウザ） | `ios-safari-only` | 「Safari で開いてからホーム画面に追加してください」 |
+| それ以外 | `unsupported` | 何も出さない |
+
+- BIP は `preventDefault()` して保持し、ボタン押下時にだけ `prompt()`（自動では出さない）。`appinstalled` でボタンを消す。
+- 案内モーダルの自動表示は、`ios-guide` かつ 2 回目以降の TITLE 表示で 1 回だけ（`localStorage hda.v1.pwa.guideShown`）。それ以外はボタンのみ。PLAYING 中には出さない。
+- standalone 起動時: Android / PC は `screen.orientation.lock('landscape')` を試みる（失敗は無視）。iOS はロック不可のため 3.8 の縦画面メッセージをそのまま使う。セーフエリア（`env(safe-area-inset-*)`）は既存 HUD のまま。
+- standalone では戻るボタンが無い端末があるので、TITLE で Esc を押しても何もしない（終了は OS の操作）。
+
+### 14.8 アプリ内バージョン表示（`src/pwa/version.ts`）
+- `vite.config.ts` の `define`: `__APP_VERSION__` = package.json の version、`__BUILD_ID__` = `git rev-parse --short HEAD`（取得できなければビルド時刻 `YYYYMMDDHHmm`）、`__BUILD_TIME__`（ISO）。dev / Vitest では `dev`。
+- 表示: タイトル右下と設定メニュー下部に `v0.2.0 (a1b2c3d)`、`?debug=1` の左下にも。SW のキャッシュ名、ランキング送信の `appVersion`（15.5）、ルームの `appVersion`（16.3）にも同じ値を使う。
+- package.json の version は v1.3 の公開時に `0.2.0`（以後、公開ごとに上げる）。
+
+### 14.9 テスト
+| テスト | 主な確認内容 |
+|---|---|
+| `precache.test.ts` | `buildPrecacheList`: sw.js・map の除外、revision が内容で変わり同内容なら不変、相対 URL |
+| `updateFlow.test.ts` | プレイ中は保留、メニューで通知、「あとで」で再表示なし、更新で applying、対戦中の保留 |
+| `installMode.test.ts` | 表の全ケース（Android Chrome＋BIP、iPhone Safari、iPadOS の Mac UA、CriOS、standalone） |
+| `version.test.ts` | define 未定義（dev）でのフォールバック、表示文字列 |
+- 手動（Vercel のプレビュー URL でも同じ手順）: `npm run build && npm run preview` → Chrome DevTools > Application（manifest 警告 0、SW activated、Offline でリロードして 3 コースが遊べる）、Lighthouse の「インストール可能」、Android 実機でインストール → 横画面の全画面起動、iOS 実機で「ホーム画面に追加」→ standalone 起動、新ビルドを配信して更新トースト → 再起動で版表示が上がる、`?sw=0` で解除。
+
+### 14.10 公開（Vercel）
+- プロジェクト設定: Framework Preset `Vite`、Build Command `npm run build`、Output Directory `dist`、Node は package.json の engines（無ければ Vercel 既定の LTS）。`main` への push で Production、PR / その他ブランチは Preview。
+- `vercel.json`（リポジトリ直下）:
+```json
+{
+  "headers": [
+    { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/manifest.webmanifest", "headers": [{ "key": "Cache-Control", "value": "no-cache" }, { "key": "Content-Type", "value": "application/manifest+json" }] },
+    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
+}
+```
+  - SPA のリライトは不要（画面遷移は URL を変えない。クエリ付き `/?room=1234` も `index.html` が返る）。
+- 環境変数: `VITE_FIREBASE_*`（15.2）を Vercel の Project Settings > Environment Variables に登録（Vite はビルド時に埋め込むので、変更後は再デプロイ）。**Preview 環境は `VITE_ONLINE=0`（または開発用 Firebase プロジェクトの値）** にして、本番のランキング・ルームを汚さない。
+- Firebase 側: Authentication で匿名ログインを有効化。Google Cloud コンソールで Web API キーに HTTP リファラ制限（本番ドメイン・`*.vercel.app`・`localhost`）を付けることを推奨。
+- `__BUILD_ID__`（14.8）は Vercel のビルドで `git` が使えない場合に備え、環境変数 `VERCEL_GIT_COMMIT_SHA` の先頭 7 文字を優先して使う。
+
+---
+
+## 15. オンライン基盤と Firebase ランキング（v1.3）
+
+### 15.1 方針
+- Firebase の **Authentication（匿名ログイン）** と **Realtime Database（RTDB）** だけを使う（Firestore・Functions・Storage は使わない）。
+- オンラインは **任意レイヤー**（前提 6）。ゲームループはオンライン処理を待たない（すべて非同期、結果は UI 表示だけに使う）。
+- Firebase SDK は **動的 import** の別チャンク（10.4）。読み込みは「TITLE 表示から `ONLINE_PRELOAD_DELAY (3 s)` 後のアイドル時」か、オンライン機能を開いたとき。
+- `Backend` インターフェースで抽象化し、`FirebaseBackend`（本番）・`MemoryBackend`（テスト・`?online=mock`）・`NullBackend`（無効）の 3 実装。Firebase を import するのは `FirebaseBackend.ts` だけ。
+```ts
+interface Backend {
+  init(): Promise<Result<{ uid: string }>>;                       // 匿名ログイン込み
+  onStatus(cb: (s: OnlineStatus) => void): () => void;
+  serverNow(): number;                                            // Date.now() + .info/serverTimeOffset
+  get<T>(path: string): Promise<Result<T | null>>;
+  set(path: string, v: unknown): Promise<Result<void>>;
+  update(path: string, v: Record<string, unknown>): Promise<Result<void>>;
+  remove(path: string): Promise<Result<void>>;
+  transaction<T>(path: string, fn: (cur: T | null) => T | undefined): Promise<Result<{ committed: boolean; value: T | null }>>;
+  queryOrdered<T>(path: string, child: string, opt: { limitFirst?: number; endBefore?: number }): Promise<Result<Array<[string, T]>>>;
+  subscribe<T>(path: string, cb: (v: T | null) => void): () => void;
+  onDisconnect(path: string, op: 'remove' | { set: unknown }): Promise<Result<void>>;  // 付け直し前に cancel する
+  goOffline(): void; goOnline(): void;
+}
+type Result<T> = { ok: true; value: T } | { ok: false; reason: 'disabled' | 'offline' | 'denied' | 'timeout' | 'error' };
+```
+
+### 15.2 設定（Vite 環境変数）
+
+| 変数 | 必須 | 例・説明 |
+|---|---|---|
+| `VITE_FIREBASE_API_KEY` | ✓ | Firebase コンソールの Web アプリ設定 |
+| `VITE_FIREBASE_AUTH_DOMAIN` | ✓ | `xxx.firebaseapp.com` |
+| `VITE_FIREBASE_DATABASE_URL` | ✓ | `https://xxx-default-rtdb.asia-southeast1.firebasedatabase.app` |
+| `VITE_FIREBASE_PROJECT_ID` | ✓ | |
+| `VITE_FIREBASE_APP_ID` | ✓ | |
+| （将来）`VITE_FIREBASE_APPCHECK_SITE_KEY` | — | App Check は初期リリースでは使わない（15.8）。追加時のための予約名 |
+| `VITE_ONLINE` | 任意 | `0` でビルドごとオンライン無効 |
+
+- `.env.example` をコミットし、実値は `.env.local`（`.gitignore` に `*.local` を追加）。Web 用の Firebase 設定値は秘密情報ではないが、リポジトリには置かない。
+- 必須が 1 つでも欠けたら `NullBackend`（オンライン無効）。URL `?online=0` でも無効。`?online=mock` は `MemoryBackend`（Firebase 不要でランキング・対戦の UI を動かす。データはタブ内メモリ、16.13）。
+- **Vitest 実行時は `VITE_FIREBASE_*` が無いので自動的に無効** → 既存テストは無変更で通る。オンラインのテストは `MemoryBackend` を直接注入する。
+- 数値は `config/online.ts`（`ONLINE_*` `RANK_*` `NAME_*`）と `config/mp.ts`（16 章）に置く。
+
+### 15.3 接続状態とエラー・オフライン時の挙動
+`OnlineService.status`: `disabled | idle | connecting | online | offline | error`
+
+| 状況 | 判定 | 挙動 |
+|---|---|---|
+| 未設定 / `?online=0` | 起動時 | オンライン UI（ランキングボタン・ONLINE メニュー・リザルトの ONLINE 行）を出さない |
+| オフライン | `navigator.onLine === false`、または RTDB `.info/connected` が `ONLINE_CONNECT_TIMEOUT (8 s)` 以内に true にならない | ランキング: キャッシュ済み一覧＋「オフライン（最終取得 12:03）」。送信はキュー（15.6）。対戦: メニューを無効化「オフラインのため利用できません」 |
+| 匿名ログイン失敗 | `signInAnonymously` の例外 | `error`。`ONLINE_RETRY_BACKOFF`（5 s → 30 s → 120 s）で再試行。UI は「オンラインに接続できません」 |
+| ルール拒否 | `PERMISSION_DENIED` | 送信: 自己ベストでない・検証 NG として静かに破棄（15.6）。読み取り: 「取得できませんでした [再試行]」 |
+| SDK の動的 import 失敗 | import の例外（初回オフライン等） | `offline` 扱い。次の操作時に再試行 |
+| 割り当て超過・その他 | 例外 | `error`、ゲームは継続 |
+
+- 例外はすべて `OnlineService` / `Backend` 内で捕捉し、呼び出し側（states / ui）には `Result<T>` で返す。未処理の Promise rejection を出さない。各操作に `ONLINE_OP_TIMEOUT (8 s)`。
+- 接続の節約: ランキングの読み書き後、`RANK_IDLE_DISCONNECT (30 s)` 操作が無ければ `goOffline()`（同時接続数の上限対策、15.9）。対戦中（LOBBY〜MP_RESULT）は接続を維持。
+
+### 15.4 プレイヤー名（`online/PlayerName.ts`、`ui/NameDialog.ts`）
+- 保存: localStorage `hda.v1.online`（`{ name, pending, onlineBest, lastSync }`。SaveStore とは別キー、例外時はメモリ保持＝5.6 と同じ方針）と RTDB `/v1/players/{uid}`。uid は Firebase が端末内（IndexedDB）に保持する匿名 ID。
+- 入力規則（純粋関数 `normalizeName`）: NFKC 正規化 → 前後空白除去 → 連続空白を 1 つに → **1〜12 文字**（コードポイント数）。制御文字・改行・`< > " ' \` と、ZWJ で連結した絵文字は不可。`NAME_NG`（config の小さな NG 語リスト、部分一致・大小無視）に当たれば不可。既定の候補は `DRIVER-` + 4 桁乱数。
+- 初回登録: ランキングを開いた／初めてランキング対象のゴールをした／ONLINE メニューを開いたときに `NameDialog`（「名前はランキングとオンライン対戦で公開されます」の注記つき）。スキップ可（スキップ中は送信・対戦をしない＝名前必須）。タッチ端末はネイティブの `<input>` でソフトキーボードを出す。
+- 変更: 設定メニューの `プレイヤー名 [変更]`。`/v1/players/{uid}` と自分のランキング各エントリの `name` を更新する（15.8 のルールで name だけの更新を許可）。変更間隔 `NAME_CHANGE_COOLDOWN (60 s)`。
+- 同名は許可（uid で区別）。
+- 端末のデータを消すと uid が変わり、以前の記録とは別人扱いになる（引き継ぎは将来課題。設定画面に注記）。
+
+### 15.5 データ構造（RTDB）
+```
+/v1
+  /config/boards/{boardKey}: { minMs, maxMs, enabled }          // 管理者のみ書込（15.8 のスクリプトで生成）
+  /players/{uid}: { name, updatedAt }
+  /lb/{boardKey}/{mode}/{uid}: {                                  // 1 人 1 ボード 1 件（自己ベストのみ）
+      name: string, timeMs: int, splitsMs: { "0": int, ... },     // splits はゴールを含む（5.2）
+      at: サーバ時刻, appVersion: string, input: 'kb' | 'touch' | 'pad', mp: boolean }
+  /rooms/{code}: …                                                // 16 章
+```
+- `boardKey = "<courseId>_v<courseVersion>"`（例 `midtown_v2`）。**コースの version が上がると自動的に別ボード**になる（旧ボードは残るが UI には出さない）。`mode` は `timeattack` / `survival`。→ コース 3 × モード 2 = **6 ボード**。
+- 並び順は `orderByChild('timeMs')`（ルールに `.indexOn: ["timeMs"]`）。同タイムは同順位（1, 2, 2, 4）、表示順は `at` の早い順。
+
+### 15.6 記録の送信（`online/ranking/*`）
+**ランキング対象（`rankEligible(run, flags)`、純粋関数）**
+- `run.outcome === 'goal'`（DNF・crash・courseOut は対象外）、かつコースの `courseVersion` がボードと一致。
+- 次がいずれも無いこと: `?debug=1`、`?bot=1`、`?nodamage=1`、`?traffic=0`、`?seed=N`、`?bosozoku=*`（強制出現・無効化）、`?jump=` / `?hazard=` / `?jumpgap=`（デバッグ追加）、lil-gui で値を変更した（`tuningDirty`）、「接触無効」「コースアウト無効」「一般車停止」「暴走族を今すぐ出す」「s へテレポート」を使った。`?city=0`・`?ghost=0`・`?touch=`・`?mode=` は見た目・入力・モード選択だけなので対象のまま。
+- 対象外のゴールでは RESULT に「ランキング対象外（?seed 指定）」のように理由を小さく出す。
+
+**クライアント検証（`validateRun`）**: `minMs ≤ timeMs ≤ maxMs`、splits が狭義単調増加で末尾 = timeMs、各区間タイム ≥ 区間距離 / `RANK_MAX_AVG_SPEED`。NG なら送らない（不具合の可能性としてデバッグログ）。
+
+**理論下限**: `minMs = floor(計測距離 / RANK_MAX_AVG_SPEED · 1000)`、`RANK_MAX_AVG_SPEED = 65 m/s`（全区間平均 234 km/h。最高速 270 km/h はブースト重ねの瞬間値で、ヘアピン・シケインを含む平均でこれを超えることは無い）。`maxMs = timeLimit · 1000`。
+
+| board | 計測距離 | minMs | maxMs |
+|---|---|---|---|
+| `bayside_v2` | 2480 m | 38153 | 120000 |
+| `midtown_v2` | 1862.8 m | 28658 | 90000 |
+| `skyline_v2` | 2755 m | 42384 | 120000 |
+
+（13.8 採用後の version。コースデータから `scripts/gen-online-config.mjs` で生成し、テストでコースデータとの一致を確認。値はプレイテスト後に見直し可）
+
+**フロー**
+```
+RESULT に入った（対象のゴール）:
+  onlineBest[board][mode]（サーバ上の自分の記録のキャッシュ。不明なら undefined）と比較
+  timeMs < onlineBest または undefined → pending[board][mode] = 速い方（localStorage）→ flush()
+flush()（status が online のときだけ。online になったら自動で再実行）:
+  各 pending: set(/v1/lb/{board}/{mode}/{uid}, entry)（at = サーバ時刻）
+    成功              → onlineBest 更新、pending 削除、自分の順位を取得（15.7）
+    PERMISSION_DENIED → サーバの記録の方が速い／15 s 制限／検証 NG → get して onlineBest を同期、pending 削除
+    通信失敗           → pending を保持
+起動時: TITLE 表示から ONLINE_PRELOAD_DELAY 後に接続し、自分の 6 件を get して onlineBest を同期 → flush()
+```
+- pending は板ごとに最速 1 件だけ（キューが膨らまない）。courseVersion が変わった板の pending は破棄。
+- ローカル PB（5.6）とオンライン記録は独立（端末を替えた・データを消した場合も、サーバより速ければ送る）。
+
+### 15.7 閲覧と自分の順位
+- 上位: `orderByChild('timeMs')` + `limitToFirst(RANK_TOP_N = 50)`。板ごとに `RANK_CACHE_TTL (60 s)` のメモリキャッシュ。
+- 自分の順位: 上位 50 に居ればその位置。居なければ `orderByChild('timeMs')` + `endBefore(myTimeMs)` + `limitToFirst(RANK_COUNT_CAP = 1000)` の件数 + 1（1000 件に達したら `1000+ 位`）。同タイムは同順位。
+- **ランキング画面（`ui/RankingPanel.ts`、オーバーレイ）**
+```
+ ┌ ONLINE RANKING ────────────────────────────────────────────┐
+ │  ◀ MIDTOWN LOOP ▶            [TIME ATTACK] [SURVIVAL]          │
+ │    1  KAZE              0:44.81    12/10                       │
+ │    2  drift_king        0:45.02    12/11                       │
+ │    …                                                           │
+ │  ▶23  DRIVER-0421（YOU） 0:49.97    12/12   ← 自分の行を赤帯で強調 │
+ │  ────────────────────────────────────────────────            │
+ │  あなた: 23 位  ベスト 0:49.97              [↻ 更新] [✕ 閉じる] │
+ └──────────────────────────────────────────────────────────────┘
+```
+  - 開く場所: **コース選択**（各カードの `🏆`／キー `L`。選択中のコース・現在のモードで開く）と **リザルト**（`[L] ランキング`、走ったコース・モード）。
+  - 操作: ←→ コース、↑↓ / M モード、R 更新、Esc / L 閉じる。タッチは各タブ・ボタンをタップ、一覧は縦スクロール。開いている間、背景のデモ走行は続ける。
+  - 状態: 読込中スピナー（300 ms 以降に表示）、`オフライン（最終取得 12:03）`、`取得できませんでした [再試行]`、`まだ記録がありません`、名前未登録なら上部に `[名前を登録してランキングに参加]`。
+- **リザルトの ONLINE 行（9.4）**: `送信中…` → `#23 / 自己ベスト更新!` ／ `#23（ベスト 0:49.97）`（更新なし）／ `オフライン — 接続時に送信します` ／ `ランキング対象外（理由）` ／ `名前未登録 [L] で登録`。
+
+### 15.8 セキュリティルール（`database.rules.json`）と運用ファイル
+```json
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "v1": {
+      "config": { ".read": true, ".write": false },
+      "players": {
+        "$uid": {
+          ".read": true,
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['name', 'updatedAt'])",
+          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+          "updatedAt": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        }
+      },
+      "lb": {
+        "$board": {
+          "$mode": {
+            ".read": true,
+            ".indexOn": ["timeMs"],
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('v1/config/boards/' + $board + '/enabled').val() === true && ($mode === 'timeattack' || $mode === 'survival')",
+              ".validate": "newData.hasChildren(['name', 'timeMs', 'at', 'appVersion']) && (!data.exists() || (newData.child('timeMs').val() < data.child('timeMs').val() && now - data.child('at').val() >= 15000) || (newData.child('timeMs').val() === data.child('timeMs').val() && newData.child('at').val() === data.child('at').val()))",
+              "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+              "timeMs": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= root.child('v1/config/boards/' + $board + '/minMs').val() && newData.val() <= root.child('v1/config/boards/' + $board + '/maxMs').val()" },
+              "splitsMs": { "$i": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= newData.parent().parent().child('timeMs').val()" } },
+              "at": { ".validate": "newData.val() === now || newData.val() === data.val()" },
+              "appVersion": { ".validate": "newData.isString() && newData.val().length <= 24" },
+              "input": { ".validate": "newData.val() === 'kb' || newData.val() === 'touch' || newData.val() === 'pad'" },
+              "mp": { ".validate": "newData.isBoolean()" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      },
+      "rooms": "（16.11）"
+    }
+  }
+}
+```
+- ルールで保証すること: 本人の uid にだけ書ける、**自己ベストの更新だけ**（遅いタイム・削除は不可）、更新は前回から 15 s 以上、タイムが板の `minMs`〜`maxMs` の整数、サーバ時刻の記録、未知の板・モードは拒否、名前だけの変更（timeMs と at が同じ）は可。名前の長さはルールでは UTF-16 単位で ≤ 24（クライアントで 12 コードポイントを保証）。
+- 未知の `$board` は `config/boards` に `enabled: true` が無いので書けない → **コースを改版するときは config を先に投入**する。読み取りは誰でも可（未ログインでも閲覧できる）。
+- ルールで防げないもの: 改造クライアントによる「もっともらしいタイム」の送信。対策（入力列・ゴーストの送信とサーバでの再シミュレーション＝ Cloud Functions）は将来課題。当面は管理者が Firebase コンソールで個別に削除する運用とし、手順を README に書く。
+- App Check: **初期リリースでは使わない**（匿名認証＋本ルールで運用）。不正書き込みが問題になったら追加する（`VITE_FIREBASE_APPCHECK_SITE_KEY` があるときだけ初期化し、RTDB 側で強制する設計を想定。`FirebaseBackend` の初期化処理に差し込み口だけ用意しておく）。
+- Firebase プロジェクト: ユーザーが作成。RTDB のリージョンは **`asia-southeast1`**、料金プランは **Spark**。使うのは RTDB・Authentication（匿名）・ルール管理のみ（Hosting・Functions は使わない。公開は Vercel、14.10）。
+- 運用ファイル: `database.rules.json`、`firebase.json`（`{ "database": { "rules": "database.rules.json" } }` のみ。`firebase deploy --only database` でルールを投入）、`scripts/gen-online-config.mjs`（コースデータ → `/v1/config/boards` の JSON。`firebase database:set` かコンソールでインポート）、`.env.example`、README の「オンライン機能のセットアップ」節。
+- ルールのテスト（任意）: `npm run test:rules`（Firebase Emulator ＋ `@firebase/rules-unit-testing`。Java が必要なので `npm test` には含めない）。
+
+### 15.9 容量・コストの目安（Spark 無料枠）
+- 同時接続 100・ダウンロード 10 GB/月・保存 1 GB。ランキング 1 板 50 件の取得 ≈ 6 KB、自分の順位（1000 件上限）≈ 最大 120 KB。アイドル切断（15.3）で同時接続を抑える。対戦は 16.12。
+- 超えたら Blaze（従量課金）へ移行する。超過時も書き込み・読み取りが失敗するだけで、ゲームは 15.3 の `error` として継続する。
+
+### 15.10 テスト
+| テスト | 主な確認内容 |
+|---|---|
+| `playerName.test.ts` | 正規化、長さ（コードポイント）、禁止文字・NG 語、既定名 |
+| `ranking.test.ts` | boardKey、`rankEligible`（各フラグ）、`validateRun`（下限・単調・区間速度）、minMs がコースデータから算出した値と一致、順位計算（同タイム同順位・上位外・1000+） |
+| `submitQueue.test.ts` | 板ごとに最速 1 件、オフライン → オンラインで flush、PERMISSION_DENIED で破棄と同期、courseVersion 変更で破棄、ストレージ例外 |
+| `onlineService.test.ts` | env 欠落で disabled、MemoryBackend で接続・タイムアウト・再試行バックオフ、例外が外へ漏れない、アイドル切断 |
+| 既存 | `VITE_FIREBASE_*` 無しで既存 423 件が無変更でグリーン |
+- 手動: `?online=mock` で UI 一式、開発用 Firebase プロジェクトで 2 ブラウザから送信・閲覧・順位、DevTools の Offline でキュー → 復帰で送信、ルール拒否（遅いタイムを手動送信）で UI が壊れない。
+
+---
+
+## 16. オンラインマルチプレイ（ルーム対戦、v1.3）
+
+### 16.1 方針
+- **非権威・すり抜け型**（前提 7）: 各クライアントは自分の車だけを従来どおり `RaceSim`（1.4、決定論）で計算し、状態を RTDB に送る。他プレイヤーの車は受信状態の **表示のみ**（接触・ニアミス・押し出しなし、一般車にも影響しない）。→ physics / gameplay は無改造で、通信遅延による理不尽なクラッシュが起きない。
+- **シード完全同期**: ホストが決めた `course`・`mode`（SURVIVAL / TIME ATTACK）・`trafficSeed`・`bosozoku`（auto / off）を全員が使う → 4.2 / 11.4 の決定論により、全員の画面で同じ時刻 `t` に同じ一般車・暴走族が同じ場所にいる。自分の接触による一般車の押され量（4.3）は自分の画面だけ（他人の画面には反映されない）。
+- 最大 4 人、4 桁のルームコード。PC・スマホ混在可。
+
+### 16.2 画面遷移と状態
+```
+TITLE ─[ONLINE]→ ONLINE_MENU ─[部屋を作る]──────→ LOBBY(ホスト) ─[START / 自動開始]→ READY(同期) → PLAYING → FINISH / WRECKED
+                     ├──[コードで参加]────→ LOBBY(ゲスト)                                                    │
+                     └──[クイックマッチ]──→ 公開ルームに参加 → LOBBY(ゲスト)／無ければ作成 → LOBBY(ホスト)    │
+                                     LOBBY ←[ロビーへ(ホスト)]── MP_RESULT ←──(全員終了 or タイムアウト)──┘
+                                                                  └─[再戦]→ READY（同じ設定・新シード）
+```
+| 状態 | 内容 | 入力 |
+|---|---|---|
+| `ONLINE_MENU` | **クイックマッチ**（16.15）／**部屋を作る**（公開／非公開の切替つき、既定 非公開）／**コードで参加**（4 桁、数字キー・タッチはテンキー）／戻る。名前未登録なら NameDialog（15.4）。オフライン・無効時は理由を表示 | ↑↓ Enter Esc 数字、←→ 公開／非公開 |
+| `LOBBY` | 公開／非公開バッジ（ホストは V キー・タップで切替、16.15）・クイックマッチ待機中は `対戦相手を探しています… 1/4` と自動開始タイマー・ルームコード（大）・共有ボタン（Web Share API、無ければ URL `…/?room=1234` をコピー）・参加者一覧（スロット色・名前・READY・ホスト 👑・接続状態）・ホストの設定（コース・モード・暴走族）。背景は選択コースのデモ走行 | ホスト: ←→ コース、M モード、B 暴走族、Enter START。全員: Space READY 切替、Esc 退出 |
+| `READY`（MP） | 1.2 の READY を流用。GO が `startAt` に来るよう開始を合わせる（16.4） | ステア・アクセル |
+| `PLAYING`（MP） | 1.4 のまま＋送信（16.6）・リモート車（16.7）・順位 HUD（16.8）。**PAUSED・即リトライ（R / ↺）・ゴースト表示・ゴースト差は無効**。Esc は「レースを棄権しますか？」（シミュレーションは止めない） | 全操作、Esc |
+| `FINISH` / `WRECKED`（MP） | 自分の走行終了。結果を送信し `観戦中` を表示。自車の FINISH 自動走行・クラッシュ演出はソロと同じ。`C` / タップで観戦カメラ（任意、16.13） | C、Esc |
+| `MP_RESULT` | 対戦リザルト（16.9） | Enter 再戦、L ロビーへ（ホスト）、Esc 退出 |
+- `?room=1234` で起動すると、TITLE の後に ONLINE_MENU をコード入力済みで開いて参加を試みる。
+
+### 16.3 ルームのデータ構造（`/v1/rooms/{code}`）
+```
+meta:    { hostUid, state: 'lobby'|'countdown'|'racing'|'results'|'closed', visibility: 'public'|'private', protocol: MP_PROTOCOL, appVersion,
+           course: courseId, courseVersion, mode, bosozoku: 'auto'|'off', trafficSeed: uint32, round: int,
+           startAt: サーバ時刻 ms, createdAt, expiresAt }
+slots:   { "0": uid, "1": uid, "2": uid, "3": uid }            // 定員 4 をルールで強制（16.11）
+players: { [uid]: { name, slot: 0..3, ready: boolean, connected: boolean, joinedAt } }
+state:   { [uid]: 16.6 の送信フレーム }                          // 走行中だけ存在、上書き
+results: { [round]: { [uid]: { outcome: 'goal'|'crash'|'courseOut'|'dnf'|'retired'|'disconnected',
+                               timeMs: int|null, sU: number, at } } }
+
+/v1/lobbies/{code}: { course, mode, count, protocol, boardKey, createdAt, updatedAt }   // 公開ルームの索引（16.15）
+```
+- `visibility` の既定は `private`。`public` かつ `state === 'lobby'` かつ満員でないルームだけが `/v1/lobbies` に載る（16.15）。
+- **ルームコード**: `0000`〜`9999` を `crypto.getRandomValues` で生成（ゲームの決定論用 `mulberry32` とは別）。作成は `transaction(meta)` で「存在しない」または「`state === 'closed'` か `expiresAt < now`」のときだけ確保（古いルームの残骸は上書きして再利用）。衝突したら別のコードで最大 `ROOM_CODE_RETRIES (10)` 回。
+- `expiresAt = createdAt + ROOM_TTL (2 h)`。期限切れは参加不可・作成時に上書き可。
+- **色**: 自車はローカルでは常に赤（従来の見た目）。リモート車とリスト・ネームタグはスロット色 `MP_SLOT_COLORS = ['#3d8bff', '#ffd23d', '#3ddc84', '#b06bff']`（青・黄・緑・紫）。
+- **互換チェック**: 参加時に `meta.protocol === MP_PROTOCOL` かつ自分のコースデータの `courseVersion` が一致しなければ拒否「バージョンが違います。アプリを更新してください」（14.6 の更新導線へ）。
+
+### 16.4 作成・参加・同期スタート
+```
+作成: 名前必須 → コード確保 → meta（state 'lobby'、hostUid = 自分、round 0）・slots/0・players/{uid}
+参加: meta を get →
+        無い / closed / 期限切れ        →「ルームが見つかりません」
+        protocol・courseVersion 不一致 → 16.3
+        state ≠ 'lobby'                →「レース中です。終了後に参加してください」（途中参加・観戦参加は将来課題）
+      空きスロットを transaction(slots/i) で確保（全部埋まっていれば「満員です」）→ players/{uid}
+READY: 各自 players/{uid}/ready を切替（ホストは START 押下で READY 扱い）
+START（ホスト。接続中の参加者 ≥ MP_MIN_PLAYERS (2)、全員 READY）:
+  meta.update({ state: 'countdown', round: round + 1, trafficSeed: 乱数 uint32,
+                startAt: serverNow() + MP_START_DELAY (5000 ms) })
+各クライアント（state 'countdown' を受信）:
+  コースをロード（ビルド済みなら即時。未ビルドでも < 1 s、10.4）→ 1.3 の初期化を「シード = trafficSeed、モード・暴走族はルームの値」で実行
+  goAt = startAt − serverTimeOffset（ローカル時刻）。goAt − 1.35 s に READY のカウントダウン（3・2・1・GO）を開始
+  ロードが間に合わなかった → ロード完了時に t = (serverNow() − startAt) / 1000 として PLAYING へ（車はスタート位置から、遅れは本人のロス）
+  ホストは GO で meta.state = 'racing'
+```
+- `MP_MIN_PLAYERS` は 2（`?debug=1` では 1 人でも開始可）。ルールで `startAt` を `now + 1 s 〜 now + 15 s` に制限（16.11）。
+- 時刻ずれ: `serverTimeOffset` の誤差は数十 ms。一般車は 18〜30 m/s なので 50 ms のずれで 1.5 m 未満。全員の画面で「ほぼ同じ交通」になる。
+
+### 16.5 MP クロック（`online/mp/RaceClock.ts`、`Game` のループ改修）
+- ソロのループ（1.1）は `realDt` を 0.1 s でクランプし、タブ非表示で止まるため、対戦ではずれが蓄積する。PLAYING（MP）中は **壁時計に追従** する:
+```
+tTarget = (serverNow() − startAt) / 1000
+steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2 s 分))
+```
+  を、そのフレームで回す固定ステップ数にする（通常 2〜3）。0.2 s を超える遅れは次のフレーム以降に分けて追いつく。入力はそのフレームのサンプルを全ステップで使う（ソロの多重ステップと同じ）。描画補間 `alpha` は従来どおり。
+- PLAYING（MP）中は `timeScale = 1` 固定（TimeFx のスロー・ポーズ無効）。自分の outcome 確定後（FINISH / WRECKED）は従来の演出（スロー含む）を使ってよい。
+- タブ非表示: `visibilitychange(hidden)` が `MP_HIDDEN_RETIRE (5 s)` 続いたら `retired`（棄権）として結果を送る。5 s 未満で戻れば上の追いつきで復帰。
+- 決定論は不変（固定ステップの中身は同じで、1 フレームに回す回数だけが変わる）。
+
+### 16.6 送信フレーム（`online/mp/StateCodec.ts`）
+- 周期: `MP_SEND_EVERY = 8` 固定ステップごと（**15 Hz**、ゲーム時間基準）。outcome が変わったステップ（ゴール・クラッシュ・コースアウト）は即時に 1 回追加。FINISH / WRECKED 後は `MP_SEND_AFTER_END (3 s)` 続けてから停止（最後のフレームは残す）。
+- `set(state/{uid}, frame)` で上書き。キーは短縮名、数値は整数に量子化:
+
+| キー | 内容 | 量子化 |
+|---|---|---|
+| `q` | 送信連番 | int |
+| `t` | ゲーム時間（GO = 0） | ms int |
+| `s` | sU（アンラップ進行度） | cm int |
+| `d` | 横オフセット | cm int |
+| `h` | 空中高さ（斜路・段差の見た目高さを除く 11.2 の `h`） | cm int |
+| `y` | 車体ヨー θ | 1e-4 rad int |
+| `vs` / `vd` / `vy` | ds/dt、dd/dt、空中の上昇速度（外挿用） | cm/s int |
+| `f` | flags: bit0 drifting, bit1 driftDir 右, bit2 brake, bit3–4 MT 段階, bit5 boost, bit6 airborne, bit7 wrongWay | int |
+| `o` | outcome: 0 running, 1 goal, 2 crash, 3 courseOut, 4 dnf, 5 retired | int |
+| `hp` | 残り HP（SURVIVAL のみ） | int |
+- 1 フレーム ≈ 100 B（JSON）。`(x, z)` は送らず、受信側が `track.toWorld(s, d)` で復元する（トラック座標で補間するのでカーブで内側へ潰れない）。
+- 送信フレームはモジュールスコープのオブジェクトを再利用し、固定ステップ内では書き込み要求を出すだけ（await しない、10.4）。
+
+### 16.7 受信・補間・リモート車の描画（`online/mp/RemoteInterpolator.ts`、`render/RemoteCarView.ts`、`render/NameTags.ts`）
+- 受信は `subscribe(state)` 1 本。uid ごとに直近 `MP_BUFFER (8)` フレームを `t` 昇順で保持（連番 `q` が古いものは捨てる）。
+- 描画時刻 `tr = t_render − MP_INTERP_DELAY (0.12 s)`（約 2 フレーム遅れ。全員が同じ `startAt` 基準のゲーム時間なので直接比較できる）:
+  - `tr` を挟む 2 フレームがある → s・d・h は 3 次 Hermite（`vs`・`vd`・`vy` を接線に使う）、ヨーは最短角の線形補間、flags は前側。
+  - 新しいフレームが無い → 最新フレームから外挿（`s += vs·Δ`、`d += vd·Δ`、`h = max(0, h + vy·Δ − g·Δ²/2)`）、`Δ ≤ MP_EXTRAP_MAX (0.25 s)`。超えたら位置を止め、0.3 s かけて不透明度を半分にし頭上に `⏳`。
+  - `MP_STALE_HIDE (5 s)` 受信が無いか `players/{uid}/connected === false` → 非表示。
+  - 新フレームとの誤差が `MP_SNAP_DIST (15 m)` を超えたら補間せず移す（大遅延からの復帰）。
+- 描画: `toWorld(s, d)` ＋トラックの y ＋ `rampHeight + deckOffset + h`、ピッチ・バンクは自車と同じ式（6.8・11.2）。車体はプレイヤー車と同型（`proceduralCar`）をスロット色で塗り、ブレーキランプ・ドリフト火花（簡易、ゴーストと同じ 5.5）・ブースト中のアフターファイア（簡易）を flags から再現。影は落とさない。
+- **すり抜けの見せ方**: 不透明度 0.85、自車との距離 `MP_FADE_NEAR (6 m)` 以内では 0.3 まで下げる（ゴーストの 5.5 と同じ考え方）。接触判定は一切しない。
+- **ネームタグ**（DOM オーバーレイ）: 車の頭上 2.2 m に `2 KAZE`（現在順位＋名前、スロット色の枠）。`MP_TAG_MAX_DIST (300 m)` まで、遠いほど縮小。カメラの背後・遮蔽は気にしない（常に前面）。
+- リモートの crash: その場で減速停止＋白煙（簡易）。courseOut: 0.5 s で沈みながら消える。goal: 送信停止の 3 s 後にフェードアウト。
+- 描画コスト: リモート最大 3 台で +6 draw calls 以内（車体は色違いの InstancedMesh、エフェクトは既存プールを共用）。
+
+### 16.8 順位と HUD（`online/mp/Standings.ts`、`ui/MpHud.ts`）
+- 順位（純粋関数）: ① goal 済み（timeMs 昇順）→ ② 走行中（sU 降順）→ ③ crash / courseOut / retired（終了時 sU 降順）→ ④ disconnected。自分は自分の sU、他人は補間後の sU を使う。
+- HUD（9.2 追加）: 右上（ゴースト差の位置。対戦ではゴースト非表示）に大きく `2nd / 4`、その下に全員のミニリスト（色・名前・`+42m`／ゴール済みは `−1.20`・状態アイコン 🏁 💥 ⬇ 📶）。進行度バー（9.2）に全員のマーカーをスロット色で表示。
+- 他人のゴール・クラッシュはトースト（`KAZE FINISHED 0:48.20` / `drift_king CRASHED`、1.5 s）。
+
+### 16.9 終了・リザルト・再戦（`ui/MpResultScreen.ts`）
+- 自分の outcome 確定時に `results/{round}/{uid}` を 1 回だけ書く（goal は timeMs、それ以外は null と終了時の sU）。棄権は `retired`。
+- **レース終了の判定**（各クライアントが独立に判定し、同じ結果になる）: 接続中の全員の results が揃った、または `startAt + (timeLimit + MP_RESULT_GRACE (10 s))·1000` を過ぎた（未提出は `dnf`、切断者は `disconnected`）。自分の FINISH / WRECKED 演出が終わってから `MP_RESULT` へ。ホストは `meta.state = 'results'`。
+```
+  RACE RESULT   MIDTOWN LOOP   SURVIVAL                     ROOM 1234
+  1  KAZE           0:48.20             🏁
+  2  YOU            0:49.97   +1.77     🏁   NEW RECORD!
+  3  drift_king     —         1,532 m   💥 CRASH
+  4  neko           —                   📶 切断
+  [Enter] 再戦（2/3 準備OK）   [L] ロビーへ（ホスト）   [Esc] 退出
+```
+- 自分の PB・ゴースト保存（5.6）とオンラインランキング送信（15.6、`mp: true`）はソロと同じ規則で行う（決定済み）。ゴーストは記録のみ。
+- **再戦**: 各自 Enter で ready。全員 ready になったら `MP_REMATCH_AUTOSTART (3 s)` 後にホストが自動で START（16.4 と同じ、新しい trafficSeed、round + 1）。ホストの Enter は「全員 ready なら即開始」。
+- **ロビーへ**（ホストのみ）: `meta.state = 'lobby'`、全員の ready をリセット（コース・モードを変える場合）。ゲストは自動で LOBBY へ。
+- **退出**: players・slots から自分を削除して TITLE へ。
+
+### 16.10 切断・ホスト離脱
+- 接続時に `onDisconnect` を登録し、状態が変わるたびに `cancel()` して付け直す:
+
+| 場面 | onDisconnect の内容 |
+|---|---|
+| LOBBY | `players/{uid}` と `slots/{i}` を削除 |
+| countdown 〜 MP_RESULT | `players/{uid}/connected = false`、`state/{uid}` を削除（results は残す） |
+
+- 他人の切断: LOBBY では一覧から消える。レース中はリモート車を即非表示、順位は ④、結果は `disconnected`（終了判定は「接続中の全員」なので待たされない）。
+- **ホスト離脱**: `players[hostUid]` が消えた／`connected === false` を検知したら、接続中で最小スロットのプレイヤーが `transaction(meta)` で `hostUid` を自分に変える（ルールは「現ホストが不在・未接続のときだけ」許可）。レース中はホスト不在でも進行に影響しない（同期に必要な値は開始時に確定済み）。全員が去ったルームは期限（2 h）後に再利用される。
+- 自分の回線断: RTDB の自動再接続に任せ、レースはローカルで続ける（送信は最新状態だけを送り直す）。`MP_LOCAL_OFFLINE_RETIRE (15 s)` 以上切れたまま自分が終了した場合は「通信が切断されました（結果は暫定）」でローカルの結果だけ表示し、復帰できなければ TITLE へ。
+- `R` / ↺ は対戦中は無効（誤操作で棄権しない）。Esc → 確認 → `retired`。
+
+### 16.11 セキュリティルール（`/v1/rooms`、15.8 の `"rooms"` に入れる）
+```json
+"rooms": {
+  "$code": {
+    ".read": "auth != null",
+    ".validate": "$code.matches(/^[0-9]{4}$/)",
+    "meta": {
+      ".write": "auth != null && (!data.exists() || data.child('state').val() === 'closed' || data.child('expiresAt').val() < now || data.child('hostUid').val() === auth.uid || (data.parent().child('players/' + auth.uid).exists() && data.parent().child('players/' + data.child('hostUid').val() + '/connected').val() !== true && newData.child('hostUid').val() === auth.uid))",
+      ".validate": "newData.hasChildren(['hostUid', 'state', 'protocol', 'course', 'courseVersion', 'mode', 'trafficSeed', 'round', 'createdAt', 'expiresAt'])",
+      "state": { ".validate": "newData.val().matches(/^(lobby|countdown|racing|results|closed)$/)" },
+      "mode": { ".validate": "newData.val() === 'timeattack' || newData.val() === 'survival'" },
+      "bosozoku": { ".validate": "newData.val() === 'auto' || newData.val() === 'off'" },
+      "visibility": { ".validate": "newData.val() === 'public' || newData.val() === 'private'" },
+      "startAt": { ".validate": "newData.val() === data.val() || (newData.val() > now + 1000 && newData.val() < now + 15000)" },
+      "createdAt": { ".validate": "newData.val() === data.val() || newData.val() === now" },
+      "expiresAt": { ".validate": "newData.val() <= now + 7200000" }
+    },
+    "slots": {
+      "$i": {
+        ".write": "auth != null && $i.matches(/^[0-3]$/) && ((!data.exists() && newData.val() === auth.uid && root.child('v1/rooms/' + $code + '/meta/state').val() === 'lobby') || (data.val() === auth.uid && !newData.exists()))"
+      }
+    },
+    "players": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "!newData.exists() || (newData.hasChildren(['name', 'slot']) && root.child('v1/rooms/' + $code + '/slots/' + newData.child('slot').val()).val() === $uid)"
+      }
+    },
+    "state": {
+      "$uid": { ".write": "auth != null && auth.uid === $uid && root.child('v1/rooms/' + $code + '/players/' + $uid).exists()" }
+    },
+    "results": {
+      "$round": {
+        "$uid": { ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('v1/rooms/' + $code + '/players/' + $uid).exists()" }
+      }
+    }
+  }
+}
+```
+- 公開ルームの索引（16.15。`"rooms"` と同じ階層の `"lobbies"`）:
+```json
+"lobbies": {
+  ".read": "auth != null",
+  ".indexOn": ["updatedAt"],
+  "$code": {
+    ".write": "auth != null && (newData.parent().parent().child('rooms/' + $code + '/players/' + auth.uid).exists() || (data.exists() && !newData.exists() && (data.child('updatedAt').val() < now - 60000 || root.child('v1/rooms/' + $code + '/meta/state').val() !== 'lobby' || root.child('v1/rooms/' + $code + '/meta/visibility').val() !== 'public')))",
+    ".validate": "!newData.exists() || (newData.hasChildren(['course', 'mode', 'count', 'protocol', 'boardKey', 'createdAt', 'updatedAt']) && newData.parent().parent().child('rooms/' + $code + '/meta/visibility').val() === 'public' && newData.parent().parent().child('rooms/' + $code + '/meta/state').val() === 'lobby' && newData.child('count').isNumber() && newData.child('count').val() >= 1 && newData.child('count').val() <= 3)",
+    "updatedAt": { ".validate": "newData.val() === now" },
+    "createdAt": { ".validate": "newData.val() === data.val() || newData.val() === now" }
+  }
+}
+```
+  - 書けるのはそのルームの参加者だけ（`newData` 側で判定するので、ルーム作成と索引の登録を 1 回のマルチパス更新で行える）。
+  - **ルームが公開・待機中・3 人以下でなければ索引は存在できない**（`count ≤ 3`、満員・非公開・レース開始では作成・更新が拒否される）。
+  - 削除は参加者のほか、**誰でも「放置（更新 60 s 超）」または「対応するルームがもう公開待機中でない」索引を消せる**（クイックマッチの探索側が掃除する、16.15）。
+- 定員 4 は `slots/0..3` の早い者勝ち（RTDB ルールは子の数を数えられないため）。players は自分のスロットを持つ uid だけが作れる。
+- `.read` は「ログイン済みなら誰でも」。4 桁は総当たりできるので、ルームの情報（名前・走行状態）は秘密ではない前提（了承済み。必要になれば将来 6 桁英数字やパスコードへ）。
+- ホストの引継ぎを許す条件で meta 全体が書けてしまう点は、被害が当該ルームに限られるため簡潔さを優先する。
+
+### 16.12 通信量・上限
+- 1 レース（4 人・60 s）: 各クライアントの送信 ≈ 90 KB、受信 ≈ 270 KB。Spark 10 GB/月でおよそ 9,000 レース分。同時接続 100 → 同時 25 ルーム程度が目安（ランキングのアイドル切断込み）。
+- 送信周期は `MP_SEND_EVERY`（8 = 15 Hz、6 = 20 Hz）。lil-gui で 15〜20 Hz の範囲で調整可。
+
+### 16.13 モック・デバッグ
+- `?online=mock`: `MemoryBackend` に仮想サーバ（遅延 `MOCK_LATENCY (80 ms)`・ジッタ `MOCK_JITTER (40 ms)`・ロス `MOCK_LOSS (2%)`・時計ずれ `MOCK_CLOCK_SKEW (±60 ms)`）を持たせる。`&mockbots=N`（1〜3）でボット参加者（別の `RaceSim` ＋ Autopilot、同じシード、名前 `BOT-1`…）を同じタブ内で走らせる → 1 台の PC で 4 人対戦の UI・補間・順位・リザルトを確認できる。
+- クイックマッチの確認（16.15）: `&mockrooms=N`（1〜6）で仮想サーバに公開ルームを N 個あらかじめ作る。内訳は決定論的に「待機中 1〜3 人・満員・レース中・非公開・放置（updatedAt が 90 s 前）・protocol 違い」を巡回し、`mockrooms=1` は常に「待機中 2 人」。ボットのホストは `LOBBY_HEARTBEAT`（20 s）ごとに索引を更新し、人数がそろえば 16.15 の自動開始を行う。例: `?online=mock&mockrooms=6` で正しい 1 部屋に入る、`?online=mock&mockrooms=0` で自分の公開ルームが作られる、`&mockjoin=2` で自分が作った公開ルームに 10 s 後からボット 2 人が順に入ってくる。
+- `?debug=1` の対戦表示: RTT、serverTimeOffset、受信 Hz、各リモートの補間遅延・外挿中フラグ、時計の遅れ（tTarget − t）。
+- 観戦カメラ（任意）: 自分の FINISH / WRECKED 後、`C` / タップでリモート車を順に追う（CameraRig に補間後のポーズを渡す）。
+
+### 16.14 テスト
+| テスト | 主な確認内容 |
+|---|---|
+| `roomCode.test.ts` | 4 桁ゼロ埋め、衝突時の再試行、期限切れの上書き可否 |
+| `stateCodec.test.ts` | 量子化の往復誤差（cm・1e-4 rad）、flags・outcome の往復、フレームの再利用 |
+| `remoteInterp.test.ts` | 一定速度で補間が厳密、ジッタ ±40 ms・2 フレーム欠落でも滑らか（加速度の上限）、外挿 0.25 s で停止、スナップ、lap の L 跨ぎ |
+| `raceClock.test.ts` | 追いつきステップ数・上限 24、hidden 5 s で retired、timeScale 固定 |
+| `standings.test.ts` | 16.8 の並び（goal → 走行中 → 終了 → 切断）、同タイム |
+| `room.test.ts`（MemoryBackend・複数クライアント） | 作成・参加・満員・レース中・protocol 不一致、READY → START で全員同じ startAt / seed、onDisconnect（LOBBY は削除、レース中は connected=false）、ホスト引継ぎ、全員終了／タイムアウトで結果確定、再戦で round + 1・新シード |
+| `e2e.multiplayer.test.ts` | 同じ trafficSeed の 4 つの RaceSim（ボット 4 台、開始を最大 0.1 s ずらす）が全員 goal、同じ t で一般車の位置が一致（押され量を除く）、送信フレーム経由の順位が最終結果と一致 |
+| `quickMatch.test.ts`（MemoryBackend） | 16.15 の候補選択（放置・満員・レース中・非公開・protocol 違いの除外、並び順）、参加失敗時に次の候補へ、候補なしで公開ルーム作成、2 人が同時に探しても重複部屋ができにくい（作成前の再探索）、自動開始 |
+| `lobbyIndex.test.ts`（MemoryBackend） | 索引が消える全ケース: 満員（4 人目の参加）、START（countdown）、非公開へ切替、ホスト切断（onDisconnect）、全員退出、放置（探索側の掃除）。ロビーへ戻ると再掲載、ホスト引継ぎで新ホストが再登録 |
+| 既存 | ソロのループ・RaceSim・決定論テストは無変更でグリーン（MP の時計はループ側のみ） |
+- 手動: 2〜4 台（PC＋スマホ）で実 Firebase、DevTools のネットワーク制限（Fast 3G）で補間・外挿の見え方、タブを閉じる・機内モードで切断表示、ホストのタブを閉じて引継ぎ、`?online=mock&mockbots=3`。クイックマッチは 2 台で同時に押して同じ部屋に入ること、Firebase コンソールで `/v1/lobbies` が満員・開始・切断で消えることを確認。
+
+### 16.15 クイックマッチ（公開ルーム）（`online/mp/QuickMatch.ts`、`online/mp/LobbyIndex.ts`）
+**公開と非公開**
+- `meta.visibility`: `private`（既定。コードを知っている人だけ参加、16.4）／`public`（クイックマッチで見つかる＋コードでも参加可）。
+- 「部屋を作る」では作成前に公開／非公開を選べる（既定 非公開）。LOBBY ではホストがいつでも切替可（V キー・バッジのタップ）。
+- 公開ルームの検索には **索引 `/v1/lobbies/{code}`** を使う（ルーム本体を読まずに候補を一覧でき、通信量が小さい。1 件 ≈ 150 B）。
+
+**索引に載る条件（不変条件）**: `visibility === 'public'` かつ `state === 'lobby'` かつ人数 1〜3 かつ放置でない。これはクライアントの処理とルール（16.11 の `lobbies`）の両方で保証する。
+
+| きっかけ | 索引の扱い | 誰が |
+|---|---|---|
+| 公開ルームの作成 | meta・slots・players と **同じマルチパス更新** で登録（count 1） | ホスト |
+| 参加・退出（人数が変わった） | `slots` を読み直して `count` と `updatedAt` を更新。**4 人目の参加は自分のスロット確保の直後に索引を削除**。退出は自分の `players` を消す **前に** 索引を更新（ルール上、参加者でなくなると書けないため） | 参加・退出した本人 |
+| START（countdown へ） | meta.state の更新と **同じマルチパス更新** で削除（再戦の自動開始も同じ） | ホスト |
+| 非公開へ切替 | 同じマルチパス更新で削除。公開へ戻したら再登録 | ホスト |
+| MP_RESULT →「ロビーへ」（state が lobby に戻る） | 公開かつ 3 人以下なら再登録 | ホスト |
+| ホストの切断 | **ホストは索引に `onDisconnect().remove()` を登録**（LOBBY 中のみ、state 変化のたびに付け直す）→ 回線断・タブを閉じた時点でサーバが削除 | サーバ |
+| ホスト引継ぎ（16.10） | 新ホストが公開・待機中・3 人以下なら再登録し、自分の onDisconnect を付ける | 新ホスト |
+| 全員退出 | 最後の 1 人の退出処理で削除（切断なら上のホストの onDisconnect で削除。最後の 1 人は必ずホストになっている） | 本人 / サーバ |
+| 放置（それでも残った場合） | ホストは LOBBY 中 `LOBBY_HEARTBEAT (20 s)` ごとに `updatedAt` を更新。`LOBBY_STALE (60 s)` 更新の無い索引はクイックマッチの候補から外し、見つけたクライアントが削除する（ルールで許可） | 探索側 |
+| ルームの期限切れ（2 h） | `createdAt` が `ROOM_TTL` を過ぎた索引は候補外・削除 | 探索側 |
+
+**クイックマッチの手順**
+```
+前提: 名前登録済み・online。ボタンを押すと「対戦相手を探しています…」（キャンセル可）
+1. 候補取得: query(lobbies, orderByChild('updatedAt'), startAt(serverNow() − LOBBY_STALE), limitToLast(QM_FETCH (20)))
+   ついでに取得範囲外の古い索引は無視（掃除は 3. で当たったものだけ）
+2. 絞り込み: protocol === MP_PROTOCOL、boardKey が自分のコースデータの version と一致、1 ≤ count ≤ 3、createdAt + ROOM_TTL > now
+   並び: count 降順（人が多い部屋を優先＝早く始まる）→ createdAt 昇順。モード・コースは問わない（ルームの設定に従う）
+3. 上から順に最大 QM_MAX_TRIES (5) 件、16.4 の参加手順を実行:
+     meta が lobby・public でない / 満員 / 版違い → その索引が古ければ削除して次へ
+     成功 → LOBBY(ゲスト)、ready = true で入る（クイックマッチ参加者は自動 READY）
+4. 全部失敗 or 候補なし → QM_CREATE_JITTER（0〜1.5 s の乱数）待って 1.〜3. をもう 1 回だけ試す（同時に押した 2 人が別々に部屋を作るのを減らす）
+5. それでも無い → 公開ルームを作成（コース・モードは自分が最後に選んだもの、暴走族 auto）→ LOBBY(ホスト) で待機
+   待機中も QM_RESCAN (15 s) ごとに 1.〜2. を行い、自分の部屋が 1 人のままで「2 人以上の別の公開ルーム」が見つかったら、
+   自分の部屋を閉じて（索引削除・meta.state = 'closed'）そちらへ移る（過疎時に 1 人部屋が乱立しないように）
+```
+**公開ルームの自動開始**（ホストが放置しても始まるように）
+- 公開ルームで接続中の参加者が 2 人以上かつ全員 READY になったら `PUBLIC_AUTOSTART (10 s)` のカウントダウンを表示し、0 でホストのクライアントが START（16.4）。4 人そろったら `PUBLIC_AUTOSTART_FULL (5 s)`。途中で誰かが READY を外す・退出したら中止。
+- 公開ルームのホストも START を手動で押せる。非公開ルームは従来どおりホストの START のみ。
+- 公開ルームの再戦（16.9）は従来どおり。「ロビーへ」で戻ると索引に再掲載されて新しい参加者を待つ。
+
+**エラー・表示**
+- 探索中の失敗（オフライン・権限エラー・タイムアウト）は 15.3 と同じ扱いで「クイックマッチに失敗しました [再試行]」。部屋の作成まで失敗したら ONLINE_MENU に戻る。
+- 参加した部屋がちょうど開始した等の競合は利用者には見せず、次の候補へ進む。
+- `?debug=1` では探索の各候補と除外理由をログに出す。
+
+| パラメータ（`config/mp.ts`） | 値 |
+|---|---|
+| `LOBBY_HEARTBEAT` / `LOBBY_STALE` | 20 s / 60 s（ルールの 60000 ms と一致させる） |
+| `QM_FETCH` / `QM_MAX_TRIES` | 20 / 5 |
+| `QM_CREATE_JITTER` / `QM_RESCAN` | 0〜1.5 s / 15 s |
+| `PUBLIC_AUTOSTART` / `PUBLIC_AUTOSTART_FULL` | 10 s / 5 s |
+
+- 確認方法（`?online=mock`、16.13）: `mockrooms=6` で「待機中 2 人」の部屋に入る（満員・レース中・非公開・放置・版違いを選ばない）、`mockrooms=0` で公開ルームを作って待つ、`mockjoin=2` でボットが入ってきて自動開始のカウントダウン → レース、レース開始・満員・ボットホストの切断（debug パネルの「ボットを切断」）で索引が消えることを `?debug=1` の索引ビューで確認。

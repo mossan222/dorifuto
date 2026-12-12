@@ -158,6 +158,37 @@ describe('Autopilot (SPEC 5.8)', () => {
     expect(near.distToLip(200)).toBe(Infinity); // past the lip (sprint)
   });
 
+  it('v1.3 gap: from AP_GAP_RUNUP before the lip the target is AP_CRUISE, even for an untimed 18 m/s cruise', () => {
+    const { t, tr, car } = botAt(1, 20);
+    const out = inp();
+    const inRunup = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_RUNUP - 5, kind: 'gap', gap: 40 }], t);
+    const before = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_RUNUP + 5, kind: 'gap', gap: 40 }], t);
+    const kicker = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_RUNUP - 5 }], t);
+    autopilot(car, tr.frame, t, null, out, 18, undefined, undefined, 100, before);
+    expect(out.throttle).toBe(0); // 20 m/s > 18: no throttle
+    autopilot(car, tr.frame, t, null, out, 18, undefined, undefined, 100, kicker);
+    expect(out.throttle).toBe(0); // kickers do not change the cruise
+    autopilot(car, tr.frame, t, null, out, 18, undefined, undefined, 100, inRunup);
+    expect(out.throttle).toBe(1); // full run-up to AP_CRUISE
+    expect(out.brake).toBe(0);
+  });
+
+  it('v1.3 gap: within AP_GAP_ALIGN_DIST (> the kicker 60 m) no lane change and ψdes = 0', () => {
+    const { t, tr, car } = botAt(1, 40);
+    const out = inp();
+    const slow = [{ sU: 130, lane: 1, v: 20 }];
+    const near = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_ALIGN_DIST - 5, kind: 'gap', gap: 40 }], t);
+    const far = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_ALIGN_DIST + 5, kind: 'gap', gap: 40 }], t);
+    const kicker = new JumpProfile([{ s: 100 + AUTOPILOT.AP_GAP_ALIGN_DIST - 5 }], t);
+    expect(AUTOPILOT.AP_GAP_ALIGN_DIST).toBeGreaterThan(AUTOPILOT.AP_JUMP_ALIGN_DIST);
+    autopilot(car, tr.frame, t, slow, out, undefined, undefined, undefined, 100, far);
+    expect(out.steer).toBeLessThan(-0.05); // free to change lanes
+    autopilot(car, tr.frame, t, slow, out, undefined, undefined, undefined, 100, kicker);
+    expect(out.steer).toBeLessThan(-0.05); // a kicker that far away does not hold it yet
+    autopilot(car, tr.frame, t, slow, out, undefined, undefined, undefined, 100, near);
+    expect(Math.abs(out.steer)).toBeLessThan(1e-9);
+  });
+
   it('v1.1 bosozoku: the band lanes are never taken; on the band the bot leaves only for a free lane', () => {
     const band = (lo: number, sU: number) => [
       { sU, lane: lo, v: 35, boso: true },

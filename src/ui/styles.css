@@ -1499,3 +1499,67 @@ body.touch-ui .hud-ghost {
     width: calc(100% - 24px);
   }
 }
+
+/* ---- v1.3: gap jumps (SPEC 9.2 / 9.3) ---- */
+.hud-speed-gap {
+  position: absolute;
+  left: 83px; /* arc centre: 15 + 140 / 2 − 2 */
+  top: -4px;
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
+  transform-origin: 2px 74px; /* the arc centre (70 px below the arc top + 4) */
+  pointer-events: none;
+}
+.hud-speed.gap-ok .hud-speed-arc {
+  filter: drop-shadow(0 0 9px #3dff6a) drop-shadow(0 0 3px #3dff6a);
+}
+.hud-speed.gap-min .hud-speed-arc {
+  filter: drop-shadow(0 0 9px #ff9a1e) drop-shadow(0 0 3px #ff9a1e);
+}
+.hud-speed.gap-low .hud-speed-arc {
+  filter: drop-shadow(0 0 9px #ff2a2a) drop-shadow(0 0 3px #ff2a2a);
+}
+.hud-speed.gap-ok .hud-speed-gap {
+  background: #3dff6a;
+}
+.hud-speed.gap-min .hud-speed-gap {
+  background: #ff9a1e;
+}
+.hud-speed.gap-low .hud-speed-gap {
+  background: #ff2a2a;
+}
+.hud-gap {
+  position: absolute;
+  top: 17%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 16px;
+  font-size: 32px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  color: #141414;
+  background: #ffb000;
+  border: 3px solid #141414;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  animation: blink 0.5s steps(2, start) 4;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.popup-gapClear {
+  color: #22e0ff;
+  text-shadow: 0 0 12px rgba(34, 224, 255, 0.85), 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+.popup-gapCatch {
+  color: #ff9a1e;
+  text-shadow: 0 0 12px rgba(255, 154, 30, 0.85), 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+@media (max-height: 500px), (max-width: 640px) {
+  .hud-gap {
+    font-size: 22px;
+  }
+}

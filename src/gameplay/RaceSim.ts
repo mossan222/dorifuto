@@ -3,7 +3,7 @@
 // as fields so the game can turn them into EventBus events (gameplay does not depend on core).
 import { AUTOPILOT } from '../config/autopilot';
 import { MT_SOURCES, NEAR_MISS } from '../config/boost';
-import { JUMP } from '../config/jump';
+import { GAP, JUMP } from '../config/jump';
 import { TRAFFIC } from '../config/traffic';
 import { TUNING, type Tuning } from '../config/tuning';
 import type { CourseDef } from '../courses/CourseTypes';
@@ -24,7 +24,7 @@ import { JumpProfile } from '../physics/track/JumpProfile';
 import { Track } from '../physics/track/Track';
 import { TrackTracker } from '../physics/track/TrackTracker';
 import { Airborne } from './Airborne';
-import type { AutopilotTrafficCar } from './Autopilot';
+import { laneAt, type AutopilotTrafficCar } from './Autopilot';
 import { Boost } from './Boost';
 import { addBosozoku, placeBosozokuAhead, planBosozoku, type BosozokuMode, type BosozokuPattern, type BosozokuPlan } from './Bosozoku';
 import { BOSOZOKU } from '../config/bosozoku';
@@ -174,6 +174,11 @@ export class RaceSim {
   courseOutSide: -1 | 1 = 1;
   /** Car speed (m/s) when it left the course (fall visual / stats). */
   courseOutSpeed = 0;
+  /** v1.3 (SPEC 13.3 / 13.7): gap whose GAP_WARN_AT[0] point was passed on this step (jump index), −1 if none. */
+  gapApproach = -1;
+  /** v1.3: an untimed run fell at a gap and was put back past it on this step / how often in this run. */
+  gapRespawned = false;
+  gapRespawns = 0;
   /** Debug tools (SPEC 9.6): traffic stands still / player ↔ traffic contacts are ignored. */
   trafficFrozen = false;
   contactsOff = false;
@@ -200,16 +205,21 @@ export class RaceSim {
     this.bosoMode = opts.bosozoku ?? 'off';
     this.bosoPattern = opts.bosozokuPattern;
     this.trafficSeed = opts.trafficSeed ?? course.traffic.seed;
+    this.jumps = new JumpProfile(course.jumps, this.track); // before the traffic: gap closed windows (SPEC 13.5)
     this.traffic = this.makeTraffic();
     this.boost = new Boost(undefined, undefined, tuning);
     this.goal = goalSU(course, this.track);
     this.timing = new Timing(course.checkpoints, this.goal);
     this.gates = new Gates(course, this.track);
-    this.jumps = new JumpProfile(course.jumps, this.track);
     this.air = new Airborne(this.jumps);
     this.courseOut = new CourseOut(this.track);
     this.wallPin = new WallPin(this.track, undefined, undefined, tuning);
     this.reset();
+  }
+
+  /** v1.3 (SPEC 13.5): the traffic closed windows of the gap jumps. */
+  closedWindows(): [number, number][] {
+    return this.jumps.gaps.map((g) => [g.closeFrom, g.closeTo]);
   }
 
   private makeTraffic(): TrafficSim {
@@ -217,7 +227,7 @@ export class RaceSim {
     // the bosozoku draw comes right after the schedule, from its own stream (SPEC 11.4)
     this.bosozoku = this.trafficOn ? planBosozoku(this.course, this.track, this.trafficSeed, this.bosoMode, this.bosoPattern) : null;
     if (this.bosozoku) defs = addBosozoku(defs, this.bosozoku, this.course, this.track);
-    return new TrafficSim(defs, this.track, this.tuning);
+    return new TrafficSim(defs, this.track, this.tuning, TRAFFIC, this.closedWindows());
   }
 
   /**
@@ -244,7 +254,7 @@ export class RaceSim {
     const defs = addBosozoku(courseTraffic(this.course, this.track, this.trafficSeed), plan, this.course, this.track);
     this.bosozoku = plan;
     this.bosoDebug = true;
-    this.traffic = new TrafficSim(defs, this.track, this.tuning);
+    this.traffic = new TrafficSim(defs, this.track, this.tuning, TRAFFIC, this.closedWindows());
     this.traffic.step(this.tw, 0);
     this.nearMiss.reset(this.traffic.count);
     this.run.bosozokuMet = true;
@@ -291,6 +301,9 @@ export class RaceSim {
     this.courseOutKind = 'edge';
     this.courseOutSide = 1;
     this.courseOutSpeed = 0;
+    this.gapApproach = -1;
+    this.gapRespawned = false;
+    this.gapRespawns = 0;
     this.damageAmount = 0;
     this.bosoSpottedNow = false;
     this.run.bosozokuMet = this.bosozoku !== null;
@@ -373,6 +386,33 @@ export class RaceSim {
   }
 
   /**
+   * Untimed runs (title demo, FINISH / RESULT run-out) that fall at gap i are put back quietly (SPEC
+   * 13.3): GAP_RESPAWN_AFTER past the far edge, on the current lane's centre, at GAP_RESPAWN_SPEED along
+   * the track. The unwrapped progress keeps counting (lap courses).
+   */
+  respawnAfterGap(i: number): void {
+    const t = this.track;
+    const tr = this.tracker;
+    const j = this.jumps.jumps[i];
+    if (!j) return;
+    const target = j.s + j.gap + GAP.GAP_RESPAWN_AFTER;
+    const s0 = t.closed ? t.wrapS(target) : Math.min(target, t.length);
+    const sU = t.closed ? tr.sU + t.deltaS(s0, tr.s) : s0;
+    const d0 = t.laneCenter(laneAt(t, tr.d));
+    const p = t.toWorld(s0, d0, { x: 0, y: 0, z: 0 });
+    const f = t.sampleAt(s0, tr.frame);
+    endDrift(this.car, 'cancel');
+    resetCarState(this.car, p.x, p.z, f.psi, GAP.GAP_RESPAWN_SPEED);
+    this.miniTurbo.reset();
+    this.air.reset();
+    tr.reset(s0, d0);
+    tr.update(p.x, p.z);
+    tr.sU = sU;
+    this.gapRespawned = true;
+    this.gapRespawns++;
+  }
+
+  /**
    * One fixed step (SPEC 1.4). `timed` advances the race clock and checks checkpoints / goal
    * (PLAYING); FINISH / RESULT keep simulating without it. Returns the number of timing events.
    */
@@ -392,6 +432,8 @@ export class RaceSim {
     this.damageAmount = 0;
     this.crashedNow = false;
     this.courseOutNow = false;
+    this.gapApproach = -1;
+    this.gapRespawned = false;
     this.bosoSpottedNow = false;
     this.timing.eventCount = 0;
     if (run.wrecked) {
@@ -408,21 +450,29 @@ export class RaceSim {
     if (timed && air.landed) {
       if (air.clean) run.cleanLandings++;
       run.maxAirTime = Math.max(run.maxAirTime, air.lastAirTime);
+      if (air.gapPhase === 'clear' || air.gapPhase === 'catch') run.gapClears++;
+      run.maxJumpDist = Math.max(run.maxJumpDist, air.lastJumpDist);
     }
+    this.gapApproach = this.jumps.gaps.length ? this.jumps.gapWarnCrossed(this.sUPrev, tr.sU, GAP.GAP_WARN_AT[0]) : -1;
     // 6 (SPEC 2.9 v1.1): over the parapets of a no-fence jump the side walls do not hold, hazard sections
     // have no wall on their side, a very hard ground hit breaks through. Untimed runs (demo / FINISH) and
-    // "course-out off" keep every wall solid.
+    // "course-out off" keep every wall solid. v1.3: over an open gap there is no wall at all (SPEC 13.3).
     const live = timed && !this.courseOut.disabled;
     const overWall = live && air.airborne && !air.fence && air.clearance(tr.s) > JUMP.PARAPET_CLEAR;
     const wo = this.wallOpts;
-    wo.sideWallsOff = overWall;
+    wo.sideWallsOff = overWall || air.overGap;
     wo.breach = live && !air.airborne;
     wo.hazardsSolid = !live;
     collideWalls(car, tr.frame, this.track, this.tuning, this.wallHit, wo);
     // 7 (SPEC 11.3): course-out → WRECKED, steps 9–17 skipped
     let ended = false;
-    if (live) {
-      const co = this.courseOut;
+    const co = this.courseOut;
+    if (co.checkGap({ s: tr.frame.s, d: tr.frame.d, overGap: air.overGap, gapFell: air.gapFell })) {
+      // v1.3 (SPEC 13.3): fell at a gap — a course-out when timed, otherwise (and with "course-out off")
+      // put back past the gap
+      if (live) ended = this.leaveCourse('gap', co.side);
+      else this.respawnAfterGap(air.jump >= 0 ? air.jump : this.jumps.gapAt(tr.s));
+    } else if (live) {
       if (co.check({ s: tr.frame.s, d: tr.frame.d, airborne: air.airborne, overWall }, this.wallHit)) {
         ended = this.leaveCourse(co.kind, co.side);
       }
@@ -502,6 +552,10 @@ export class RaceSim {
     const car = this.car;
     const tr = this.tracker;
     this.wallContact = false;
+    // the air step (5) does not run any more: its per-step events must not repeat
+    const air = this.air;
+    air.tookOff = air.landed = air.caught = false;
+    air.gapPhase = 'none';
     this.wrongWayChanged = false;
     this.driftStarted = 0;
     this.driftEnded = 'none';

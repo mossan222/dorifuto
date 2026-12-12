@@ -1,6 +1,6 @@
 # HIGHWAY DRIFT ATTACK（仮称）実装タスク書（TASKS）
 
-> 仕様は [SPEC.md](./SPEC.md) を正とする（v1.1。v1.1 の追加要素は SPEC 11章・本書 Phase 5）。各タスクは 1〜4 ファイル程度で完結させ、完了条件を満たしたらチェックを入れる。
+> 仕様は [SPEC.md](./SPEC.md) を正とする（v1.3。v1.1 の追加要素は SPEC 11章・本書 Phase 5、v1.3 の追加要素は SPEC 13〜16章・本書 Phase 6）。各タスクは 1〜4 ファイル程度で完結させ、完了条件を満たしたらチェックを入れる。
 > 共通の確認コマンド: `npm run dev`（目視） / `npm test`（Vitest） / `npm run build`（型チェック＋ビルド）
 > **すべてのタスクの完了条件に「`npm test` と `npm run build` がグリーン」を含む**（以下では省略）。
 > `src/physics/`（`physics/track/` 含む）・`src/gameplay/` は Three.js 非依存。変更時は必ずテストを伴う。数値は `src/config/` に置く。
@@ -328,3 +328,155 @@
     - ニアピン: 外側車線中央での壁との隙間は約 2.2 m なので偶発的には成立しない（壁際を狙ったときだけ成立）。判定値は既存の wallPin 単体テストの値のまま。
     - 暴走族の出現率は `tests/bosozoku.test.ts`（10,000 シードで 9 ± 1 %）で確認済み。
     - ブラウザでの実プレイ（手触り・60 fps）は人手での確認を推奨。
+
+---
+
+## Phase 6: 大ジャンプ・PWA・オンライン（v1.3：ギャップジャンプ／インストール／ランキング／ルーム対戦）
+
+> 仕様は SPEC 13〜16章（＋ 前提 6・7、0.2、1.2、1.3、1.5、2.1、2.8-10、5.8、9.4、9.6、10.1〜10.5 の v1.3 追記）。
+> 推奨順: **6A → 6B → 6C → 6D**（6B は 6A と並行可。6C は 6B の版表示（6-10）を使う。6D は 6C の基盤（6-15〜6-17）が前提）。
+> 共通の合格条件: 既存 423 件のテストが無変更でグリーン（ギャップ適用でデータが変わる midtown / skyline の E2E は 6-8 で 13.6 の条件に置き換え）。Firebase 未設定（`.env.local` なし）で `npm run dev` / `npm test` / `npm run build` が従来どおり動く。`src/physics/` `src/gameplay/` は online / pwa を import しない。
+> **ユーザー決定（2026-12-12）**: 6-8 の改版（version 2・記録リセット）は採用、アイコンは仮案で確定、公開先は **Vercel**（Firebase は RTDB・匿名 Auth・ルールのみ、Hosting は使わない）、Firebase は `asia-southeast1`・Spark、App Check は初期リリース見送り、対戦記録もランキング送信、4 桁コード可、クイックマッチ（公開ルーム）を追加（6-29）。
+> **ユーザー作業が必要なタスク**: 6-16（Firebase プロジェクト作成と `.env.local`）、6-19 / 6-30（ルールの投入）、6-14（Vercel プロジェクト作成と環境変数）、6-14 / 6-31（実機確認）。
+
+### 6A ジャンプ刷新（道路ギャップ）
+
+- [x] **6-1 ギャップの形状と JumpProfile 拡張**（SPEC 13.1, 13.2, 13.4, 2.1）
+  - 対象: `src/courses/CourseTypes.ts`, `src/physics/track/JumpProfile.ts`, `src/config/jump.ts`（`GAP`）, `tests/jumpProfile.test.ts`
+  - 実装: `JumpDef.kind / gap`、gap 型の既定値補完、`gapAt` / `gapEndCrossed`（掃引・lap 対応）、着地デッキの `deckOffset`、`vMin` / `vRec` の二分法（`gapSpec`）。
+  - 完了条件: SPEC 13.9 の jumpProfile 追加ケース。13.2 の表を `flight()` で ±1%（空気抵抗なし）。kicker の既存ケースが不変。
+
+- [x] **6-2 ギャップの判定（空中・コースアウト・エッジキャッチ・リスポーン）**（SPEC 13.3, 1.4, 1.5）
+  - 対象: `src/gameplay/Airborne.ts` `CourseOut.ts` `RaceSim.ts` `RunSession.ts`, `src/core/EventBus.ts`（`gap` イベント・`courseOut` kind `'gap'`・`land.catch`）, `tests/gapJump.test.ts`（新規）
+  - 実装: gap の踏切（低速でも空中へ）、地上でギャップに入ったら落下、ギャップ上の壁なし・側方／下方の `courseOut('gap')`、対岸の端の通過判定（clear / catch）、非計測時の静かなリスポーン、統計 `gapClears` / `maxJumpDist`。
+  - 完了条件: SPEC 13.9 の gapJump の各ケース（表 ±3%・48 m/s で gap 40 を越える・30 m/s で落ちる・catch・斜め 3°・後退・リスポーン）。ギャップの無いコースで全 E2E・決定論の結果が不変。
+
+- [x] **6-3 コース妥当性ルール 2.8-10**（SPEC 2.8-10）
+  - 対象: `src/gameplay/CourseRules.ts`, `tests/courses.test.ts`
+  - 実装: (a)〜(e) の検証。gap 型は 2.8-7 の代わりに 2.8-10 を適用（lap の drop 禁止を gap 型だけ解除）。
+  - 完了条件: 既存 3 コースがそのまま通る。違反データ（長すぎ・短すぎ・曲線上・fence:true・CP / ゲートがギャップ近傍・暴走族 sRange と閉鎖窓の重なり・下がり区間に CP）でそれぞれ落ちる。
+
+- [x] **6-4 一般車・暴走族の閉鎖区間**（SPEC 13.5）
+  - 対象: `src/gameplay/Traffic.ts`（TrafficSim の active 判定）, `src/gameplay/Bosozoku.ts`（必要なら）, `tests/trafficSim.test.ts`
+  - 実装: 閉鎖窓内の車を `nearby()` / `boxes()` から除外（時間関数・押され量は不変）。描画用に `isActive(i)` と窓端のスケール係数を公開。
+  - 完了条件: SPEC 13.9 の trafficSim 追加ケース。ギャップ無しコースで全状態が従来と一致（決定論テスト不変）。
+
+- [x] **6-5 Autopilot のギャップ対応**（SPEC 13.6, 5.8）
+  - 対象: `src/gameplay/Autopilot.ts`, `src/config/autopilot.ts`（`AP_GAP_RUNUP` `AP_GAP_ALIGN_DIST`）, `tests/autopilot.test.ts`
+  - 実装: リップ 250 m 手前から `AP_CRUISE`（非計測の 18 m/s も上書き）、120 m 手前から車線変更・退避禁止で `ψdes = 0`。
+  - 完了条件: SPEC 13.9 の autopilot 追加ケース。`?debug=1&jumpgap=S` の仮ギャップ（6-6）で、bayside の最終直線をボットが 10 シード全部越える（着地余裕 ≥ 10 m）。
+
+- [x] **6-6 ギャップの描画**（SPEC 13.7 描画, 13.5 見た目, 9.6 `?jumpgap`）
+  - 対象: `src/render/builders/HighwayDeck.ts`（ギャップのリング除外・断面キャップ）, `src/render/builders/JumpRampView.ts`（ゼブラ・回転灯・端面の縞・着地誘導ライト・予告看板）, `src/render/builders/HighwayProps.ts`（橋台・橋脚／街灯の除外）, `src/render/TrafficView.ts`（閉鎖窓のスケールイン／アウト）, `src/main.ts`（`?jumpgap=S&gap=L`）
+  - 実装: SPEC 13.7 の描画一式と、出口／入口ランプ・`本線通行止め` 看板（13.5）。デバッグ用の仮ギャップはコースデータを編集せず URL で追加。
+  - 完了条件: `?debug=1&jumpgap=2360` で bayside 最終直線に途切れた高架が描かれ、手前の断面・ゼブラ・回転灯、対岸の縞・緑の誘導ライト、ギャップ越しの地上が見える。一般車が窓の手前で消え、先で現れる。draw calls +6 以内・60 fps。
+
+- [x] **6-7 ギャップの演出・HUD・音**（SPEC 13.7 演出, 9.2, 9.3, 9.4）
+  - 対象: `src/camera/CameraRig.ts`, `src/ui/Hud.ts` `Popups.ts` `ResultScreen.ts` `styles.css`, `src/audio/Sfx.ts` `LoopSounds.ts`, `src/render/fx/WreckFx.ts`, `src/debug/DebugPanel.ts`（「ギャップ」グループ）
+  - 実装: 速度計の推奨速度マーカー（緑／橙／赤）、`GAP 50m AHEAD`、`GAP CLEAR! +23m` / `EDGE CATCH!`、カメラの引き・FOV、滞空の風切り・重い着地音、ギャップへの落下演出、リザルトのジャンプ行、lil-gui の `GAP` 値。
+  - 完了条件: 仮ギャップで、全開で越える → `GAP CLEAR!`、減速して踏み切る → 落下して `COURSE OUT!` → R / タップで即リトライ、ぎりぎり → `EDGE CATCH!`。スローモーションが入らないこと。
+
+- [ ] **6-8 コースデータの改版 midtown v2 / skyline v2 と E2E**（SPEC 13.8, 13.6, 8.1）
+  - 前提: 6-1〜6-7 完了。PB・ゴーストが破棄される改版だが **採用決定済み**（2026-12-12）。
+  - 対象: `src/courses/midtown.ts` `skyline.ts`, `tests/e2e.midtown.test.ts` `e2e.skyline.test.ts` `determinism.test.ts`, `docs/SPEC.md`（8.1・8.3・8.4 の表を実測値で更新）
+  - 実装: midtown の #9 を 90 m・ギャップ s 940 / 40 m・後半の CP / ゲート / 暴走族 sRange をずらす・version 2、skyline のギャップ s 2700 / 50 m・version 2。medals を実測で暫定更新。
+  - 完了条件: courses テスト（2.8-1〜10）通過。E2E が 13.6 の合格条件（既定＋10 シード × 暴走族 off/on で goal・コースアウト 0・着地余裕 ≥ 10 m・踏切 |τ| ≤ 1°、midtown の RESULT 背景走行 2 周でリスポーンなし）で通る。`?bot=1` の目視で両コースのギャップを越えて完走。旧 version の PB・ゴーストが破棄されること（SaveStore の既存処理）を確認。
+
+### 6B PWA（アプリインストール）
+
+- [ ] **6-9 （準備）`.gitignore` と環境変数の雛形** — 対象: `.gitignore`（`*.local`）, `.env.example`（SPEC 15.2 の変数を空で列挙）。完了条件: `.env.local` が git の追跡対象外、`.env.example` に説明コメント。
+
+- [ ] **6-10 バージョン情報と表示**（SPEC 14.8）
+  - 対象: `vite.config.ts`（`define`）, `src/pwa/version.ts`（新規）, `src/ui/TitleScreen.ts` `SettingsMenu.ts`, `src/debug/DebugPanel.ts`, `tests/version.test.ts`
+  - 完了条件: ビルド版でタイトル右下・設定に `v0.1.0 (a1b2c3d)`、dev では `dev`。git が無い環境でもビルドが通る（ビルド時刻にフォールバック）。
+
+- [ ] **6-11 manifest とアイコン（仮案デザインで確定）**（SPEC 14.3, 14.4）
+  - 対象: `public/manifest.webmanifest`, `public/icons/*`, `scripts/gen-icons.mjs`, `package.json`（`icons` スクリプト・devDependency `sharp`）, `index.html`
+  - 実装: SPEC 14.4 の方針でマスター SVG を作り、5 種の PNG を生成してコミット。index.html に manifest・icon・apple-touch-icon・status-bar-style・title を追加。
+  - 完了条件: DevTools > Application > Manifest で警告 0・アイコン 3 種（maskable 含む）表示。maskable のプレビュー（円形切り抜き）で車が欠けない。
+
+- [ ] **6-12 Service Worker の生成・登録・更新フロー**（SPEC 14.5, 14.6）
+  - 対象: `tools/vite-plugin-sw.ts`（新規）, `vite.config.ts`, `src/pwa/registerSW.ts` `UpdateFlow.ts`（新規）, `src/ui/UpdateToast.ts`（新規）, `src/main.ts`, `tests/precache.test.ts` `updateFlow.test.ts`
+  - 実装: `buildPrecacheList` → `dist/sw.js`（install / activate / fetch / message）、PROD のみ登録・`?sw=0` で解除、`UpdateFlow`（プレイ中は保留）、更新トースト。
+  - 完了条件: SPEC 14.9 の precache / updateFlow のケース。`npm run build && npm run preview` で SW が activated、DevTools の Offline でリロードして 3 コースが遊べる。ビルドを変えて再配信 → メニューでトースト → 更新で版表示が上がる。`npm run dev` では SW が登録されない。
+
+- [ ] **6-13 インストール導線**（SPEC 14.7）
+  - 対象: `src/pwa/install.ts`（新規）, `src/ui/InstallGuide.ts`（新規）, `src/ui/TitleScreen.ts` `SettingsMenu.ts`, `src/ui/styles.css`, `tests/installMode.test.ts`
+  - 実装: `installMode`、BIP の保持と `prompt()`、`appinstalled`、iOS の案内モーダル（図解 3 ステップ）、standalone での横画面ロック試行。
+  - 完了条件: SPEC 14.9 の installMode の全ケース。PC Chrome でボタン → インストール → 別ウィンドウで起動し、ボタンが消える。
+
+- [ ] **6-14 （ユーザー作業あり）Vercel への公開と実機確認**（SPEC 14.10） — 前提: ユーザーが Vercel プロジェクトを GitHub 連携で作成。対象: `vercel.json`（新規、SPEC 14.10 のヘッダ）, `vite.config.ts`（`VERCEL_GIT_COMMIT_SHA` を BUILD_ID に優先）, README（Vercel の設定・環境変数・Preview は `VITE_ONLINE=0`）。完了条件: Production URL で `sw.js`・`index.html` が `no-cache`、`assets/*` が immutable（DevTools の Network で確認）。Android 実機でインストール → 横画面の全画面起動、iOS 実機で「ホーム画面に追加」→ standalone 起動・セーフエリア OK、Lighthouse で「インストール可能」、更新の反映を実機で 1 回確認。4-12 の「公開先」はこれで確定扱い。
+### 6C Firebase オンラインランキング
+
+- [ ] **6-15 オンライン基盤（Backend 抽象・Null / Memory・OnlineService）**（SPEC 15.1〜15.3）
+  - 対象: `src/online/backend/Backend.ts` `NullBackend.ts` `MemoryBackend.ts`, `src/online/OnlineService.ts`（すべて新規）, `src/config/online.ts`（新規）, `src/main.ts`（`?online=0|mock`）, `tests/onlineService.test.ts`
+  - 実装: `Result<T>` 型、env の読込と無効判定、状態遷移（disabled / connecting / online / offline / error）、タイムアウト・バックオフ・アイドル切断。Firebase はまだ入れない。
+  - 完了条件: SPEC 15.10 の onlineService のケース。env なしで disabled・既存テスト無変更。`?online=mock` で status が online になる。
+
+- [ ] **6-16 （ユーザー作業あり：Firebase プロジェクト）FirebaseBackend**（SPEC 15.1, 15.2, 15.3, 15.8）
+  - 前提: ユーザーが Firebase プロジェクト（Spark、RTDB リージョン `asia-southeast1`、匿名認証を有効化）を作成し `.env.local` を用意。Hosting・Functions・App Check は使わない。
+  - 対象: `package.json`（`firebase`）, `src/online/backend/FirebaseBackend.ts`（新規、firebase を import する唯一のファイル）
+  - 実装: 動的 import、`initializeApp` / `signInAnonymously` / `getDatabase`、`.info/connected` と `serverTimeOffset`、Backend IF の全メソッド。App Check は初期化しない（将来の差し込み口としてコメントのみ、SPEC 15.8）。
+  - 完了条件: `npm run build` で firebase が別チャンクになり、初回バンドルが従来比 +5 KB gzip 以内。実プロジェクトで接続 → online、DevTools Offline → offline → 復帰で online。未設定ビルドでは firebase チャンクが読み込まれない。
+
+- [ ] **6-17 プレイヤー名**（SPEC 15.4）
+  - 対象: `src/online/PlayerName.ts`（新規）, `src/ui/NameDialog.ts`（新規）, `src/ui/SettingsMenu.ts`, `tests/playerName.test.ts`
+  - 完了条件: SPEC 15.10 の playerName のケース。初回ダイアログ（公開の注記・スキップ可）、設定から変更（60 s のクールダウン）、タッチでソフトキーボードが出る。
+
+- [ ] **6-18 ランキングのロジック（対象判定・検証・送信キュー・順位）**（SPEC 15.5〜15.7）
+  - 対象: `src/online/ranking/boardKey.ts` `eligibility.ts` `validate.ts` `submitQueue.ts` `Ranking.ts`（新規）, `src/core/Game.ts`（デバッグ使用フラグ `tuningDirty` 等の収集）, `tests/ranking.test.ts` `submitQueue.test.ts`
+  - 完了条件: SPEC 15.10 の ranking / submitQueue のケース。MemoryBackend 上で「送信 → 上位取得 → 順位（上位外・同タイム）」が通る。
+
+- [ ] **6-19 （ユーザー作業あり：投入）セキュリティルールとボード設定**（SPEC 15.8）
+  - 対象: `database.rules.json` `firebase.json`（新規。`database.rules` の参照だけ、`firebase deploy --only database`）, `scripts/gen-online-config.mjs`（新規）, README（セットアップ・不正記録の削除手順）, 任意で `tests-rules/`（`npm run test:rules`、Emulator）
+  - 完了条件: `gen-online-config` の出力がコースデータから算出した minMs / maxMs と一致（`ranking.test.ts` で確認）。開発用プロジェクトにルールと config を投入し、遅いタイム・他人の uid・未知の板・15 s 以内の連続更新・minMs 未満がすべて拒否され、名前だけの更新は通る（手動または test:rules）。
+
+- [ ] **6-20 ランキング UI**（SPEC 15.7, 9.4, 9.5）
+  - 対象: `src/ui/RankingPanel.ts`（新規）, `src/ui/CourseSelect.ts` `ResultScreen.ts` `styles.css`, `src/states/CourseSelectState.ts` `ResultState.ts`
+  - 実装: コース選択の 🏆 / L、リザルトの ONLINE 行と `[L]`、コース・モードのタブ、自分の行の強調、上位外の順位、各状態表示（読込中・オフライン・エラー・記録なし・名前未登録）。
+  - 完了条件: `?online=mock` と実 Firebase の両方で、ゴール → リザルトに `#n` → `L` で一覧に自分が出る。オフラインでキャッシュ表示＋復帰で自動送信。タッチ操作で全機能が使える。オンライン無効時はボタン・行が出ない。
+
+- [ ] **6-21 ランキングの統合確認**（SPEC 15.3, 15.6）— 対象: 各所の微修正のみ。完了条件: 未設定・`?online=0`・オフライン・ルール拒否・ログイン失敗の 5 状況でゲームが止まらず、コンソールに未処理の rejection が出ない。ランキング対象外のパラメータ（`?seed` `?bot` 等）で送信されず理由が出る。
+
+### 6D オンラインマルチプレイ（ルーム対戦）
+
+- [ ] **6-22 対戦の純粋ロジック**（SPEC 16.3, 16.5〜16.8）
+  - 対象: `src/online/mp/RoomCode.ts` `StateCodec.ts` `RemoteInterpolator.ts` `RaceClock.ts` `Standings.ts`（新規）, `src/config/mp.ts`（新規）, `tests/roomCode.test.ts` `stateCodec.test.ts` `remoteInterp.test.ts` `raceClock.test.ts` `standings.test.ts`
+  - 完了条件: SPEC 16.14 の該当ケース。Three.js・Firebase を import しない。
+
+- [ ] **6-23 ルーム管理とモック対戦相手**（SPEC 16.3, 16.4, 16.9, 16.10, 16.13）
+  - 対象: `src/online/mp/Room.ts` `MpSession.ts`（新規）, `src/online/backend/MemoryBackend.ts`（遅延・ジッタ・ロス・時計ずれ）, `tests/room.test.ts`
+  - 実装: 作成（コード確保）・参加（スロット transaction・互換チェック）・READY・START（seed / startAt）・results・終了判定・再戦・ロビーへ・退出・onDisconnect の付け替え・ホスト引継ぎ。`?online=mock&mockbots=N` のボット参加者（別 RaceSim＋Autopilot）。
+  - 完了条件: SPEC 16.14 の room のケース（複数クライアントを 1 プロセスで）。
+
+- [ ] **6-24 ONLINE メニューとロビー**（SPEC 16.2, 1.2, 9.6 `?room`）
+  - 対象: `src/states/OnlineMenuState.ts` `LobbyState.ts`（新規）, `src/ui/OnlineMenu.ts` `LobbyScreen.ts`（新規）, `src/ui/TitleScreen.ts`, `src/main.ts`（`?room=`）, `src/ui/styles.css`
+  - 実装: メニュー 3 項目（クイックマッチ・部屋を作る（公開／非公開、既定 非公開）・コードで参加（テンキー））、参加エラーの各表示、ロビー（公開／非公開バッジ・コード・共有・参加者・ホスト設定・READY・START）、背景デモ。クイックマッチの中身は 6-29（この時点ではボタンのみ・無効表示）。
+  - 完了条件: `?online=mock&mockbots=3` で作成 → ボット 3 人が入る → 設定変更が反映 → START。`?room=1234` で参加画面が開く。キーボード・タッチの両方で操作できる。
+
+- [ ] **6-25 同期スタートと MP クロック**（SPEC 16.4, 16.5, 1.3）
+  - 対象: `src/core/Game.ts`（MP の固定ステップ数・timeScale 固定・pause / retry 無効・hidden で棄権）, `src/states/ReadyState.ts` `PlayingState.ts`, `src/gameplay/RaceSim.ts`（指定シードでの初期化を外から呼べるようにするだけ）, `tests/e2e.multiplayer.test.ts`
+  - 完了条件: SPEC 16.14 の e2e.multiplayer（4 台が同じ交通で全員 goal）。mock で 2 タブ相当の時計ずれ ±60 ms でもカウントダウンが揃い、タブを 3 s 隠して戻ると追いつく・6 s で棄権。ソロのループと既存の決定論テストは不変。
+
+- [ ] **6-26 状態送受信とリモート車の描画**（SPEC 16.6, 16.7）
+  - 対象: `src/online/mp/MpSession.ts`（送信 15 Hz・受信バッファ）, `src/render/RemoteCarView.ts` `NameTags.ts`（新規）, `src/render/car/proceduralCar.ts`（色・透過オプションの流用）, `src/core/Game.ts`
+  - 完了条件: mock（遅延 80 ms・ジッタ 40 ms・ロス 2%）でボット 3 台がカクつかずに走り、ジャンプ・ギャップも滑らかに飛ぶ。自車と重なっても衝突せず半透明になる。ネームタグに順位と名前。draw calls +6 以内・60 fps。
+
+- [ ] **6-27 対戦 HUD・リザルト・再戦**（SPEC 16.8, 16.9）
+  - 対象: `src/ui/MpHud.ts` `MpResultScreen.ts`（新規）, `src/states/MpResultState.ts`（新規）, `src/ui/Hud.ts`（ゴースト差の位置を対戦時に差し替え）, 進行度バー
+  - 完了条件: mock で順位表示が入れ替わり、他人のゴール・クラッシュのトースト、全員終了でリザルト（タイム差・状態）、再戦で新シードの 2 戦目、ロビーへ戻ってコース変更。自分の PB 保存・ランキング送信がソロと同じ規則で行われる。
+
+- [ ] **6-28 切断・ホスト離脱・異常系**（SPEC 16.10, 16.3 互換チェック, 14.6）
+  - 対象: `src/online/mp/Room.ts` `MpSession.ts`, `src/ui/LobbyScreen.ts` `MpHud.ts` `MpResultScreen.ts`, `tests/room.test.ts`（追加）
+  - 完了条件: mock で「ゲストの切断（ロビー／レース中）」「ホストの切断（ロビー／レース中／リザルト）」「自分の回線断 15 s」「protocol 不一致での参加」「満員・レース中への参加」がそれぞれ SPEC どおりに表示・遷移する。
+
+- [ ] **6-29 クイックマッチ（公開ルーム）**（SPEC 16.15, 16.2, 16.3, 16.13）
+  - 対象: `src/online/mp/QuickMatch.ts` `LobbyIndex.ts`（新規）, `src/online/mp/Room.ts`（visibility・索引の登録／更新／削除をマルチパス更新で・ホストの onDisconnect・heartbeat・自動開始）, `src/online/backend/MemoryBackend.ts`（`mockrooms` / `mockjoin`）, `src/ui/OnlineMenu.ts` `LobbyScreen.ts`（クイックマッチ・公開／非公開の切替・探索中表示・自動開始タイマー）, `src/config/mp.ts`（`LOBBY_*` `QM_*` `PUBLIC_AUTOSTART*`）, `tests/quickMatch.test.ts` `lobbyIndex.test.ts`
+  - 実装: 候補の取得と絞り込み（放置・満員・レース中・非公開・版違い・期限切れの除外、人数降順）、順に参加・失敗時は次へ、ジッタ後の再探索、公開ルームの作成と待機、待機中の再探索で 2 人以上の部屋へ移動、索引の不変条件（公開・待機中・1〜3 人）を崩すすべてのきっかけで削除、公開ルームの自動開始。
+  - 完了条件: SPEC 16.14 の quickMatch / lobbyIndex のケース。`?online=mock&mockrooms=6` で正しい 1 部屋に自動参加、`mockrooms=0` で公開ルームを作って待機、`mockjoin=2` でボットが入って自動開始 → レース。満員・開始・非公開切替・ボットホスト切断・全員退出で `?debug=1` の索引ビューから消える。非公開ルームは索引に載らない。
+
+- [ ] **6-30 （ユーザー作業あり：投入）ルーム・公開索引のセキュリティルール**（SPEC 16.11）— 対象: `database.rules.json`、任意で `tests-rules/`。完了条件: 開発用プロジェクトで、5 人目のスロット確保・他人の state / results への書込・レース中の参加・範囲外の startAt・ホスト在席中の hostUid 変更が拒否され、正規の流れ（作成〜再戦〜退出・引継ぎ）は通る。`lobbies` は非公開・レース中・count 4 の登録が拒否され、参加者以外は「放置（60 s 超）または公開待機中でない」索引だけ削除できる。
+
+- [ ] **6-31 （ユーザー作業あり：実機）実機対戦テストと調整**（SPEC 16.12, 16.14 手動）
+  - 対象: `src/config/mp.ts`（`MP_INTERP_DELAY` `MP_EXTRAP_MAX` `MP_SEND_EVERY` など）
+  - 完了条件: PC＋スマホ 2〜4 台・実 Firebase で 5 レース以上（うち 2 レース以上はクイックマッチで、2 台同時に押して同じ部屋に入る。Firebase コンソールで `/v1/lobbies` が開始・満員・切断で消えることを確認）。Fast 3G 相当でも相手の車が破綻しない（ワープ・逆走表示なし）、全員の画面で同じ一般車配置、切断・引継ぎが動作。調整した値を SPEC の表へ反映。1 レースあたりの通信量を Firebase コンソールで確認し 16.12 と比べる。

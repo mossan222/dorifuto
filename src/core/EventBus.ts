@@ -13,9 +13,10 @@ export interface GameEvents {
   nearMiss: { tier: 'near' | 'close' | 'boso'; combo: number; side: -1 | 1; carId: number };
   damage: { hp: number; amount: number; cause: DamageEventCause; x: number; y: number; z: number }; // v1.1
   crash: { cause: DamageEventCause; side: -1 | 1 }; // v1.1
-  courseOut: { kind: 'edge' | 'jump' | 'breach'; side: -1 | 1 }; // v1.1
+  courseOut: { kind: 'edge' | 'jump' | 'breach' | 'gap'; side: -1 | 1 }; // v1.1 ('gap': v1.3)
   takeoff: { vy: number }; // v1.1
-  land: { sev: number; clean: boolean }; // v1.1
+  land: { sev: number; clean: boolean; catch?: boolean }; // v1.1 (catch: v1.3 edge catch)
+  gap: { phase: 'approach' | 'takeoff' | 'clear' | 'catch'; index: number; margin?: number }; // v1.3 (SPEC 13; clear: landing s − gapEnd)
   wallPin: { phase: 'start' | 'award' | 'fail'; tier?: 'near' | 'razor'; side: -1 | 1; inOut?: 'in' | 'out'; len?: number; combo?: number }; // v1.1 (combo: award, shared with nearMiss)
   bosozoku: { phase: 'spawn' | 'spotted'; pattern: 'snake' | 'trio' }; // v1.1
   contact: { kind: 'traffic' | 'wall'; sev: number; x: number; y: number; z: number; carId?: number };

@@ -121,7 +121,8 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   group.add(buildHighwayProps(track));
   const gates = buildGateView(course, track);
   group.add(gates.group);
-  group.add(buildJumpRampView(course, track)); // v1.1 jumps (SPEC 11.2)
+  const jumps = buildJumpRampView(course, track); // v1.1 jumps (SPEC 11.2), v1.3 gaps (SPEC 13.7)
+  group.add(jumps.group);
   const hazards = buildHazardView(track); // v1.1 hazard sections (SPEC 11.3)
   group.add(hazards.group);
   group.add(buildHairpinSigns(course, track)); // v1.1 hairpin signs / boards / curb (SPEC 11.5)
@@ -175,6 +176,7 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
       now = time;
       gates.update(time);
       hazards.update(time);
+      jumps.update(time);
       for (let i = 0; i < glowAt.length; i++) {
         const u = (time - glowAt[i]) / DECK.CP_GLOW_TIME;
         if (u < 0 || u > 1.5) continue;

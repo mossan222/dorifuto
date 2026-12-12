@@ -29,6 +29,35 @@ export const JUMP = {
   LANDING_ZONE_HALF: 25, // m
 };
 
+/** v1.3 gap jumps (SPEC 13.4): a missing piece of the elevated road between the lip and the far deck. */
+export const GAP = {
+  GAP_RAMP_LENGTH: 40, // m: gap-type defaults (overridable per jump)
+  GAP_LIP_HEIGHT: 1.5, // m
+  GAP_ANGLE: 14, // deg
+  GAP_DROP: 2.0, // m: the far deck sits this much lower
+  GAP_MIN: 25, // m (SPEC 2.8-10 (a))
+  GAP_MAX: 60, // m
+  GAP_DESIGN_SPEED: 44, // m/s: must clear gap + GAP_LAND_MARGIN at this take-off speed
+  GAP_LAND_MARGIN: 10, // m
+  GAP_LAND_FLAT: 120, // m of lowered landing deck from the far edge (then back to 0 at JUMP_DROP_RECOVER_GRADE)
+  GAP_CLEAR_AFTER: 150, // m after the lip that stay straight (SPEC 2.8-10 (b))
+  GAP_EDGE_CATCH: 0.6, // m below the far deck still caught at the edge
+  GAP_CATCH_LOSS: 0.25, // speed share lost by an edge catch
+  GAP_RESPAWN_AFTER: 30, // m after the far edge: untimed runs are put back there
+  GAP_RESPAWN_SPEED: 30, // m/s
+  GAP_TRAFFIC_BEFORE: 200, // m: traffic / bosozoku closed window [lip − this, gapEnd + GAP_TRAFFIC_AFTER]
+  GAP_TRAFFIC_AFTER: 150, // m
+  GAP_TRAFFIC_FADE: 0.3, // s: traffic scales 1 → 0 / 0 → 1 at the window edges (visual)
+  GAP_WARN_AT: [400, 200], // m before the lip: signs, HUD warning
+  GAP_CAM_PULLBACK: 2.5, // m extra follow distance in a gap flight
+  GAP_CAM_RISE: 1.2, // m extra camera height
+  GAP_CAM_FOV: 5, // deg
+  GAP_CAM_IN: 0.3, // s to blend in at the take-off
+  GAP_CAM_OUT: 0.4, // s to blend back after the landing
+  GAP_BOT_MARGIN: 10, // m landing margin the bot must keep (SPEC 13.6)
+  GAP_SPEED_ROUND: 5, // km/h: vRec / vMin are shown rounded up to this
+};
+
 /** Jump visuals (render only). */
 export const JUMP_VIEW = {
   PITCH_RATE: 6, // 1/s body pitch follow in the air (and back to 0 after landing)
@@ -47,4 +76,31 @@ export const JUMP_VIEW = {
   ZONE_COLOR: '#3ddc84',
   RAMP_SEGMENTS: 8,
   STEP_STRIPE: 1.2, // m per caution-stripe repeat on a step-down face
+};
+
+/** v1.3 gap visuals (SPEC 13.7 / 13.5, render only). */
+export const GAP_VIEW = {
+  ZEBRA_LENGTH: 6, // m of yellow-black band on the ramp before the lip
+  STRIPE: 1.2, // m per caution-stripe repeat (zebra, far edge face)
+  CAP_COLOR: '#8f8b84', // concrete cross-section at both deck ends
+  REBAR_COLOR: '#2e2c2a', // dark rebar dots on the cut face
+  REBAR_STEP: 0.45, // m between dots across
+  REBAR_SIZE: 0.12, // m
+  REBAR_DEPTHS: [0.3, 1.1], // m below the deck top: two rows
+  ABUT_DEPTH: 3, // m: abutment under each deck end (along the track)
+  ABUT_CLEAR: 6, // m: no pillar / lamp this close to a gap end (the abutment stands there)
+  BEACON_HZ: 2, // red rotating beacons on the parapet ends at the lip
+  BEACON_SIZE: 1.3, // m glow quad
+  BEACON_Y: 0.35, // m above the parapet top
+  BEACON_COLOR: '#ff2a1a',
+  BEACON_MIN: 0.25, // opacity floor of the pulse
+  LIGHT_LENGTH: 30, // m of landing guide lights from the far edge
+  LIGHT_ROWS: 6, // rows (every LIGHT_LENGTH / LIGHT_ROWS m)
+  LIGHT_SPACING: 1.5, // m between LEDs across
+  LIGHT_HZ: 6, // chase steps per second (near → far)
+  LIGHT_COLOR: '#3dff6a',
+  LANDING_PAINT_AT: 40, // m past the far edge: `LANDING ▲` paint centre
+  PAINT_HALF: 6, // m half length of the road paint
+  SIGN_COLOR: '#ffb000', // amber advance signs
+  CLOSURE_SIGN_LEAD: 60, // m: the 本線通行止め sign stands this far before the traffic window entry (the exit ramp)
 };

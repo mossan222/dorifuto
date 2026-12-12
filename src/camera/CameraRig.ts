@@ -2,11 +2,12 @@
 // drifting, sideways shift and roll during slides, part of the road bank, speed / boost FOV and a
 // minimum clearance above the road surface under the camera, FOV kick on boosts, boost dolly and
 // trauma shake (SPEC 6.3). v1.1: damage / crash / landing shake, a floaty height follow and +FOV in the
-// air (SPEC 11.2). Snap on retry (also clears kick / dolly / shake).
+// air (SPEC 11.2); v1.3: a pull-back / rise / +FOV over a gap jump, no slow motion (SPEC 13.4). Snap on
+// retry (also clears kick / dolly / shake).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { SHAKE } from '../config/fx';
-import { JUMP, JUMP_VIEW } from '../config/jump';
+import { GAP, JUMP, JUMP_VIEW } from '../config/jump';
 import type { EventBus } from '../core/EventBus';
 import type { CarState } from '../physics/CarPhysics';
 import { clamp, clamp01, DEG, lerp, lerpAngle } from '../physics/math2d';
@@ -25,6 +26,8 @@ export interface CameraFx {
   scraping?: boolean;
   /** In the air (SPEC 11.2): slower height follow, +FOV. */
   airborne?: boolean;
+  /** Flying a gap jump (SPEC 13.4): pull back, rise and widen the FOV. */
+  gap?: boolean;
 }
 
 export class CameraRig {
@@ -41,6 +44,8 @@ export class CameraRig {
   private kickFov = 0;
   /** Boost envelope used for the dolly (0..1). */
   private dolly = 0;
+  /** Gap-flight envelope 0..1 (in over GAP_CAM_IN, out over GAP_CAM_OUT). */
+  private gapEnv = 0;
   readonly shake = new Shake();
   /** User settings (SPEC 5.6): shake amount 0..1 and the speed / boost / drift FOV effects. */
   shakeScale = 1;
@@ -58,8 +63,9 @@ export class CameraRig {
     const s = Math.sin(this.yaw);
     const c = Math.cos(this.yaw);
     const x = o.x + this.lateral;
-    const z = o.z - dl.back * this.dolly;
-    out.set(pose.x + x * c + z * s, pose.y + o.y - dl.drop * this.dolly, pose.z - x * s + z * c);
+    const z = o.z - dl.back * this.dolly - GAP.GAP_CAM_PULLBACK * this.gapEnv;
+    const y = o.y - dl.drop * this.dolly + GAP.GAP_CAM_RISE * this.gapEnv;
+    out.set(pose.x + x * c + z * s, pose.y + y, pose.z - x * s + z * c);
   }
 
   private clearance(surface: SurfaceFn | null): void {
@@ -114,6 +120,7 @@ export class CameraRig {
     this.lookAhead = CAMERA.chase.lookAheadBase;
     this.kickFov = 0;
     this.dolly = 0;
+    this.gapEnv = 0;
     this.shake.reset();
     this.computeTarget(pose, this.pos);
     this.clearance(surface);
@@ -199,6 +206,7 @@ export class CameraRig {
     // FOV: speed, boost, drift, kick (SPEC 6.2); the dolly follows the boost envelope
     const f = CAMERA.fov;
     this.kickFov *= Math.exp(-realDt / f.kickTau);
+    this.gapEnv = fx.gap ? Math.min(1, this.gapEnv + realDt / GAP.GAP_CAM_IN) : Math.max(0, this.gapEnv - realDt / GAP.GAP_CAM_OUT);
     const fovT = !this.fovFx
       ? f.base
       : f.base +
@@ -206,6 +214,7 @@ export class CameraRig {
       f.boost * fx.boostEnv +
       (car.drifting ? f.drift : 0) +
       (fx.airborne ? JUMP_VIEW.CAM_FOV : 0) +
+      GAP.GAP_CAM_FOV * this.gapEnv +
       this.kickFov;
     this.dolly = fx.boostEnv;
     this.fov += (Math.min(fovT, f.max) - this.fov) * (1 - Math.exp(-f.rate * realDt));

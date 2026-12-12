@@ -1,6 +1,7 @@
 // In-game HUD (SPEC 9.1 / 9.2): course name + progress bar, timer (+ PB), checkpoint split, speed
 // with arc gauge, boost bar, 3-segment mini-turbo gauge, countdown, popups (9.3), WRONG WAY, FINISH
-// block, debug text; v1.1: HP gauge + red vignette, crash flash, CRASH! / COURSE OUT! banner. DOM writes
+// block, debug text; v1.1: HP gauge + red vignette, crash flash, CRASH! / COURSE OUT! banner; v1.3: the gap
+// recommended-speed marker on the speedometer and GAP 50m AHEAD (SPEC 9.2). DOM writes
 // are skipped when nothing changed.
 import { HUD_FX } from '../config/hud';
 import { MODE } from '../config/mode';
@@ -18,7 +19,7 @@ function el(parent: HTMLElement, cls: string, html = ''): HTMLDivElement {
 }
 
 const MT_NAMES = ['', 'MINI', 'SUPER', 'ULTRA'];
-const SPEED_GAUGE_MAX = 270; // km/h
+const SPEED_GAUGE_MAX = HUD_FX.SPEED_GAUGE_MAX; // km/h
 
 export class Hud {
   private root: HTMLDivElement;
@@ -59,6 +60,11 @@ export class Hud {
   private pinLen: HTMLDivElement;
   private boso: HTMLDivElement;
   private bosoLeft = 0;
+  /** v1.3 gap (SPEC 9.2): recommended-speed tick on the speedometer, GAP …m AHEAD. */
+  private gapTick: HTMLDivElement;
+  private gapAhead: HTMLDivElement;
+  private gapAheadLeft = 0;
+  private gapState = '';
   private last = new Map<HTMLElement, string>();
   private styles = new WeakMap<HTMLElement, Record<string, string>>();
   private mtLevel = 0;
@@ -88,6 +94,7 @@ export class Hud {
     this.hp = el(this.speedBox, 'hud-hp');
     el(this.hp, 'hud-hp-label', 'HP');
     this.speedArc = el(this.speedBox, 'hud-speed-arc');
+    this.gapTick = el(this.speedBox, 'hud-speed-gap hidden');
     this.speedNum = el(this.speedBox, 'hud-speed-num mono');
     el(this.speedBox, 'hud-speed-unit', 'km/h');
     this.boostBar = el(this.speedBox, 'hud-boost');
@@ -111,6 +118,7 @@ export class Hud {
     this.pinFill = el(gauge, 'hud-pin-fill');
     this.pinLen = el(this.pin, 'hud-pin-len mono');
     this.boso = el(this.root, 'hud-boso hidden', '⚠ BOSOZOKU!');
+    this.gapAhead = el(this.root, 'hud-gap hidden');
     this.debug = el(this.root, 'hud-debug mono hidden');
   }
 
@@ -260,6 +268,10 @@ export class Hud {
       this.bosoLeft -= realDt;
       if (this.bosoLeft <= 0) this.boso.classList.add('hidden');
     }
+    if (this.gapAheadLeft > 0) {
+      this.gapAheadLeft -= realDt;
+      if (this.gapAheadLeft <= 0) this.gapAhead.classList.add('hidden');
+    }
   }
 
   /**
@@ -283,8 +295,36 @@ export class Hud {
     this.boso.classList.remove('hidden');
   }
 
+  /**
+   * v1.3 gap marker (SPEC 9.2): from GAP_WARN_AT[0] to the lip, a tick on the speedometer arc at the
+   * recommended speed and the outer glow — green at ≥ vRec, orange at ≥ vMin, red below. null hides it.
+   */
+  setGapMarker(m: { vRecKmh: number; state: 'ok' | 'min' | 'low' } | null): void {
+    const state = m ? m.state : '';
+    this.gapTick.classList.toggle('hidden', m === null);
+    if (m) {
+      const deg = Math.min(1, m.vRecKmh / SPEED_GAUGE_MAX) * 270 - 135; // 0 = straight up
+      const t = `rotate(${deg.toFixed(1)}deg)`;
+      if (this.gapTick.style.transform !== t) this.gapTick.style.transform = t;
+    }
+    if (state === this.gapState) return;
+    this.speedBox.classList.remove('gap-ok', 'gap-min', 'gap-low');
+    if (state) this.speedBox.classList.add(`gap-${state}`);
+    this.gapState = state;
+  }
+
+  /** `GAP 50m AHEAD` for GAP_WARN_TIME (SPEC 9.2 v1.3). */
+  showGapAhead(gapM: number): void {
+    this.set(this.gapAhead, `GAP ${Math.round(gapM)}m AHEAD`);
+    this.gapAheadLeft = HUD_FX.GAP_WARN_TIME;
+    this.gapAhead.classList.remove('hidden');
+  }
+
   /** Clear the timed parts (retry). */
   clearTransient(): void {
+    this.gapAheadLeft = 0;
+    this.gapAhead.classList.add('hidden');
+    this.setGapMarker(null);
     this.bosoLeft = 0;
     this.boso.classList.add('hidden');
     this.pin.classList.add('hidden');

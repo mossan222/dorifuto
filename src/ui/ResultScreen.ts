@@ -53,7 +53,11 @@ export function statsLines(s: RunStats): string[] {
   const t = s.thrill;
   if (t) {
     const parts: string[] = [];
-    if (t.jumps > 0) parts.push(`ジャンプ ${t.jumps}（NICE LANDING ${t.cleanLandings}）`);
+    if (t.jumps > 0) {
+      // v1.3 (SPEC 9.4): + GAP n・最長 97 m when the run cleared a gap
+      const gap = t.gapClears ? `・GAP ${t.gapClears}・最長 ${Math.round(t.maxJumpDist ?? 0)} m` : '';
+      parts.push(`ジャンプ ${t.jumps}（NICE LANDING ${t.cleanLandings}${gap}）`);
+    }
     parts.push(`ニアピン ${t.wallPins}（RAZOR ${t.razorPins}）`);
     if (t.bosozokuMet) parts.push(`暴走族 ×${t.bosozokuNearMiss}`);
     if (t.hp !== null) parts.push(`残り HP ${t.hp}`);

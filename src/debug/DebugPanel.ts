@@ -10,7 +10,7 @@ import { BOOST, BOOST_SOURCES, GATE, MINI_TURBO, NEAR_MISS, WALL_PIN, type Boost
 import { BOSOZOKU } from '../config/bosozoku';
 import { CAMERA } from '../config/camera';
 import { DAMAGE } from '../config/damage';
-import { JUMP, JUMP_VIEW } from '../config/jump';
+import { GAP, GAP_VIEW, JUMP, JUMP_VIEW } from '../config/jump';
 import { AFTERFIRE, CONTACT_SPARKS, DRIFT_SPARKS, PARTICLES, SHAKE, SKID, SMOKE, SPEED_LINES } from '../config/fx';
 import { TRAFFIC } from '../config/traffic';
 import { TUNING } from '../config/tuning';
@@ -176,6 +176,7 @@ const AUTO_GROUPS: { title: string; parts: [string, object][] }[] = [
   { title: '自動走行', parts: [['AUTOPILOT', AUTOPILOT]] },
   { title: '耐久・コースアウト', parts: [['DAMAGE', DAMAGE], ['WALL_BREACH', WALL_BREACH]] },
   { title: 'ジャンプ', parts: [['JUMP', JUMP], ['JUMP_VIEW', JUMP_VIEW]] },
+  { title: 'ギャップ', parts: [['GAP', GAP], ['GAP_VIEW', GAP_VIEW]] }, // v1.3 (SPEC 13.4; geometry applies on the next course load)
   { title: 'ニアピン', parts: [['WALL_PIN', WALL_PIN]] },
   { title: '暴走族', parts: [['BOSOZOKU', BOSOZOKU]] },
 ];

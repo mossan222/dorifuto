@@ -35,6 +35,9 @@ export interface ThrillStats {
   razorPins: number;
   bosozokuMet: boolean;
   bosozokuNearMiss: number;
+  /** v1.3 (SPEC 13.3): gaps cleared (clear + edge catch) and the longest lip → landing distance (m); absent on older records. */
+  gapClears?: number;
+  maxJumpDist?: number;
   /** HP left (null: TIME ATTACK, no HP). */
   hp: number | null;
 }
@@ -50,6 +53,9 @@ export class RunSession {
   cleanLandings = 0;
   /** s */
   maxAirTime = 0;
+  /** v1.3: gaps cleared (clear + catch) and the longest jump (lip → landing, m). */
+  gapClears = 0;
+  maxJumpDist = 0;
   /** Wall near-pin awards (SPEC 11.5) and how many of them were RAZOR PIN. */
   wallPins = 0;
   razorPins = 0;
@@ -125,6 +131,9 @@ export class RunSession {
         jumps: this.jumps,
         cleanLandings: this.cleanLandings,
         maxAirTime: this.maxAirTime,
+        // absent when 0 (no gap / no jump this run): reads like a pre-v1.3 record
+        gapClears: this.gapClears || undefined,
+        maxJumpDist: this.maxJumpDist || undefined,
         wallPins: this.wallPins,
         razorPins: this.razorPins,
         bosozokuMet: this.bosozokuMet,
@@ -143,6 +152,8 @@ export class RunSession {
     this.jumps = 0;
     this.cleanLandings = 0;
     this.maxAirTime = 0;
+    this.gapClears = 0;
+    this.maxJumpDist = 0;
     this.wallPins = 0;
     this.razorPins = 0;
     this.bosozokuMet = false;

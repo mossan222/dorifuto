@@ -20,6 +20,8 @@ export interface LoopState {
   /** v1.1 bosozoku exhaust: distance gain 0..1 (1/(1 + Δs/30), 0 when none) and pan −1..1. */
   bosoK?: number;
   bosoPan?: number;
+  /** v1.3 air time of the current flight (s; 0 on the ground): the wind swells after WIND_AIR_FROM. */
+  airTime?: number;
 }
 
 interface Loop {
@@ -118,8 +120,9 @@ export class LoopSounds {
     set(this.turbo.osc!.frequency, L.TURBO_F + L.TURBO_F_BOOST * s.boostEnv);
     set(this.turbo.gain.gain, L.TURBO_GAIN * s.boostEnv);
 
-    set(this.wind.filter!.frequency, L.WIND_CUTOFF + L.WIND_CUTOFF_V * s.speed);
-    set(this.wind.gain.gain, L.WIND_GAIN + L.WIND_GAIN_V * clamp01((s.speed - L.WIND_FROM) / L.WIND_RANGE));
+    const air = clamp01(((s.airTime ?? 0) - L.WIND_AIR_FROM) / L.WIND_AIR_RAMP);
+    set(this.wind.filter!.frequency, L.WIND_CUTOFF + L.WIND_CUTOFF_V * s.speed + L.WIND_AIR_CUTOFF * air);
+    set(this.wind.gain.gain, L.WIND_GAIN + L.WIND_GAIN_V * clamp01((s.speed - L.WIND_FROM) / L.WIND_RANGE) + L.WIND_AIR_GAIN * air);
 
     const lv = Math.max(0, Math.min(3, Math.floor(s.mtLevel)));
     set(this.squeal.filter!.frequency, L.SQUEAL_F * (1 + L.SQUEAL_F_LEVEL * lv));

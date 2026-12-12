@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { BOSOZOKU, BOSOZOKU_VIEW } from '../config/bosozoku';
 import { PALETTE } from '../config/palette';
+import { GAP } from '../config/jump';
 import { TRAFFIC, TRAFFIC_TYPES, TRAFFIC_VIEW, type TrafficType } from '../config/traffic';
 import type { TrafficPose, TrafficSim } from '../gameplay/Traffic';
 import { createTrackPoint } from '../physics/track/Track';
@@ -37,7 +38,7 @@ const pose: TrafficPose = { active: false, s: 0, d: 0, heading: 0, x: 0, z: 0, s
 const pos = new THREE.Vector3();
 const quat = new THREE.Quaternion();
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
-const ONE = new THREE.Vector3(1, 1, 1);
+const SCALE = new THREE.Vector3(1, 1, 1);
 const MIRROR_X = new THREE.Vector3(-1, 1, 1);
 const mat = new THREE.Matrix4();
 
@@ -298,21 +299,24 @@ export class TrafficView {
     for (let i = 0; i < sim.cars.length; i++) {
       const c = sim.cars[i];
       const boso = c.type === 'bosozoku';
-      const k = boso ? gang++ : 0;
+      const gangIndex = boso ? gang++ : 0;
       sim.poseAt(i, tRender, pose);
       if (!pose.active) continue;
       const ds = sim.deltaS(pose, playerSU);
       if (ds < -TRAFFIC.VIEW_BEHIND || ds > TRAFFIC.VIEW_AHEAD) continue;
       const b = boso ? null : batches[c.type as BatchType];
       if (b && b.count >= b.capacity) continue;
+      // v1.3 (SPEC 13.5): cars shrink away / grow back at the ends of a gap's closed window
+      const k = sim.closureScale(pose.s, c.vLong, GAP.GAP_TRAFFIC_FADE);
+      if (k <= 0) continue;
       track.sampleAt(pose.s, tp);
       const h = lift ? lift(pose.s, c.vLong) : 0;
       pos.set(pose.x, tp.y - pose.d * Math.sin(tp.bank) + h, pose.z);
       euler.set(-Math.atan(tp.grade), pose.heading, tp.bank);
       quat.setFromEuler(euler);
-      mat.compose(pos, quat, ONE);
+      mat.compose(pos, quat, SCALE.setScalar(k));
       if (!b) {
-        this.boso.add(mat, k, tRender);
+        this.boso.add(mat, gangIndex, tRender);
         continue;
       }
       const slot = b.count++;
@@ -320,7 +324,7 @@ export class TrafficView {
       b.paint!.setColorAt(slot, this.paints[c.id % this.paints.length]);
       if (pose.signal !== 0 && blinkOn) {
         // lamps are modelled on the left (+X) side; mirror them for a right signal
-        if (pose.signal > 0) mat.compose(pos, quat, MIRROR_X);
+        if (pose.signal > 0) mat.compose(pos, quat, MIRROR_X.set(-k, k, k));
         b.blink!.setMatrixAt(b.blinkCount++, mat);
       }
     }

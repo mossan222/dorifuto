@@ -1,12 +1,14 @@
 // Things around the deck (SPEC 8.5): ground-level street + sidewalks under the highway, bridge pillars
 // with cap beams (instanced) and the lamp placements on the parapets (drawn by CityModels).
+// v1.3: no pillar / lamp over or right at a gap (its abutments are JumpRampView's, SPEC 13.7).
 import * as THREE from 'three';
 import { DECK, HIGHWAY_CITY } from '../../config/highwayCity';
+import { GAP_VIEW } from '../../config/jump';
 import { PALETTE } from '../../config/palette';
 import { TRACK } from '../../config/track';
 import type { Track } from '../../physics/track/Track';
 import { asphaltTexture, sidewalkTexture } from '../textures';
-import { MeshBuf, ringAt, type Ring } from './HighwayDeck';
+import { deckGapAt, MeshBuf, ringAt, type Ring } from './HighwayDeck';
 import { yawToward, type PropPlacement } from './layoutUtils';
 import { otherDeck, pillarStations } from './StackedLayout';
 
@@ -87,7 +89,7 @@ const UP = new THREE.Vector3(0, 1, 0);
  */
 function buildPillars(track: Track): THREE.Group {
   const c = HIGHWAY_CITY;
-  const list = pillarStations(track);
+  const list = pillarStations(track).filter((s) => !deckGapAt(track, s, GAP_VIEW.ABUT_CLEAR));
   const unit = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const mat = new THREE.MeshLambertMaterial({ color: PALETTE.pillar });
   const cols = new THREE.InstancedMesh(unit, mat, list.length);
@@ -130,6 +132,7 @@ export function lampPlacements(track: Track, chunkLength = TRACK.CHUNK_LENGTH): 
     const side = k % 2 === 0 ? -1 : 1;
     if (s < 2 || s > track.length - 2) continue;
     if (!track.hasWall(s, side)) continue; // no parapet in a hazard section (SPEC 11.3)
+    if (deckGapAt(track, s, GAP_VIEW.ABUT_CLEAR)) continue; // v1.3: no deck there / the cut end
     const r = ringAt(track, s);
     const d = side < 0 ? r.wl - DECK.PARAPET_WIDTH / 2 : r.wr + DECK.PARAPET_WIDTH / 2;
     // arm toward the road centre: −side·n

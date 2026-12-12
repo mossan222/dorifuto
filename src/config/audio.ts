@@ -50,6 +50,11 @@ export const LOOPS = {
   WIND_GAIN_V: 0.07,
   WIND_FROM: 25,
   WIND_RANGE: 40,
+  // v1.3 (SPEC 13.7): long flights — after WIND_AIR_FROM s in the air the wind swells over WIND_AIR_RAMP s
+  WIND_AIR_FROM: 0.8, // s
+  WIND_AIR_RAMP: 0.5, // s
+  WIND_AIR_GAIN: 0.09, // added gain at full swell
+  WIND_AIR_CUTOFF: 1400, // Hz added to the cutoff at full swell
   SQUEAL_F: 1100, // × (1 + SQUEAL_F_LEVEL·level)
   SQUEAL_F_LEVEL: 0.08,
   SQUEAL_Q: 2.2,
@@ -173,6 +178,15 @@ export const SFX_V11 = {
   LAND_NOISE_F: 600, // lowpass
   LAND_NOISE_TIME: 0.1,
   LAND_NOISE_GAIN: 0.25,
+  LAND_THUMP_DROP_SEV: 30, // Hz: the thump starts this much lower per sev (heavier, SPEC 13.7)
+  LAND_SUB_F: [55, 28], // sine sub-thump for hard landings (sev ≥ LAND_SUB_FROM)
+  LAND_SUB_FROM: 0.4,
+  LAND_SUB_TIME: 0.35,
+  LAND_SUB_GAIN: 0.35, // × sev
+  GAP_FALL_WIND_F: [1800, 400], // v1.3 gap fall: bandpass wind sweep
+  GAP_FALL_WIND_TIME: 1.3,
+  GAP_FALL_WIND_GAIN: 0.2,
+  GAP_FALL_THUD_DELAY: 1.4, // s: the distant crash comes a little later than an edge fall
   PIN_KIN_F: [2637, 3136], // wall near-pin award: sine pair
   PIN_KIN_TIME: 0.15,
   PIN_KIN_GAIN: 0.1,

@@ -9,6 +9,7 @@ import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, MINI_TURBO, WALL_PIN } from '../config/boost';
 import { DAMAGE } from '../config/damage';
 import { WRECK_FX } from '../config/fx';
+import { GAP } from '../config/jump';
 import { GHOST } from '../config/ghost';
 import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
@@ -696,7 +697,10 @@ export class Game {
     }
     const air = sim.air;
     if (air.tookOff) bus.emit('takeoff', { vy: air.vy });
-    if (air.landed) bus.emit('land', { sev: air.landSev, clean: air.clean });
+    if (air.landed) bus.emit('land', air.caught ? { sev: air.landSev, clean: false, catch: true } : { sev: air.landSev, clean: air.clean });
+    if (sim.gapApproach >= 0) bus.emit('gap', { phase: 'approach', index: sim.gapApproach });
+    if (air.gapPhase === 'takeoff' || air.gapPhase === 'catch') bus.emit('gap', { phase: air.gapPhase, index: air.gapIndex });
+    else if (air.gapPhase === 'clear') bus.emit('gap', { phase: 'clear', index: air.gapIndex, margin: air.gapMargin });
     if (sim.scrapeChanged) bus.emit('scrape', { on: sim.scraping, side: sim.wallHit.side });
     if (sim.wrongWayChanged) bus.emit('wrongWay', { on: sim.run.wrongWay });
     const tm = sim.timing;
@@ -728,6 +732,14 @@ export class Game {
     bus.on('damage', (e) => {
       if (e.hp === 1) hud.popup('DAMAGE!', 'damage');
     });
+    // v1.3 gap jumps (SPEC 9.2 / 9.3): NICE LANDING still comes from the boost source
+    bus.on('gap', (e) => {
+      if (e.phase === 'approach') {
+        const g = this.sim.jumps.gapSpec(e.index);
+        if (g) hud.showGapAhead(g.gap);
+      } else if (e.phase === 'clear') hud.popup(`GAP CLEAR! +${Math.max(0, Math.round(e.margin ?? 0))}m`, 'gapClear');
+      else if (e.phase === 'catch') hud.popup('EDGE CATCH!', 'gapCatch');
+    });
     bus.on('crash', () => hud.flash(WRECK_FX.FLASH_TIME));
     bus.on('courseOut', (e) => this.beginFall(e.kind, e.side));
     bus.on('takeoff', () => {
@@ -754,10 +766,11 @@ export class Game {
    * Course-out (SPEC 11.3): the car falls off visually from its frozen pose, the camera stops and watches
    * it; a breach throws sparks and parapet pieces first.
    */
-  private beginFall(kind: 'edge' | 'jump' | 'breach', side: -1 | 1): void {
+  private beginFall(kind: 'edge' | 'jump' | 'breach' | 'gap', side: -1 | 1): void {
     const sim = this.sim;
     const c = sim.car;
-    this.fx.fall.begin(c.vx, c.vz, sim.air.airborne ? sim.air.vy : 0, side);
+    // v1.3 gap: no outward roll, nose down only (SPEC 13.7)
+    this.fx.fall.begin(c.vx, c.vz, sim.air.airborne ? sim.air.vy : 0, side, kind === 'gap' ? 0 : WRECK_FX.FALL_ROLL_RATE);
     if (kind === 'breach') {
       const psi = sim.tracker.frame.psi;
       const e = TUNING.CAR_WIDTH / 2;
@@ -986,7 +999,7 @@ export class Game {
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
     this.updateGhost(alpha, realDt);
-    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne }, this.surface);
+    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
     this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
@@ -1049,6 +1062,7 @@ export class Game {
     a.revving = this.fsm.current === 'ready';
     a.timeScale = this.timeFx.timeScale;
     a.airborne = sim.air.airborne;
+    a.airTime = sim.air.airborne ? sim.air.airTime : 0;
     const pin = sim.wallPin;
     a.pinK = pin.active && this.fsm.current === 'playing' ? Math.max(0, Math.min(1, 1 - pin.gap / WALL_PIN.PIN_GAP)) : 0;
     a.pinSide = pin.side;
@@ -1107,6 +1121,24 @@ export class Game {
     hud.setProgress((sim.tracker.sU - this.course.startS) / (sim.goal - this.course.startS));
     const pin = sim.wallPin;
     hud.setWallPin(pin.active && this.fsm.current === 'playing', pin.side, pin.gap, WALL_PIN.PIN_GAP, WALL_PIN.PIN_RAZOR_GAP, pin.len);
+    hud.setGapMarker(this.gapMarker());
+  }
+
+  /** Recommended-speed marker for the gap within GAP_WARN_AT[0] ahead (SPEC 9.2 v1.3), or null. */
+  private gapMarker(): { vRecKmh: number; state: 'ok' | 'min' | 'low' } | null {
+    const sim = this.sim;
+    const jp = sim.jumps;
+    if (jp.gaps.length === 0 || sim.air.airborne || sim.run.finished) return null;
+    const d = jp.distToLip(sim.tracker.sU, true);
+    if (!(d <= GAP.GAP_WARN_AT[0])) return null;
+    const L = sim.track.length;
+    let g = jp.gaps[0];
+    for (const c of jp.gaps) {
+      const r = sim.track.closed ? (((c.lip - sim.tracker.sU) % L) + L) % L : c.lip - sim.tracker.sU;
+      if (Math.abs(r - d) < 1e-6) g = c;
+    }
+    const kmh = carSpeed(sim.car) * 3.6;
+    return { vRecKmh: g.vRecKmh, state: kmh >= g.vRecKmh ? 'ok' : kmh >= g.vMinKmh ? 'min' : 'low' };
   }
 
   private updateDebug(realDt: number, steps: number): void {

@@ -25,6 +25,10 @@ export interface AutopilotConfig {
   AP_JUMP_ALIGN_DIST: number;
   /** v1.1: a bosozoku occupies its 2-lane band while Δs ∈ [−AP_SIDE_CLEAR, AP_AVOID_DIST + this]. */
   AP_BOSO_EXTRA: number;
+  /** v1.3 (SPEC 13.6): from this far before a gap lip the target speed is AP_CRUISE (an untimed slow cruise too). */
+  AP_GAP_RUNUP: number;
+  /** v1.3: no lane change / bosozoku or hazard escape and ψdes = 0 within this distance before a gap lip. */
+  AP_GAP_ALIGN_DIST: number;
   /**
    * v1.1: from this far before a hazard section to its end, the outermost lane on the hazard side is
    * not used (a lane change or a slide on the outside of the curve would leave the deck there).
@@ -54,6 +58,8 @@ export const AUTOPILOT: AutopilotConfig = {
   AP_FOLLOW_K: 0.6, // 1/s
   AP_JUMP_ALIGN_DIST: 60, // m before a lip
   AP_BOSO_EXTRA: 40, // m
+  AP_GAP_RUNUP: 250, // m before a gap lip
+  AP_GAP_ALIGN_DIST: 120, // m before a gap lip
   AP_HAZARD_LEAD: 150, // m (the first warning sign)
   AP_STOP_MARGIN: 15, // m
   AP_STOP_DECEL: 6, // m/s²

@@ -12,6 +12,7 @@ import './ui/styles.css';
 // chosen on the course select).
 // Debug only (?debug=1): ?jump=S adds a temporary jump with its lip at s = S to the started course
 // (TASKS 5-7 visual check, never saved in the course data; ?jumpfence=1 keeps its parapets).
+// ?jumpgap=S (&gap=L, default 40 m) adds a temporary gap jump (SPEC 13) with its lip at s = S (TASKS 6-6).
 // ?bosozoku=0 | 1 | snake | trio: the rare bosozoku off / always (any or the given pattern); default: the
 // course's natural chance (SPEC 11.4).
 // ?hazard=S adds a temporary 80 m hazard section from s = S (TASKS 5-8 / 5-9; ?hazardside=left, default right).
@@ -39,6 +40,12 @@ const jumpParam = Number(params.get('jump'));
 if (debug && params.get('jump') !== null && Number.isFinite(jumpParam)) {
   const c = COURSES[(courseNumber - 1) % COURSES.length];
   c.jumps = [...(c.jumps ?? []), { s: jumpParam, fence: params.get('jumpfence') === '1' }];
+}
+const gapParam = Number(params.get('jumpgap'));
+if (debug && params.get('jumpgap') !== null && Number.isFinite(gapParam)) {
+  const c = COURSES[(courseNumber - 1) % COURSES.length];
+  const len = Number(params.get('gap'));
+  c.jumps = [...(c.jumps ?? []), { s: gapParam, kind: 'gap', gap: Number.isFinite(len) && len > 0 ? len : 40 }];
 }
 const hazardParam = Number(params.get('hazard'));
 if (debug && params.get('hazard') !== null && Number.isFinite(hazardParam)) {

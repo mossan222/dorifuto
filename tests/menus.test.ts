@@ -100,6 +100,8 @@ describe('result statistics (TASKS 4-7)', () => {
     expect(statsLines(base).length).toBe(2); // records without v1.1 stats
     expect(statsLines({ ...base, thrill })[2]).toBe('ジャンプ 1（NICE LANDING 1）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1');
     expect(statsLines({ ...base, thrill: { ...thrill, jumps: 0, bosozokuMet: false, hp: null } })[2]).toBe('ニアピン 3（RAZOR 1）');
+    // v1.3 gap stats (SPEC 9.4)
+    expect(statsLines({ ...base, thrill: { ...thrill, jumps: 2, gapClears: 1, maxJumpDist: 96.6 } })[2]).toBe('ジャンプ 2（NICE LANDING 1・GAP 1・最長 97 m）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1');
   });
 });
 

@@ -141,3 +141,59 @@ describe('TrafficSim (SPEC 4.3)', () => {
     expect(sim.cars).toEqual(fresh.cars);
   });
 });
+
+// v1.3 (SPEC 13.5 / 13.9, TASKS 6-4): closed windows of the gap jumps
+describe('TrafficSim closed windows (SPEC 13.5)', () => {
+  const WIN: [number, number] = [400, 790];
+
+  it('cars inside the window are inactive: not in nearby / boxes; outside it everything matches the open sim', () => {
+    const open = new TrafficSim(CARS, straight);
+    const shut = new TrafficSim(CARS, straight, TUNING, TRAFFIC, [WIN]);
+    const near: TrafficCarState[] = [];
+    let t = 0;
+    let seenInside = 0;
+    for (let i = 0; i < 25 / FIXED_DT; i++) {
+      t += FIXED_DT;
+      open.step(t, FIXED_DT);
+      shut.step(t, FIXED_DT);
+      shut.cars.forEach((c, k) => {
+        const o = open.cars[k];
+        // the schedule itself is untouched
+        expect(c.s).toBe(o.s);
+        expect(c.d).toBe(o.d);
+        const inside = c.s >= WIN[0] && c.s <= WIN[1];
+        expect(c.active).toBe(o.active && !inside);
+        expect(shut.isActive(k)).toBe(c.active);
+        if (inside) seenInside++;
+      });
+      shut.nearby(600, 400, near);
+      for (const c of near) expect(c.s < WIN[0] || c.s > WIN[1]).toBe(true);
+    }
+    expect(seenInside).toBeGreaterThan(100);
+  });
+
+  it('a lap window across s = L wraps', () => {
+    const L = loop.length;
+    const sim = new TrafficSim([{ id: 0, type: 'sedan', lane: 1, s0: L - 60, v: 20 }], loop, TUNING, TRAFFIC, [[L - 50, L + 40]]);
+    expect(sim.inClosed(L - 49)).toBe(true);
+    expect(sim.inClosed(30)).toBe(true);
+    expect(sim.inClosed(41)).toBe(false);
+    expect(sim.inClosed(L - 51)).toBe(false);
+    run(sim, 0, 1);
+    expect(sim.cars[0].active).toBe(false); // s ≈ L − 40: inside
+    run(sim, 1, 6);
+    expect(sim.cars[0].s).toBeCloseTo(60, 3); // past L + 40 → active again
+    expect(sim.cars[0].active).toBe(true);
+  });
+
+  it('closureScale: 1 → 0 over the last fade seconds before the entry, 0 inside, 0 → 1 after the exit', () => {
+    const sim = new TrafficSim(CARS, straight, TUNING, TRAFFIC, [WIN]);
+    const fade = 0.3;
+    expect(sim.closureScale(300, 20, fade)).toBe(1);
+    expect(sim.closureScale(400 - 3, 20, fade)).toBeCloseTo(0.5, 9); // reach 6 m
+    expect(sim.closureScale(500, 20, fade)).toBe(0);
+    expect(sim.closureScale(790 + 3, 20, fade)).toBeCloseTo(0.5, 9);
+    expect(sim.closureScale(900, 20, fade)).toBe(1);
+    expect(new TrafficSim(CARS, straight).closureScale(500, 20, fade)).toBe(1);
+  });
+});

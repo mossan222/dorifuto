@@ -38,4 +38,11 @@ describe('CourseOutFall', () => {
     expect(f.hidden).toBe(false);
     expect(f.dx).toBe(0);
   });
+  it('v1.3 gap fall: no roll, nose down at FALL_PITCH_RATE', () => {
+    const f = new CourseOutFall();
+    f.begin(0, 40, 0, 1, 0);
+    f.update(0.5, 50);
+    expect(f.roll).toBe(0);
+    expect(f.pitch).toBeCloseTo(0.5 * WRECK_FX.FALL_PITCH_RATE * (Math.PI / 180), 6);
+  });
 });

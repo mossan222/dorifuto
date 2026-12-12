@@ -19,6 +19,10 @@ export interface JumpDef {
   angle?: number; // deg, launch angle
   drop?: number; // m: step-down of the landing deck (≤ JUMP_DROP_MAX, 0 on lap courses)
   fence?: boolean; // true = parapets stay solid in the air (no jump course-out). Default false
+  /** v1.3 (SPEC 13): 'kicker' (default) or 'gap' = jump over a missing piece of the elevated road. */
+  kind?: 'kicker' | 'gap';
+  /** v1.3, kind 'gap' only: m from the lip to the far deck edge. */
+  gap?: number;
 }
 
 /** Section without guard rail on one side (SPEC 2.1 / 11.3). */

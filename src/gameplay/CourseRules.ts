@@ -1,8 +1,9 @@
 // Course validity rules (SPEC 2.8), as a pure function so that tests can feed both the real courses
 // (no violation) and broken data (each rule fires). Pure TS.
-import { JUMP } from '../config/jump';
+import { GAP, JUMP } from '../config/jump';
 import { HAZARD_RULES, TRACK, type TrackConfig } from '../config/track';
 import type { CourseDef, JumpDef } from '../courses/CourseTypes';
+import { flight, jumpSpec } from '../physics/track/JumpProfile';
 import { buildPath, segLength } from '../physics/track/PathBuilder';
 import { footprintHalf } from '../physics/track/Stacking';
 import { createTrackPoint, Track } from '../physics/track/Track';
@@ -74,13 +75,70 @@ function maxKappa(track: Track, lo: number, hi: number): number {
   return k;
 }
 
-/** Track range a jump keeps straight and free (SPEC 2.8-7). */
+/** Track range a jump keeps straight and free (SPEC 2.8-7; gap jumps: 2.8-10 (b)). */
 export function jumpZone(j: JumpDef): [number, number] {
+  if (j.kind === 'gap') return [j.s - (j.rampLength ?? GAP.GAP_RAMP_LENGTH) - 20, j.s + GAP.GAP_CLEAR_AFTER];
   return [j.s - (j.rampLength ?? JUMP.JUMP_RAMP_LENGTH) - 20, j.s + JUMP.JUMP_CLEAR_AFTER];
 }
 
+/** Track range a jump lowers the deck over (lip → back to 0), null without a drop. */
+function dropZone(j: JumpDef): [number, number] | null {
+  const spec = jumpSpec(j);
+  if (spec.drop <= 0) return null;
+  const flat = spec.kind === 'gap' ? spec.gap + GAP.GAP_LAND_FLAT : JUMP.JUMP_DROP_FLAT;
+  return [spec.s, spec.s + flat + spec.drop / JUMP.JUMP_DROP_RECOVER_GRADE];
+}
+
+/** SPEC 2.8-10: gap jumps (13章). */
+function validateGap(course: CourseDef, t: Track, j: JumpDef, fail: (rule: string, msg: string) => void): void {
+  const spec = jumpSpec(j);
+  const name = `gap jump at s ${j.s}`;
+  const fmt = (x: number) => x.toFixed(1);
+  const gapEnd = spec.s + spec.gap;
+  const goal = course.type === 'lap' ? 0 : (course.goalS ?? t.length);
+  // (a) length: GAP_MIN … min(GAP_MAX, flight(GAP_DESIGN_SPEED) − GAP_LAND_MARGIN)
+  const maxGap = Math.min(GAP.GAP_MAX, flight(spec, GAP.GAP_DESIGN_SPEED).distance - GAP.GAP_LAND_MARGIN);
+  if (!(spec.gap >= GAP.GAP_MIN && spec.gap <= maxGap)) fail('10a', `${name}: gap ${spec.gap} outside [${GAP.GAP_MIN}, ${fmt(maxGap)}]`);
+  // (b) straight from 20 m before the ramp to GAP_CLEAR_AFTER past the lip
+  const [lo, hi] = jumpZone(j);
+  if (!t.closed && (lo < 0 || hi > t.length)) fail('10b', `${name}: zone outside the course`);
+  else if (maxKappa(t, lo, hi) > 1 / 1000) fail('10b', `${name}: zone [${fmt(lo)}, ${fmt(hi)}] is not straight`);
+  // (c) no fence; drop ≤ JUMP_DROP_MAX; the lowered landing deck keeps clear of CPs / other jumps (and of
+  // the line on a lap — a sprint goal may sit on the landing deck)
+  if (j.fence) fail('10c', `${name}: fence over a gap`);
+  if (spec.drop < 0 || spec.drop > JUMP.JUMP_DROP_MAX) fail('10c', `${name}: drop ${spec.drop}`);
+  const dz = dropZone(j);
+  if (dz) {
+    const lowered: [number, number] = [gapEnd, dz[1]];
+    for (const cp of course.checkpoints) if (inRange(t, cp, lowered[0], lowered[1])) fail('10c', `${name}: checkpoint ${cp} on the lowered deck`);
+    if (course.type === 'lap' && inRange(t, 0, lowered[0], lowered[1])) fail('10c', `${name}: the line on the lowered deck`);
+    for (const o of course.jumps ?? []) {
+      if (o === j) continue;
+      const oz = jumpZone(o);
+      if (overlaps(t, lowered[0], lowered[1], o.s - (o.rampLength ?? jumpSpec(o).rampLength), oz[1])) fail('10c', `${name}: lowered deck overlaps the jump at ${o.s}`);
+    }
+  }
+  // (d) nothing timed / special from the ramp start to 20 m past the far edge; gates also ≥ JUMP_GATE_LEAD before the lip
+  const d0 = spec.s - spec.rampLength;
+  const d1 = gapEnd + 20;
+  for (const cp of course.checkpoints) if (inRange(t, cp, d0, d1)) fail('10d', `${name}: checkpoint ${cp} at the gap`);
+  if (inRange(t, goal, d0, d1)) fail('10d', `${name}: goal at the gap`);
+  if (inRange(t, course.startS, d0, d1)) fail('10d', `${name}: start at the gap`);
+  for (const g of course.gates) {
+    if (inRange(t, g.s, Math.min(d0, spec.s - JUMP.JUMP_GATE_LEAD), d1)) fail('10d', `${name}: gate at ${g.s} too close`);
+  }
+  for (const x of course.extraLanes ?? []) if (overlaps(t, d0, d1, x.sStart, x.sEnd)) fail('10d', `${name}: overlaps a merge lane`);
+  for (const hz of course.hazards ?? []) if (overlaps(t, d0, d1, hz.sStart, hz.sEnd)) fail('10d', `${name}: overlaps a hazard`);
+  // (e) the traffic closed window keeps off the start and the bosozoku meeting range
+  const w0 = spec.s - GAP.GAP_TRAFFIC_BEFORE;
+  const w1 = gapEnd + GAP.GAP_TRAFFIC_AFTER;
+  if (overlaps(t, w0, w1, course.startS - 50, course.startS + 50)) fail('10e', `${name}: closed window [${fmt(w0)}, ${fmt(w1)}] reaches the start`);
+  const br = course.bosozoku?.sRange;
+  if (br && overlaps(t, w0, w1, br[0], br[1])) fail('10e', `${name}: closed window [${fmt(w0)}, ${fmt(w1)}] overlaps the bosozoku range`);
+}
+
 /**
- * Check a course against SPEC 2.8 rules 1–9. Returns one message per violation (empty = valid),
+ * Check a course against SPEC 2.8 rules 1–10. Returns one message per violation (empty = valid),
  * each prefixed with its rule number (e.g. `2.8-5b`).
  */
 export function validateCourse(course: CourseDef, cfg: TrackConfig = TRACK): string[] {
@@ -226,10 +284,14 @@ export function validateCourse(course: CourseDef, cfg: TrackConfig = TRACK): str
     }
   }
 
-  // 7. jumps
+  // 7. jumps (kicker); 10. gap jumps (v1.3)
   const jumps = course.jumps ?? [];
   const hazards = course.hazards ?? [];
   for (const j of jumps) {
+    if (j.kind === 'gap') {
+      validateGap(course, t, j, fail);
+      continue;
+    }
     const [lo, hi] = jumpZone(j);
     const name = `jump at s ${j.s}`;
     if (!t.closed && (lo < 0 || hi > L)) fail('7', `${name}: zone outside the course`);

@@ -173,9 +173,12 @@ export class CourseOutFall {
   private vz = 0;
   private vy = 0;
   private side: -1 | 1 = 1;
+  /** deg/s outward roll (0 for a gap fall: straight down, nose first — SPEC 13.7). */
+  private rollRate: number = WRECK_FX.FALL_ROLL_RATE;
 
   /** Start at the course-out: plane velocity (vx, vz), vertical speed vy (airborne), outward side. */
-  begin(vx: number, vz: number, vy: number, side: -1 | 1): void {
+  begin(vx: number, vz: number, vy: number, side: -1 | 1, rollRate: number = WRECK_FX.FALL_ROLL_RATE): void {
+    this.rollRate = rollRate;
     this.active = true;
     this.hidden = this.justHidden = false;
     this.t = 0;
@@ -199,7 +202,7 @@ export class CourseOutFall {
     this.dx += this.vx * dt;
     this.dz += this.vz * dt;
     this.dy += this.vy * dt;
-    this.roll += this.side * c.FALL_ROLL_RATE * (Math.PI / 180) * dt;
+    this.roll += this.side * this.rollRate * (Math.PI / 180) * dt;
     this.pitch += c.FALL_PITCH_RATE * (Math.PI / 180) * dt;
     if (baseY + this.dy < 0 || this.t >= c.FALL_HIDE_TIME) {
       this.hidden = true;

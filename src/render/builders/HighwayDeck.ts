@@ -5,6 +5,8 @@
 // v1.1: a step-down jump (drop > 0, SPEC 11.2) lowers the deck after its lip: setDeckJumps registers it
 // per track, ringAt follows it (road, parapets, markings, gantries, pillars, lamps) and the swept strips
 // are split at the lip (the step face itself is drawn by JumpRampView).
+// v1.3: a gap jump (SPEC 13.7) leaves the deck out over (lip, gapEnd) — no road, markings, parapets or
+// underside there — and gets decorative exit / entry ramps at its traffic window ends (SPEC 13.5).
 import * as THREE from 'three';
 import { DECK } from '../../config/highwayCity';
 import { PALETTE } from '../../config/palette';
@@ -95,6 +97,8 @@ const tmpPoint = createTrackPoint();
 interface DeckDrop {
   offset: (s: number) => number;
   lips: number[];
+  /** v1.3: open gaps [lip, gapEnd] (course s; the deck is missing in between). */
+  gaps: [number, number][];
 }
 const deckDrops = new WeakMap<Track, DeckDrop>();
 
@@ -105,8 +109,21 @@ const deckDrops = new WeakMap<Track, DeckDrop>();
 export function setDeckJumps(track: Track, jumps: readonly JumpDef[] | undefined): void {
   const prof = new JumpProfile(jumps, track);
   const lips = prof.jumps.filter((j) => j.drop > 0).map((j) => j.s);
-  if (lips.length) deckDrops.set(track, { offset: (s) => prof.deckOffset(s), lips });
+  const gaps = prof.gaps.map((g): [number, number] => [g.lip, g.gapEnd]);
+  if (lips.length || gaps.length) deckDrops.set(track, { offset: (s) => prof.deckOffset(s), lips, gaps });
   else deckDrops.delete(track);
+}
+
+/** v1.3: the deck is missing at s (inside a gap jump's gap grown by `margin` at both ends). */
+export function deckGapAt(track: Track, s: number, margin = 0): boolean {
+  const g = deckDrops.get(track)?.gaps;
+  if (!g) return false;
+  for (const [a, b] of g) {
+    const lo = a - margin;
+    const hi = b + margin;
+    if (track.closed ? track.wrapS(s - lo) < hi - lo : s > lo && s < hi) return true;
+  }
+  return false;
 }
 
 /** Visual deck height offset at s (≤ 0 on a lowered landing deck, else 0). */
@@ -129,9 +146,13 @@ export function ringAt(track: Track, s: number, out?: Ring): Ring {
   return r;
 }
 
-/** s values where a wall jumps outward (merge-lane entries) or the deck steps down (drop lips): strips are split there. */
+/** s values where a wall jumps outward (merge-lane entries), the deck steps down (drop lips) or a gap ends: strips are split there. */
 function wallSteps(track: Track): number[] {
-  return [...track.extraLanes.map((e) => e.sStart), ...(deckDrops.get(track)?.lips ?? [])];
+  const d = deckDrops.get(track);
+  const ends = (d?.gaps ?? []).map(([, b]) => (track.closed ? track.wrapS(b) : b));
+  const w = (s: number) => (track.closed ? track.wrapS(s) : s);
+  const lips = [...(d?.lips ?? []), ...(d?.gaps ?? []).map(([a]) => a)].map(w);
+  return [...new Set([...track.extraLanes.map((e) => e.sStart), ...lips, ...ends])];
 }
 
 /**
@@ -149,6 +170,7 @@ export function ringRuns(track: Track, a: number, b: number, breaks: readonly nu
     for (let s = Math.ceil(lo / TRACK.DECK_DS) * TRACK.DECK_DS; s < hi; s += TRACK.DECK_DS) ss.add(s);
     for (const s of breaks) if (s > lo && s < hi) ss.add(s);
     const list = [...ss].sort((p, q) => p - q);
+    if (deckGapAt(track, (lo + hi) / 2)) continue; // v1.3: no deck over a gap
     if (list.length >= 2) runs.push(list.map((s) => ringAt(track, s)));
   }
   return runs;
@@ -368,6 +390,7 @@ function buildCurveSigns(track: Track): THREE.Mesh | null {
     const here = s;
     s += k > 1 / DECK.CHEVRON_TIGHT_R ? DECK.CHEVRON_SPACING_TIGHT : DECK.CHEVRON_SPACING;
     if (k < 1 / DECK.CHEVRON_MAX_R) continue;
+    if (deckGapAt(track, here, 2)) continue;
     const right = p.kappa < 0; // right-hand curve: board on the left, arrows point right
     if (!track.hasWall(here, right ? -1 : 1)) continue; // no parapet in a hazard section
     const d = right ? track.wallLeft(here) - pw / 2 : track.wallRight(here) + pw / 2;
@@ -409,8 +432,11 @@ function endWall(track: Track, s: number, structure: THREE.BufferGeometry[]): vo
   );
 }
 
-/** Decorative merge ramp rising from the ground to the merge lane at sStart. */
-function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number): void {
+/**
+ * Decorative merge ramp rising from the ground to the merge lane at sStart. v1.3: dir −1 = an exit ramp
+ * leaving the deck at sStart and going down ahead of it (gap traffic window, SPEC 13.5).
+ */
+function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number, dir: 1 | -1 = 1): void {
   const lw = TRACK.LANE_WIDTH;
   const dEnd = side * (track.halfWidth + lw / 2);
   const dFoot = dEnd + side * DECK.RAMP_OFFSET;
@@ -418,9 +444,10 @@ function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number): void
   // Foot: beside the road RAMP_LENGTH back (a chord on the inside of a curve that bends toward the
   // ramp side), or straight back along the tangent at sStart when the road before it bends away from
   // the ramp (the hairpin-exit JCT merge) — the chord would cut across that curve's deck.
-  const sFoot = Math.max(0, sStart - DECK.RAMP_LENGTH);
+  const sFoot = dir > 0 ? Math.max(0, sStart - DECK.RAMP_LENGTH) : Math.min(track.length, sStart + DECK.RAMP_LENGTH);
   const psi0 = track.sampleAt(sStart, createTrackPoint()).psi;
-  const turn = wrapPi(psi0 - track.sampleAt(sFoot, createTrackPoint()).psi); // > 0: left turn
+  // turn along the ramp's travel (foot → top merging in, top → foot exiting); > 0: left turn
+  const turn = dir * wrapPi(psi0 - track.sampleAt(sFoot, createTrackPoint()).psi);
   let p0: { x: number; y: number; z: number };
   if (side * turn < 0) {
     p0 = track.toWorld(sFoot, dFoot, { x: 0, y: 0, z: 0 });
@@ -462,10 +489,11 @@ function addRamp(buf: MeshBuf, track: Track, side: -1 | 1, sStart: number): void
   buf.strip(rings, wl, 0, wr, 0, top);
   buf.strip(rings, wr, 0, wr, -th, sideC);
   buf.strip(rings, wr, -th, wl, -th, C(PALETTE.deckBottom));
-  // parapet on the outer side only
-  const o = side < 0 ? wl : wr;
-  const oo: Profile = (r) => o(r) + side * pw;
-  if (side < 0) {
+  // parapet on the outer side only (an exit ramp is swept backwards: its outer side is the other one)
+  const ps = side * dir;
+  const o = ps < 0 ? wl : wr;
+  const oo: Profile = (r) => o(r) + ps * pw;
+  if (ps < 0) {
     buf.strip(rings, oo, 0, oo, ph, par);
     buf.strip(rings, oo, ph, o, ph, par);
     buf.strip(rings, o, ph, o, 0, par);
@@ -526,6 +554,12 @@ export function buildHighwayDeck(course: CourseDef, track: Track): HighwayDeckVi
 
   const extras = new MeshBuf();
   for (const x of track.extraLanes) addRamp(extras, track, x.side === 'left' ? -1 : 1, x.sStart);
+  // v1.3 (SPEC 13.5): the traffic leaves by a left exit before a gap and comes back by a right entry after it
+  for (const g of new JumpProfile(course.jumps, track).gaps) {
+    const wrap = (s: number) => (track.closed ? track.wrapS(s) : s);
+    if (track.closed || g.closeFrom > DECK.RAMP_LENGTH) addRamp(extras, track, -1, wrap(g.closeFrom), -1);
+    if (track.closed || g.closeTo < track.length - DECK.RAMP_LENGTH) addRamp(extras, track, 1, wrap(g.closeTo), 1);
+  }
   const em = mesh(extras, m.structure, true);
   if (em) group.add(em);
 

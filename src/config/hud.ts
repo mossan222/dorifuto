@@ -6,4 +6,6 @@ export const HUD_FX = {
   SPEED_GLOW_FROM: 47, // m/s: speedometer glows from here (= speed lines start, SPEC 6.4)
   POPUP_TIME_BOSO: 1.2, // s: BOSOZOKU NEAR MISS!! (SPEC 9.3 v1.1)
   BOSO_WARN_TIME: 2, // s: ⚠ BOSOZOKU! blinking (SPEC 9.2 v1.1)
+  GAP_WARN_TIME: 2, // s: GAP 50m AHEAD (SPEC 9.2 v1.3)
+  SPEED_GAUGE_MAX: 270, // km/h at the end of the speedometer arc (270°)
 };

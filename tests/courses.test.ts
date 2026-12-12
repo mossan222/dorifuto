@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { TRACK } from '../src/config/track';
 import { COURSES, getCourse, getCourseById } from '../src/courses';
 import { bayside } from '../src/courses/bayside';
-import type { CourseDef, PathSeg } from '../src/courses/CourseTypes';
+import type { CourseDef, JumpDef, PathSeg } from '../src/courses/CourseTypes';
 import { findHairpins, validateCourse } from '../src/gameplay/CourseRules';
 import { Track } from '../src/physics/track/Track';
 
@@ -155,6 +155,22 @@ describe('rule violations fire (TASKS 5-1)', () => {
     fires({ ...base, jumps: [{ s: 2400 }], gates: [{ s: 2380, lane: 1 }] }, '7');
     fires({ ...base, jumps: [{ s: 2400, drop: 4 }] }, '7');
     expect(validateCourse({ ...base, jumps: [{ s: 2400, drop: 1.5 }] })).toEqual([]);
+  });
+
+  it('10 (v1.3 gap): too long / too short, on a curve, fenced, CP / gate at the gap, CP on the lowered deck, window vs bosozoku', () => {
+    const gap = (o: Partial<JumpDef> = {}): JumpDef[] => [{ s: 2360, kind: 'gap', gap: 40, ...o }];
+    expect(validateCourse({ ...base, jumps: gap() })).toEqual([]); // bayside's final straight: valid
+    fires({ ...base, jumps: gap({ gap: 58 }) }, '10a'); // > flight(44 m/s) − 10 ≈ 53.8
+    fires({ ...base, jumps: gap({ gap: 20 }) }, '10a');
+    fires({ ...base, jumps: gap({ s: 1250 }) }, '10b'); // inside the 135° right
+    fires({ ...base, jumps: gap({ fence: true }) }, '10c');
+    fires({ ...base, jumps: gap({ drop: 4 }) }, '10c');
+    fires({ ...base, jumps: gap(), checkpoints: [700, 1450, 2450] }, '10c'); // on the lowered landing deck
+    fires({ ...base, jumps: gap(), checkpoints: [700, 1450, 2380] }, '10d'); // over the gap
+    fires({ ...base, jumps: gap(), gates: [{ s: 2340, lane: 1 }] }, '10d'); // < JUMP_GATE_LEAD before the lip
+    fires({ ...base, jumps: gap(), bosozoku: { sRange: [1500, 2200] } }, '10e'); // window from 2160
+    // the kicker rule 7 does not apply to a gap (its 150 m straight / lowered deck are 10's)
+    expect(validateCourse({ ...base, jumps: gap() }).some((m) => m.startsWith('2.8-7'))).toBe(false);
   });
 
   it('8: a hazard on the inside of a curve / too long / three of them', () => {

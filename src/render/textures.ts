@@ -506,3 +506,93 @@ export function curbTexture(): THREE.Texture {
   g.fillRect(0, 32, 16, 32);
   return finish(key, c);
 }
+
+/**
+ * v1.3 gap signs atlas (SPEC 13.7 / 13.5): top half the amber advance sign `GAP 50m ／ MIN 155 km/h`, bottom
+ * half the traffic closure `本線通行止め / EXIT ONLY` (v 0.5–1 / 0–0.5).
+ */
+export function gapSignTexture(gapM: number, kmh: number): THREE.Texture {
+  const key = `gapSign:${gapM}:${kmh}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(512, 256);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // advance sign (amber)
+  g.fillStyle = '#ffb000';
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = '#141414';
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, 496, 112);
+  g.fillStyle = '#141414';
+  g.font = 'bold 50px "Segoe UI", Arial, sans-serif';
+  g.fillText(`GAP ${Math.round(gapM)}m`, 256, 44);
+  g.font = 'bold 36px "Segoe UI", Arial, sans-serif';
+  g.fillText(`MIN ${kmh} km/h`, 256, 94);
+  // closure (red)
+  g.fillStyle = '#c8141c';
+  g.fillRect(0, 128, 512, 128);
+  g.strokeStyle = '#ffffff';
+  g.strokeRect(8, 136, 496, 112);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 46px "Segoe UI", "Yu Gothic", "Meiryo", sans-serif';
+  g.fillText('本線通行止め', 256, 172);
+  g.font = 'bold 34px "Segoe UI", Arial, sans-serif';
+  g.fillText('◀ EXIT ONLY', 256, 222);
+  return finish(key, c, false);
+}
+
+/** v1.3 gap road paint atlas: `GAP` (v 0.5–1) and `LANDING ▲` (v 0–0.5), stretched along the track. */
+export function gapPaintTexture(): THREE.Texture {
+  const key = 'gapPaint';
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(256, 1024);
+  g.clearRect(0, 0, 256, 1024);
+  g.fillStyle = 'rgba(255,255,255,0.92)';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const word = (text: string, cy: number, px: number) => {
+    g.save();
+    g.translate(128, cy);
+    g.scale(1, 2.6);
+    g.font = `bold ${px}px "Segoe UI", Arial, sans-serif`;
+    g.fillText(text, 0, 0);
+    g.restore();
+  };
+  word('GAP', 256, 150);
+  g.fillStyle = 'rgba(120,255,150,0.92)';
+  word('▲', 690, 120);
+  word('LANDING', 880, 56);
+  return finish(key, c, false);
+}
+
+/**
+ * v1.3 landing guide lights (SPEC 13.7): `rows` rows of one LED cell each (u: one LED per repeat); row 0 is
+ * the brightest, the next ones fade (a chasing head when the v offset steps). A fresh texture per call (its
+ * offset is animated per course).
+ */
+export function landingLightTexture(rows: number): THREE.Texture {
+  const [c, g] = canvas(64, 64 * rows);
+  g.clearRect(0, 0, 64, 64 * rows);
+  for (let k = 0; k < rows; k++) {
+    const a = [1, 0.5, 0.28, 0.16, 0.12, 0.12][Math.min(k, 5)];
+    const cy = 64 * rows - (k * 64 + 32); // row 0 at the bottom (v = 0)
+    g.save();
+    g.translate(32, cy);
+    g.scale(1, 0.3); // a cell is stretched ×3 along the track
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, 26);
+    grad.addColorStop(0, `rgba(255,255,255,${a})`);
+    grad.addColorStop(0.45, `rgba(255,255,255,${a * 0.85})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(0, 0, 26, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}

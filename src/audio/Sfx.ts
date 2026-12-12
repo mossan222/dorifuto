@@ -38,7 +38,7 @@ export class Sfx {
     // v1.1
     bus.on('damage', () => this.play('damage', () => this.damage()));
     bus.on('crash', () => this.play('crash', () => this.crash()));
-    bus.on('courseOut', () => this.play('courseOut', () => this.courseOut()));
+    bus.on('courseOut', (e) => this.play('courseOut', () => this.courseOut(e.kind === 'gap')));
     bus.on('wallPin', (e) => {
       if (e.phase === 'award') this.play('wallPin', () => this.pinAward(e.combo ?? 1));
     });
@@ -240,11 +240,16 @@ export class Sfx {
     this.noise('highpass', v.CRASH_GLASS_F, v.CRASH_GLASS_F, 0.7, 0, v.CRASH_GLASS_TIME, v.CRASH_GLASS_GAIN);
   }
 
-  /** Course-out (v1.1): falling whistle, then a distant crash (the breach wall hit comes from `contact`). */
-  courseOut(): void {
+  /**
+   * Course-out (v1.1): falling whistle, then a distant crash (the breach wall hit comes from `contact`).
+   * v1.3 gap fall: a falling wind sweep on top, the crash a little later (SPEC 13.7).
+   */
+  courseOut(gap = false): void {
     const v = SFX_V11;
     this.tone('sine', v.COURSE_OUT_WHISTLE_F[0], v.COURSE_OUT_WHISTLE_F[1], 0, v.COURSE_OUT_WHISTLE_TIME, v.COURSE_OUT_WHISTLE_GAIN);
-    this.noise('lowpass', v.COURSE_OUT_THUD_F, v.COURSE_OUT_THUD_F, 0.7, v.COURSE_OUT_THUD_DELAY, v.COURSE_OUT_THUD_TIME, v.COURSE_OUT_THUD_GAIN);
+    if (gap) this.noise('bandpass', v.GAP_FALL_WIND_F[0], v.GAP_FALL_WIND_F[1], 0.8, 0, v.GAP_FALL_WIND_TIME, v.GAP_FALL_WIND_GAIN);
+    const delay = gap ? v.GAP_FALL_THUD_DELAY : v.COURSE_OUT_THUD_DELAY;
+    this.noise('lowpass', v.COURSE_OUT_THUD_F, v.COURSE_OUT_THUD_F, 0.7, delay, v.COURSE_OUT_THUD_TIME, v.COURSE_OUT_THUD_GAIN);
   }
 
   /** Wall near-pin award (v1.1): "kin" (sine pair) + the near-miss ding (shared combo pitch). */
@@ -260,10 +265,15 @@ export class Sfx {
     this.noise('bandpass', v.TAKEOFF_F[0], v.TAKEOFF_F[1], 1.5, 0, v.TAKEOFF_TIME, v.TAKEOFF_GAIN);
   }
 
-  /** Landing (v1.1): thump by severity + a short noise; a clean landing adds the sparkle. */
+  /**
+   * Landing (v1.1): thump by severity + a short noise; a clean landing adds the sparkle. v1.3: heavier with
+   * sev — a lower thump and a sub-thump for hard (big-jump) landings (SPEC 13.7).
+   */
   land(sev: number, clean: boolean): void {
     const v = SFX_V11;
-    this.tone('sine', v.LAND_THUMP_F[0], v.LAND_THUMP_F[1], 0, v.LAND_THUMP_TIME, v.LAND_THUMP_GAIN + v.LAND_THUMP_GAIN_SEV * sev);
+    const f0 = v.LAND_THUMP_F[0] - v.LAND_THUMP_DROP_SEV * Math.min(1, sev);
+    this.tone('sine', f0, v.LAND_THUMP_F[1], 0, v.LAND_THUMP_TIME, v.LAND_THUMP_GAIN + v.LAND_THUMP_GAIN_SEV * sev);
+    if (sev >= v.LAND_SUB_FROM) this.tone('sine', v.LAND_SUB_F[0], v.LAND_SUB_F[1], 0, v.LAND_SUB_TIME, v.LAND_SUB_GAIN * Math.min(1, sev));
     this.noise('lowpass', v.LAND_NOISE_F, v.LAND_NOISE_F, 0.7, 0, v.LAND_NOISE_TIME, v.LAND_NOISE_GAIN);
     if (clean) this.sparkle();
   }

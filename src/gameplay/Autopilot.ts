@@ -1,6 +1,7 @@
 // Autopilot (SPEC 5.8): curvature look-ahead speed + feed-forward / P lane keeping. Pure function.
 // Traffic avoidance is an optional input; without cars the bot keeps its current lane.
 // v1.1: straight take-off before a jump lip; a bosozoku occupies its 2-lane band (SPEC 11.4).
+// v1.3 (SPEC 13.6): full cruise from AP_GAP_RUNUP before a gap lip, straight from AP_GAP_ALIGN_DIST.
 import { AUTOPILOT, type AutopilotConfig } from '../config/autopilot';
 import { TUNING, type Tuning } from '../config/tuning';
 import { forwardSpeed, steerMaxRad, type CarState, type DriveInput } from '../physics/CarPhysics';
@@ -46,6 +47,9 @@ export function autopilot(
   jumps: JumpProfile | null = null,
 ): DriveInput {
   const v = forwardSpeed(car);
+  // v1.3 (SPEC 13.6): the run-up to a gap is taken at AP_CRUISE whatever the cruise asked for (FINISH / RESULT 18 m/s too)
+  const gapDist = jumps !== null && jumps.gaps.length > 0 ? jumps.distToLip(sU, true) : Infinity;
+  if (gapDist <= cfg.AP_GAP_RUNUP) cruise = cfg.AP_CRUISE;
   const look = Math.max(cfg.AP_LOOKAHEAD_MIN, v * cfg.AP_LOOKAHEAD_TIME);
   let kMax = 0;
   for (let x = 0; x <= look; x += cfg.AP_LOOKAHEAD_STEP) {
@@ -60,7 +64,7 @@ export function autopilot(
     vT = Math.min(vT, Math.sqrt(2 * cfg.AP_STOP_DECEL * Math.max(0, left)));
   }
   // v1.1 (SPEC 5.8): before a lip, no lane change and no lateral correction (straight take-off)
-  const align = jumps !== null && jumps.distToLip(sU) <= cfg.AP_JUMP_ALIGN_DIST;
+  const align = jumps !== null && (jumps.distToLip(sU) <= cfg.AP_JUMP_ALIGN_DIST || gapDist <= cfg.AP_GAP_ALIGN_DIST);
   const hz = hazardLanes(track, f.s, cfg);
   let target = laneAt(track, f.d);
   if (!align) {
