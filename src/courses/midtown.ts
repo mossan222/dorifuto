@@ -5,7 +5,7 @@
 import type { CourseDef, PathSeg } from './CourseTypes';
 
 const HALF: PathSeg[] = [
-  { kind: 'straight', length: 160 }, // start / finish straight (2nd half: the fenced kicker)
+  { kind: 'straight', length: 160 }, // start / finish straight
   { kind: 'arc', radius: 110, angle: -35 }, // chicane (left) …
   { kind: 'arc', radius: 110, angle: 35 }, // … flick back right
   { kind: 'straight', length: 100, rise: 5 }, // uphill braking zone (boards 150 / 100 / 50 m)
@@ -13,12 +13,12 @@ const HALF: PathSeg[] = [
   { kind: 'straight', length: 70 }, // exit → gate on the inside lane
   { kind: 'arc', radius: 90, angle: -60 }, // S-bend (left) …
   { kind: 'arc', radius: 90, angle: 60, rise: -5 }, // … (right), downhill
-  { kind: 'straight', length: 40 }, // + next half's 160 m = 200 m straight
+  { kind: 'straight', length: 90 }, // + next half's 160 m = 250 m straight (2nd: ramp 900–940 → 40 m gap)
 ];
 
 export const midtown: CourseDef = {
   id: 'midtown',
-  version: 1,
+  version: 2, // v2 (SPEC 13.8): #9 40 → 90 m, road gap; old PBs / ghosts are dropped
   name: 'MIDTOWN LOOP',
   subtitle: 'ミッドタウン・ループ',
   difficulty: 2,
@@ -28,16 +28,16 @@ export const midtown: CourseDef = {
   lanes: 3,
   startS: 0,
   startLane: 1,
-  checkpoints: [600, 1200],
+  checkpoints: [600, 1250],
   gates: [
     { s: 300, lane: 1 }, // chicane exit, straight, centre lane (beginner)
     { s: 590, lane: 2 }, // hairpin 1 exit, inside
-    { s: 1182, lane: 0 }, // 2nd chicane exit, slow lane
-    { s: 1470, lane: 2 }, // hairpin 2 exit, inside
+    { s: 1232, lane: 0 }, // 2nd chicane exit, slow lane
+    { s: 1520, lane: 2 }, // hairpin 2 exit, inside
   ],
-  jumps: [{ s: 930, fence: true }], // 2nd-half S/F straight: fenced kicker, lands before the chicane
+  jumps: [{ s: 940, kind: 'gap', gap: 40 }], // 2nd-half S/F straight: ramp 900–940, gap 940–980, clear by 1090
   hazards: [{ sStart: 760, sEnd: 840, side: 'left' }], // 1st-half S-bend, outside of the right curve (works)
-  bosozoku: { sRange: [250, 1500] },
+  bosozoku: { sRange: [150, 700] }, // clear of the closed window 740–1130 (SPEC 13.5)
   traffic: {
     seed: 202,
     laneChangeProb: 0.2,
@@ -48,6 +48,6 @@ export const midtown: CourseDef = {
     ],
   },
   timeLimit: 90,
-  medals: { gold: 45.0, silver: 49.0, bronze: 56.0 }, // provisional (bot 53.6 s, TASKS 4-12)
+  medals: { gold: 47.0, silver: 51.0, bronze: 58.0 }, // provisional v2: +2 s (bot 55.7 s, TASKS 6-8)
   scenery: { seed: 22, frontDensity: 1.0 },
 };

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- HIGHWAY DRIFT ATTACK master icon (SPEC 14.4). Key elements stay inside the central 80% circle (maskable). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b0d12"/>
+      <stop offset="1" stop-color="#1a1f2b"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff5a61"/>
+      <stop offset="0.45" stop-color="#e8202a"/>
+      <stop offset="1" stop-color="#8e0c13"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4a66"/>
+      <stop offset="1" stop-color="#121822"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- elevated highway: deck, guardrail light, piers -->
+  <g id="highway">
+    <rect x="170" y="806" width="56" height="218" fill="#121620"/>
+    <rect x="484" y="792" width="56" height="232" fill="#121620"/>
+    <rect x="798" y="778" width="56" height="246" fill="#121620"/>
+    <path d="M0 792 L1024 744 L1024 790 L0 840 Z" fill="#283043"/>
+    <path d="M0 784 L1024 736" stroke="#33e6ff" stroke-opacity="0.55" stroke-width="7"/>
+  </g>
+  <!-- drift sparks from the rear wheel: mini-turbo stage colours (blue → orange → purple) -->
+  <g id="sparks" fill="none" stroke-linecap="round" filter="url(#glow)">
+    <path d="M292 742 Q200 742 150 640" stroke="#c04bff" stroke-width="20"/>
+    <path d="M300 724 Q218 716 182 618" stroke="#ff9a1f" stroke-width="20"/>
+    <path d="M312 704 Q240 690 216 600" stroke="#3fa9ff" stroke-width="20"/>
+    <circle cx="162" cy="586" r="9" fill="#ffd27a" stroke="none"/>
+    <circle cx="132" cy="610" r="7" fill="#e3a8ff" stroke="none"/>
+    <circle cx="206" cy="562" r="7" fill="#9fd3ff" stroke="none"/>
+  </g>
+  <ellipse cx="520" cy="742" rx="280" ry="24" fill="#000" opacity="0.55"/>
+  <!--car-->
+  <g id="car" transform="rotate(-7 512 580)">
+    <rect x="262" y="640" width="84" height="96" rx="20" fill="#07090d"/>
+    <rect x="678" y="640" width="84" height="96" rx="20" fill="#07090d"/>
+    <path d="M392 478 L432 398 Q512 380 592 398 L632 478 Z" fill="url(#glass)"/>
+    <path d="M440 404 Q512 390 584 404 L596 430 Q512 416 428 430 Z" fill="#6f86ad" opacity="0.5"/>
+    <path d="M256 572 Q262 486 382 470 L642 470 Q762 486 768 572 L776 650 Q776 690 736 694 L288 694 Q248 690 248 650 Z" fill="url(#body)"/>
+    <path d="M296 484 L728 484 L718 504 L306 504 Z" fill="#6e0a10"/>
+    <rect x="286" y="544" width="132" height="26" rx="12" fill="#ff2b4f" filter="url(#glow)"/>
+    <rect x="606" y="544" width="132" height="26" rx="12" fill="#ff2b4f" filter="url(#glow)"/>
+    <path d="M330 646 L694 646 L678 680 L346 680 Z" fill="#2a0508"/>
+    <circle cx="462" cy="664" r="13" fill="#3fa9ff" filter="url(#glow)"/>
+    <circle cx="562" cy="664" r="13" fill="#3fa9ff" filter="url(#glow)"/>
+  </g>
+  <!--/car-->
+</svg>

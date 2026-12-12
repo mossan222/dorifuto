@@ -13,7 +13,9 @@ export const TitleState: State<Game, StateName> = {
     g.demoStep();
   },
   update(g) {
-    if (g.input.anyPressed()) g.fsm.change('courseSelect');
+    // installed app (SPEC 14.7): Esc does nothing on the title
+    const go = g.standalone ? g.input.anyPressedExcept('Escape') : g.input.anyPressed();
+    if (go) g.fsm.change('courseSelect');
   },
   exit(g) {
     g.titleScreen.hide();

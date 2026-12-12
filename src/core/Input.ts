@@ -91,6 +91,12 @@ export class Input {
     return this.pressed.size > 0;
   }
 
+  /** Any key pressed this frame other than `code`. */
+  anyPressedExcept(code: string): boolean {
+    for (const c of this.pressed) if (c !== code) return true;
+    return false;
+  }
+
   /** Update analog values. Call once per fixed physics step. */
   sample(dt: number, r: InputRates = INPUT_RATES): void {
     const d = this.drive;

@@ -5,6 +5,7 @@ import { FIXED_DT } from '../src/config/tuning';
 import { autopilot, type AutopilotTrafficCar } from '../src/gameplay/Autopilot';
 import type { RaceSim } from '../src/gameplay/RaceSim';
 import type { DriveInput } from '../src/physics/CarPhysics';
+import { wrapPi } from '../src/physics/math2d';
 
 export interface BotResult {
   hardHits: number;
@@ -28,6 +29,32 @@ export function runBot(sim: RaceSim, avoid: boolean, maxTime: number, onStep?: (
   // the game sets 'goal' in Game.finishRun; the sim only reports the timing
   if (sim.timing.finished && sim.run.outcome === 'running') sim.run.outcome = 'goal';
   return r;
+}
+
+export interface GapBotResult extends BotResult {
+  /** Landing margin (landS − gapEnd) of each gap clear, in order. */
+  margins: number[];
+  /** |τ| at each take-off (degrees): travel direction vs. the track heading. */
+  takeoffTauDeg: number[];
+  /** Speed at each take-off (m/s). */
+  takeoffV: number[];
+}
+
+/** runBot with traffic avoidance, recording the SPEC 13.6 gap pass values (landing margin, take-off τ). */
+export function runGapBot(sim: RaceSim, maxTime: number, onStep?: () => void): GapBotResult {
+  const margins: number[] = [];
+  const takeoffTauDeg: number[] = [];
+  const takeoffV: number[] = [];
+  const r = runBot(sim, true, maxTime, () => {
+    const a = sim.air;
+    if (a.tookOff) {
+      takeoffTauDeg.push(Math.abs(wrapPi(Math.atan2(sim.car.vx, sim.car.vz) - sim.tracker.frame.psi)) * (180 / Math.PI));
+      takeoffV.push(Math.hypot(sim.car.vx, sim.car.vz));
+    }
+    if (a.gapPhase === 'clear') margins.push(a.gapMargin);
+    onStep?.();
+  });
+  return { ...r, margins, takeoffTauDeg, takeoffV };
 }
 
 /** Gang cars behind the player now (an overtaken bosozoku, SPEC 11.4). */

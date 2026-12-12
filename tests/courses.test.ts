@@ -40,14 +40,14 @@ for (const c of COURSES) {
 }
 
 describe('course data (SPEC 8.3 / 8.4)', () => {
-  it('midtown: two R60 180° hairpins, lap of ≈ 1763 m', () => {
+  it('midtown v2: two R60 180° hairpins, lap of ≈ 1863 m (#9 40 → 90 m, SPEC 13.8)', () => {
     const c = getCourseById('midtown')!;
     const hp = findHairpins(c);
     expect(hp.map((h) => [h.minRadius, h.angle])).toEqual([
       [60, 180],
       [60, 180],
     ]);
-    expect(Track.fromSource(c).length).toBeCloseTo(1762.8, 0);
+    expect(Track.fromSource(c).length).toBeCloseTo(1862.8, 0);
   });
 
   it('skyline: JCT hairpin (R65 −180°) and the 360° loop (R65→85) passing over its approach', () => {

@@ -15,6 +15,7 @@ import { AFTERFIRE, CONTACT_SPARKS, DRIFT_SPARKS, PARTICLES, SHAKE, SKID, SMOKE,
 import { TRAFFIC } from '../config/traffic';
 import { TUNING } from '../config/tuning';
 import type { Game } from '../core/Game';
+import { BUILD_TIME, VERSION_LABEL } from '../pwa/version';
 
 type Range = [number, number, number]; // min, max, step
 
@@ -215,6 +216,11 @@ function allConfigs(): Record<string, unknown> {
 export async function createDebugPanel(game: Game): Promise<void> {
   const { default: GUI } = await import('lil-gui');
   const gui = new GUI({ title: 'DEBUG (?debug=1)', width: 300 });
+  // app version, bottom left (SPEC 14.8)
+  const ver = document.createElement('div');
+  ver.className = 'debug-version mono';
+  ver.textContent = BUILD_TIME === 'dev' ? VERSION_LABEL : `${VERSION_LABEL} ${BUILD_TIME}`;
+  document.getElementById('ui')?.appendChild(ver);
 
   // tools (SPEC 9.6)
   const tools = gui.addFolder('ツール');

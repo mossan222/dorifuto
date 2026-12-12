@@ -56,6 +56,25 @@ export class SettingsMenu {
     const bar = el(box, 'result-actions');
     actionButton(bar, '閉じる <small>[Esc]</small>', () => this.close());
     el(box, 'select-help', '↑ ↓ で項目　← → で変更');
+    // SPEC 14.7 / 14.8: install button (when installable) and the version
+    const foot = el(box, 'settings-foot');
+    this.installBtn = actionButton(foot, '', () => this.onInstall(), 'install-btn hidden');
+    this.versionEl = el(foot, 'app-version mono');
+  }
+
+  private installBtn: HTMLDivElement;
+  private versionEl: HTMLDivElement;
+  private onInstall: () => void = () => {};
+
+  setVersion(text: string): void {
+    this.versionEl.textContent = text;
+  }
+
+  /** Install button: label, or null to hide it. */
+  setInstall(label: string | null, onTap: () => void): void {
+    this.onInstall = onTap;
+    this.installBtn.textContent = label ?? '';
+    this.installBtn.classList.toggle('hidden', label === null);
   }
 
   show(values: Settings): void {

@@ -7,7 +7,7 @@ import type { CourseDef } from './CourseTypes';
 
 export const skyline: CourseDef = {
   id: 'skyline',
-  version: 1,
+  version: 2, // v2 (SPEC 13.8): step-down jump → 50 m road gap; old PBs / ghosts are dropped
   name: 'SKYLINE JUNCTION',
   subtitle: 'スカイライン・ジャンクション',
   difficulty: 3,
@@ -33,7 +33,7 @@ export const skyline: CourseDef = {
     { kind: 'arc', radius: 100, angle: -40 }, // … (left)
     { kind: 'straight', length: 120, rise: -6 },
     { kind: 'arc', radius: 110, angle: 80, rise: -2 }, // final right → G6
-    { kind: 'straight', length: 410 }, // G6 → step-down jump (no fence) → goal, run-off
+    { kind: 'straight', length: 410 }, // G6 → 50 m road gap → goal, run-off
   ],
   lanes: 4,
   extraLanes: [
@@ -52,7 +52,7 @@ export const skyline: CourseDef = {
     { s: 2062, lane: 3 }, // G5: loop exit, inside
     { s: 2595, lane: 2, lanes: 2 }, // G6: final right exit, inside → jump
   ],
-  jumps: [{ s: 2685, drop: 1.5 }], // no fence: G6 → step-down jump → goal
+  jumps: [{ s: 2700, kind: 'gap', gap: 50 }], // G6 → ramp 2660–2700 → gap 2700–2750 → goal 2785
   hazards: [{ sStart: 2250, sEnd: 2330, side: 'right' }], // chicane 2nd half (left curve), outside
   bosozoku: { sRange: [600, 2400] },
   traffic: {
@@ -66,6 +66,6 @@ export const skyline: CourseDef = {
     ],
   },
   timeLimit: 120,
-  medals: { gold: 62.0, silver: 68.0, bronze: 78.0 }, // provisional (bot 75.5 s, TASKS 4-12)
+  medals: { gold: 62.0, silver: 68.0, bronze: 78.0 }, // provisional (bot 75.5 s, TASKS 4-12; v2 bot 75.5 s, TASKS 6-8)
   scenery: { seed: 33, frontDensity: 0.85 },
 };

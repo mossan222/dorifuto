@@ -96,6 +96,8 @@ export interface GameOptions {
   /** v1.1 ?bosozoku=0|1|snake|trio (SPEC 11.4): 'auto' (default) / 'on' / 'off', optional forced pattern. */
   bosozoku?: BosozokuMode;
   bosozokuPattern?: BosozokuPattern;
+  /** Running as an installed app (SPEC 14.7): Esc on TITLE does nothing (no back button to leave). */
+  standalone?: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -152,6 +154,7 @@ export class Game {
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
   readonly bot: boolean;
+  readonly standalone: boolean;
   readonly noCity: boolean;
   readonly trafficOn: boolean;
   readonly fixedTrafficSeed: number | null;
@@ -240,6 +243,7 @@ export class Game {
 
   constructor(container: HTMLElement, ui: HTMLElement, opts: GameOptions) {
     this.debug = opts.debug;
+    this.standalone = opts.standalone ?? false;
     this.bot = opts.bot;
     this.noCity = opts.noCity;
     this.trafficOn = opts.traffic;

@@ -13,6 +13,8 @@ export class StateMachine<C, K extends string> {
   private states = new Map<K, State<C, K>>();
   private cur: State<C, K> | null = null;
   private suspended: State<C, K> | null = null;
+  /** Called after every change / suspend / resume with the state now current (UI hooks, e.g. the PWA update toast). */
+  onEnter: ((name: K) => void) | null = null;
 
   constructor(private ctx: C) {}
 
@@ -49,6 +51,7 @@ export class StateMachine<C, K extends string> {
     if (import.meta.env?.DEV) console.debug(`[fsm] ${prev ? prev.name : '-'} → ${name}`);
     this.cur = next;
     next.enter?.(this.ctx, prev ? prev.name : null);
+    this.onEnter?.(name);
   }
 
   /** Enter `name` on top of the current state, which keeps its own state (no exit). */
@@ -59,6 +62,7 @@ export class StateMachine<C, K extends string> {
     this.suspended = prev;
     this.cur = next;
     next.enter?.(this.ctx, prev.name);
+    this.onEnter?.(name);
   }
 
   /** Leave the overlay and continue the suspended state (no enter). */
@@ -68,6 +72,7 @@ export class StateMachine<C, K extends string> {
     this.cur.exit?.(this.ctx, s.name);
     this.suspended = null;
     this.cur = s;
+    this.onEnter?.(s.name);
   }
 
   fixedUpdate(dt: number): void {

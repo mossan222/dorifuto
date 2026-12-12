@@ -1,12 +1,17 @@
 // E2E midtown (SPEC 8.3 v2, TASKS 4-4 / 5-14 / 5-15): the bot laps the two-hairpin loop. The goal is one
 // lap from startS (sU crosses L), traffic circulates across s = L, and the run is clean (no wall contact).
-// v1.1: the fenced kicker on the 2nd-half straight is taken straight (clean landing), the S-bend hazard is
-// passed in the lanes, no damage / course-out, and the bosozoku 'on' runs finish too.
+// v1.1: the S-bend hazard is passed in the lanes, no damage / course-out, and the bosozoku 'on' runs finish
+// too. v2 (SPEC 13.8 / 13.6, TASKS 6-8): the 40 m road gap on the 2nd-half straight is cleared straight
+// with ≥ GAP_BOT_MARGIN to spare on every seed, and the untimed run-out cruise laps over it without a respawn.
 import { describe, expect, it } from 'vitest';
+import { AP_CRUISE_FINISH } from '../src/config/autopilot';
+import { GAP } from '../src/config/jump';
 import { FIXED_DT } from '../src/config/tuning';
 import { getCourseById } from '../src/courses';
-import { RaceSim } from '../src/gameplay/RaceSim';
-import { runBot } from './bot';
+import { autopilot } from '../src/gameplay/Autopilot';
+import { RaceSim, type RaceSimOptions } from '../src/gameplay/RaceSim';
+import type { DriveInput } from '../src/physics/CarPhysics';
+import { runBot, runGapBot } from './bot';
 
 const midtown = getCourseById('midtown')!;
 
@@ -49,7 +54,7 @@ describe('E2E midtown bot (TASKS 4-4)', () => {
     expect(sim.run.gatesHit).toBeGreaterThanOrEqual(1);
   });
 
-  it('traffic circulates: cars cross s = L and stay active, wrapped into [0, L)', () => {
+  it('traffic circulates: cars cross s = L, wrapped into [0, L), active except in the gap window (v2)', () => {
     const sim = new RaceSim(midtown);
     const L = sim.track.length;
     const prev = sim.traffic.cars.map((c) => c.s);
@@ -58,7 +63,9 @@ describe('E2E midtown bot (TASKS 4-4)', () => {
       sim.tw += FIXED_DT;
       sim.traffic.step(sim.tw, FIXED_DT);
       sim.traffic.cars.forEach((c, k) => {
-        expect(c.active).toBe(true);
+        // v2 (SPEC 13.5): inactive inside the closed window lip − 200 … gapEnd + 150 = 740 … 1130
+        if (c.s < 739 || c.s > 1131) expect(c.active).toBe(true);
+        else if (c.s > 741 && c.s < 1129) expect(c.active).toBe(false);
         expect(c.s).toBeGreaterThanOrEqual(0);
         expect(c.s).toBeLessThan(L);
         if (c.s < prev[k] - L / 2) crossings++;
@@ -83,26 +90,75 @@ describe('E2E midtown bot (TASKS 4-4)', () => {
   }, 60000);
 });
 
-describe('E2E midtown v1.1: kicker, hazard, bosozoku (TASKS 5-14 / 5-15)', () => {
-  it('the course data: a fenced kicker (no drop) on the 2nd-half straight, a left hazard in the S-bend', () => {
-    expect(midtown.jumps).toEqual([{ s: 930, fence: true }]);
+describe('E2E midtown v2: road gap, hazard, bosozoku (TASKS 5-14 / 5-15 / 6-8)', () => {
+  it('the course data (SPEC 13.8): version 2, L 1862.8, a 40 m gap at s 940, CP / gates shifted +50, bosozoku clear of the window', () => {
+    expect(midtown.version).toBe(2);
+    expect(new RaceSim(midtown, undefined, { traffic: false }).track.length).toBeCloseTo(1862.8, 0);
+    expect(midtown.jumps).toEqual([{ s: 940, kind: 'gap', gap: 40 }]);
+    expect(midtown.checkpoints).toEqual([600, 1250]);
+    expect(midtown.gates.map((g) => g.s)).toEqual([300, 590, 1232, 1520]);
     expect(midtown.hazards).toEqual([{ sStart: 760, sEnd: 840, side: 'left' }]);
-    expect(midtown.bosozoku).toEqual({ sRange: [250, 1500] });
+    expect(midtown.bosozoku).toEqual({ sRange: [150, 700] });
+    // the clear distance ends on the S/F straight, before the 2nd-half chicane (931.4 + 160)
+    expect(940 + GAP.GAP_CLEAR_AFTER).toBeLessThanOrEqual(1091.4);
   });
 
-  it('the bot takes the kicker straight: one jump, a clean landing, and keeps off the hazard lane', () => {
+  it('the bot clears the gap straight: one jump, a clean landing ≥ GAP_BOT_MARGIN past the far edge, keeps off the hazard lane', () => {
     const sim = new RaceSim(midtown);
     let minDHazard = Infinity; // closest the car centre came to the open (left) edge in the hazard
-    runBot(sim, true, 90, () => {
+    const r = runGapBot(sim, 90, () => {
       const s = sim.tracker.s;
       if (s >= 760 && s <= 840) minDHazard = Math.min(minDHazard, sim.tracker.d - sim.track.wallLeft(s));
     });
     expect(sim.run.outcome).toBe('goal');
     expect(sim.run.jumps).toBe(1);
+    expect(sim.run.gapClears).toBe(1);
     expect(sim.run.cleanLandings).toBe(1);
-    expect(sim.run.maxAirTime).toBeGreaterThan(0.8);
+    expect(r.margins[0]).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+    expect(r.takeoffTauDeg[0]).toBeLessThanOrEqual(1);
+    expect(sim.run.maxAirTime).toBeGreaterThan(1.2);
     expect(minDHazard).toBeGreaterThan(3); // never in the outermost (left) lane there
   });
+
+  it('SPEC 13.6: default + 10 seeds × bosozoku off / on — goal, no damage, landing margin ≥ 10 m, take-off |τ| ≤ 1°', () => {
+    const runs: [string, RaceSimOptions][] = [['default', {}]];
+    for (let seed = 1; seed <= 10; seed++) {
+      runs.push([`seed ${seed} off`, { trafficSeed: seed }]);
+      runs.push([`seed ${seed} on`, { trafficSeed: seed, bosozoku: 'on' }]);
+    }
+    for (const [name, opts] of runs) {
+      const sim = new RaceSim(midtown, undefined, opts);
+      const r = runGapBot(sim, 90, () => {
+        // no active traffic inside the closed window 740–1130 (SPEC 13.5)
+        for (const c of sim.traffic.cars) if (c.active) expect(c.s < 740 || c.s > 1130, name).toBe(true);
+      });
+      expect(sim.run.outcome, name).toBe('goal');
+      expect(sim.run.damageTaken, name).toBe(0);
+      expect(r.breaches, name).toBe(0);
+      expect(sim.run.gapClears, name).toBe(1);
+      expect(r.margins.length, name).toBe(1);
+      expect(Math.min(...r.margins), `${name} (v ${r.takeoffV[0]?.toFixed(1)})`).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+      expect(Math.max(...r.takeoffTauDeg), name).toBeLessThanOrEqual(1);
+    }
+  }, 120000);
+
+  it('the RESULT run-out cruise (untimed, 18 m/s) laps twice over the gap without a respawn', () => {
+    const sim = new RaceSim(midtown);
+    const inp: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
+    const L = sim.track.length;
+    let respawns = 0;
+    let clears = 0;
+    for (let i = 0; i < 300 / FIXED_DT && sim.tracker.sU < 2 * L + 100; i++) {
+      autopilot(sim.car, sim.tracker.frame, sim.track, null, inp, AP_CRUISE_FINISH, undefined, undefined, sim.tracker.sU, sim.jumps);
+      sim.step(inp, FIXED_DT, false);
+      if (sim.gapRespawned) respawns++;
+      if (sim.air.gapPhase === 'clear') clears++;
+    }
+    expect(sim.tracker.sU).toBeGreaterThanOrEqual(2 * L + 100);
+    expect(clears).toBe(2);
+    expect(respawns).toBe(0);
+    expect(sim.gapRespawns).toBe(0);
+  }, 60000);
 
   it("bosozoku 'on' (3 seeds × snake / trio): finishes, no damage, no course-out", () => {
     for (const pattern of ['snake', 'trio'] as const) {

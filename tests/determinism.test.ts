@@ -89,13 +89,14 @@ describe('determinism v1.1 (bosozoku on, jumps)', () => {
     return sim;
   }
 
-  it('skyline with an early trio and the step-down jump: two replays are identical', () => {
+  it('skyline v2 with an early trio and the 50 m road gap: two replays are identical', () => {
     const inputs = record(early, 110);
     const a = play(early, inputs);
     const b = play(early, inputs);
     expect(a.bosozoku?.pattern).toBe('trio');
     expect(a.timing.finished).toBe(true);
     expect(a.run.jumps).toBe(1);
+    expect(a.run.gapClears).toBe(1);
     expect(a.car).toEqual(b.car);
     expect({ s: a.tracker.s, sU: a.tracker.sU, d: a.tracker.d }).toEqual({ s: b.tracker.s, sU: b.tracker.sU, d: b.tracker.d });
     expect(a.traffic.cars).toEqual(b.traffic.cars);

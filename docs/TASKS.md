@@ -376,7 +376,7 @@
   - 実装: 速度計の推奨速度マーカー（緑／橙／赤）、`GAP 50m AHEAD`、`GAP CLEAR! +23m` / `EDGE CATCH!`、カメラの引き・FOV、滞空の風切り・重い着地音、ギャップへの落下演出、リザルトのジャンプ行、lil-gui の `GAP` 値。
   - 完了条件: 仮ギャップで、全開で越える → `GAP CLEAR!`、減速して踏み切る → 落下して `COURSE OUT!` → R / タップで即リトライ、ぎりぎり → `EDGE CATCH!`。スローモーションが入らないこと。
 
-- [ ] **6-8 コースデータの改版 midtown v2 / skyline v2 と E2E**（SPEC 13.8, 13.6, 8.1）
+- [x] **6-8 コースデータの改版 midtown v2 / skyline v2 と E2E**（SPEC 13.8, 13.6, 8.1）
   - 前提: 6-1〜6-7 完了。PB・ゴーストが破棄される改版だが **採用決定済み**（2026-12-12）。
   - 対象: `src/courses/midtown.ts` `skyline.ts`, `tests/e2e.midtown.test.ts` `e2e.skyline.test.ts` `determinism.test.ts`, `docs/SPEC.md`（8.1・8.3・8.4 の表を実測値で更新）
   - 実装: midtown の #9 を 90 m・ギャップ s 940 / 40 m・後半の CP / ゲート / 暴走族 sRange をずらす・version 2、skyline のギャップ s 2700 / 50 m・version 2。medals を実測で暫定更新。
@@ -384,26 +384,27 @@
 
 ### 6B PWA（アプリインストール）
 
-- [ ] **6-9 （準備）`.gitignore` と環境変数の雛形** — 対象: `.gitignore`（`*.local`）, `.env.example`（SPEC 15.2 の変数を空で列挙）。完了条件: `.env.local` が git の追跡対象外、`.env.example` に説明コメント。
+- [x] **6-9 （準備）`.gitignore` と環境変数の雛形** — 対象: `.gitignore`（`*.local`）, `.env.example`（SPEC 15.2 の変数を空で列挙）。完了条件: `.env.local` が git の追跡対象外、`.env.example` に説明コメント。
 
-- [ ] **6-10 バージョン情報と表示**（SPEC 14.8）
+- [x] **6-10 バージョン情報と表示**（SPEC 14.8）
   - 対象: `vite.config.ts`（`define`）, `src/pwa/version.ts`（新規）, `src/ui/TitleScreen.ts` `SettingsMenu.ts`, `src/debug/DebugPanel.ts`, `tests/version.test.ts`
   - 完了条件: ビルド版でタイトル右下・設定に `v0.1.0 (a1b2c3d)`、dev では `dev`。git が無い環境でもビルドが通る（ビルド時刻にフォールバック）。
 
-- [ ] **6-11 manifest とアイコン（仮案デザインで確定）**（SPEC 14.3, 14.4）
+- [x] **6-11 manifest とアイコン（仮案デザインで確定）**（SPEC 14.3, 14.4）
   - 対象: `public/manifest.webmanifest`, `public/icons/*`, `scripts/gen-icons.mjs`, `package.json`（`icons` スクリプト・devDependency `sharp`）, `index.html`
   - 実装: SPEC 14.4 の方針でマスター SVG を作り、5 種の PNG を生成してコミット。index.html に manifest・icon・apple-touch-icon・status-bar-style・title を追加。
   - 完了条件: DevTools > Application > Manifest で警告 0・アイコン 3 種（maskable 含む）表示。maskable のプレビュー（円形切り抜き）で車が欠けない。
 
-- [ ] **6-12 Service Worker の生成・登録・更新フロー**（SPEC 14.5, 14.6）
+- [x] **6-12 Service Worker の生成・登録・更新フロー**（SPEC 14.5, 14.6）
   - 対象: `tools/vite-plugin-sw.ts`（新規）, `vite.config.ts`, `src/pwa/registerSW.ts` `UpdateFlow.ts`（新規）, `src/ui/UpdateToast.ts`（新規）, `src/main.ts`, `tests/precache.test.ts` `updateFlow.test.ts`
   - 実装: `buildPrecacheList` → `dist/sw.js`（install / activate / fetch / message）、PROD のみ登録・`?sw=0` で解除、`UpdateFlow`（プレイ中は保留）、更新トースト。
   - 完了条件: SPEC 14.9 の precache / updateFlow のケース。`npm run build && npm run preview` で SW が activated、DevTools の Offline でリロードして 3 コースが遊べる。ビルドを変えて再配信 → メニューでトースト → 更新で版表示が上がる。`npm run dev` では SW が登録されない。
 
-- [ ] **6-13 インストール導線**（SPEC 14.7）
+- [x] **6-13 インストール導線**（SPEC 14.7）
   - 対象: `src/pwa/install.ts`（新規）, `src/ui/InstallGuide.ts`（新規）, `src/ui/TitleScreen.ts` `SettingsMenu.ts`, `src/ui/styles.css`, `tests/installMode.test.ts`
   - 実装: `installMode`、BIP の保持と `prompt()`、`appinstalled`、iOS の案内モーダル（図解 3 ステップ）、standalone での横画面ロック試行。
   - 完了条件: SPEC 14.9 の installMode の全ケース。PC Chrome でボタン → インストール → 別ウィンドウで起動し、ボタンが消える。
+  - 実装メモ（2026-12-12）: 6-9〜6-13 実装。SW は `tools/precache.ts`（純粋：`buildPrecacheList`・`renderServiceWorker`）＋ `tools/vite-plugin-sw.ts`（`closeBundle` で dist を列挙）。キャッシュ名は `hda-precache-<BUILD_ID>-<一覧ハッシュ>`（同一コミットの再ビルドでも別名）、install 時は旧キャッシュから revision 一致分をコピーして models の再ダウンロードを避ける。node 側（vite.config.ts・tools）は `tsconfig.node.json` で型チェック（`npm run build` に追加）。グルーは `src/pwa/setup.ts`（`StateMachine.onEnter` で画面遷移を受ける）。iOS 案内の自動表示は TITLE 表示回数（`hda.v1.pwa.titleViews`）2 回目以降で 1 回。6-14 分のうち `vercel.json` と `VERCEL_GIT_COMMIT_SHA` 優先・README は先行して実装済み（残りは公開と実機確認）。ブラウザでの手動確認（DevTools・Offline・実機）はユーザー側で実施。
 
 - [ ] **6-14 （ユーザー作業あり）Vercel への公開と実機確認**（SPEC 14.10） — 前提: ユーザーが Vercel プロジェクトを GitHub 連携で作成。対象: `vercel.json`（新規、SPEC 14.10 のヘッダ）, `vite.config.ts`（`VERCEL_GIT_COMMIT_SHA` を BUILD_ID に優先）, README（Vercel の設定・環境変数・Preview は `VITE_ONLINE=0`）。完了条件: Production URL で `sw.js`・`index.html` が `no-cache`、`assets/*` が immutable（DevTools の Network で確認）。Android 実機でインストール → 横画面の全画面起動、iOS 実機で「ホーム画面に追加」→ standalone 起動・セーフエリア OK、Lighthouse で「インストール可能」、更新の反映を実機で 1 回確認。4-12 の「公開先」はこれで確定扱い。
 ### 6C Firebase オンラインランキング
