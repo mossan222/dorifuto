@@ -1,8 +1,9 @@
 // Result panel (SPEC 9.4): time, NEW RECORD / difference to the previous PB, medal, the split table
 // (CP1…, GOAL with PB differences), theoretical best, run statistics and the RETRY [R] / NEXT [Enter] /
 // GHOST [G] / TITLE [Esc] buttons (also tappable, SPEC 3.8).
+import type { GameMode } from '../gameplay/GameMode';
 import type { RunStats } from '../gameplay/RunSession';
-import { actionButton, medalBadge } from './dom';
+import { actionButton, medalBadge, modeBadge } from './dom';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 
 export interface ResultSplit {
@@ -28,6 +29,8 @@ export interface ResultView {
   /** Sum of the best sectors (null until every sector has a time). */
   theoreticalBestS: number | null;
   stats: RunStats | null;
+  /** Mode the run was played in (SPEC 12): badge next to the course name. */
+  mode?: GameMode;
 }
 
 export interface ResultActions {
@@ -91,7 +94,7 @@ export class ResultScreen {
           .join('')}</div>`
       : '';
     this.body.innerHTML = `
-      <div class="result-course">${r.courseName}</div>
+      <div class="result-course">${r.courseName}${r.mode ? ` ${modeBadge(r.mode)}` : ''}</div>
       <div class="result-time mono">${time}</div>
       <div class="result-line">${rec}${delta}</div>
       ${medal}

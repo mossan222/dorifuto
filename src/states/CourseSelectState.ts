@@ -1,13 +1,14 @@
-// COURSE_SELECT (SPEC 1.2 / 9.5): course cards over the demo run. ← → choose, Enter / Space start
-// (READY), Esc back to TITLE, O settings.
+// COURSE_SELECT (SPEC 1.2 / 9.5): course cards over the demo run. ← → choose, ↑ ↓ / M switch the game
+// mode (SPEC 12), Enter / Space start (READY), Esc back to TITLE, O settings.
 import type { Game, StateName } from '../core/Game';
 import type { State } from '../core/StateMachine';
+import { otherMode } from '../gameplay/GameMode';
 
 export const CourseSelectState: State<Game, StateName> = {
   name: 'courseSelect',
   enter(g) {
     g.setMenuMode(true);
-    g.courseSelect.show(g.courseCards(), g.courseIndex);
+    g.courseSelect.show(g.courseCards(), g.courseIndex, g.mode);
   },
   fixedUpdate(g) {
     g.demoStep();
@@ -17,6 +18,9 @@ export const CourseSelectState: State<Game, StateName> = {
     const cs = g.courseSelect;
     if (inp.wasPressed('ArrowLeft') || inp.wasPressed('KeyA')) cs.select(cs.selected - 1);
     if (inp.wasPressed('ArrowRight') || inp.wasPressed('KeyD')) cs.select(cs.selected + 1);
+    if (inp.wasPressed('ArrowUp') || inp.wasPressed('ArrowDown') || inp.wasPressed('KeyW') || inp.wasPressed('KeyS') || inp.wasPressed('KeyM')) {
+      g.setMode(otherMode(g.mode));
+    }
     if (inp.wasPressed('KeyO')) g.openSettings();
     else if (inp.wasPressed('Escape')) g.fsm.change('title');
     else if (inp.wasPressed('Enter') || inp.wasPressed('NumpadEnter') || inp.wasPressed('Space')) g.startCourse(cs.selected);

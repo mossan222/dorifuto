@@ -1,5 +1,8 @@
 // Course select (SPEC 9.5): one card per course (name, difficulty, length, PB, medal, plays),
-// ← → / Enter, or tap a card (tap the selected card again to start).
+// ← → / Enter, or tap a card (tap the selected card again to start). Mode tabs on top (SPEC 12):
+// TIME ATTACK / SURVIVAL (HP), ↑ ↓ / M or tap; the cards show the records of the selected mode.
+import { MODE } from '../config/mode';
+import { GAME_MODES, type GameMode } from '../gameplay/GameMode';
 import { actionButton, el, medalBadge } from './dom';
 import { fmtTime } from './format';
 
@@ -21,12 +24,15 @@ export interface CourseSelectActions {
   pick(index: number): void;
   back(): void;
   settings(): void;
+  /** A mode tab was tapped. */
+  mode(mode: GameMode): void;
 }
 
 export class CourseSelect {
   private root: HTMLDivElement;
   private cards: HTMLDivElement;
   private cardEls: HTMLDivElement[] = [];
+  private tabs = new Map<GameMode, HTMLDivElement>();
   selected = 0;
 
   constructor(
@@ -35,14 +41,19 @@ export class CourseSelect {
   ) {
     this.root = el(ui, 'select-screen hidden');
     el(this.root, 'select-title', 'COURSE SELECT');
+    const tabs = el(this.root, 'select-modes');
+    for (const m of GAME_MODES) {
+      this.tabs.set(m, actionButton(tabs, MODE.TAB_LABEL[m], () => this.actions.mode(m), `select-mode mode-${m}`));
+    }
     this.cards = el(this.root, 'select-cards');
     const bar = el(this.root, 'result-actions');
     actionButton(bar, '◀ タイトル <small>[Esc]</small>', () => this.actions.back());
     actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
-    el(this.root, 'select-help', '← → で選択　Enter / Space でスタート');
+    el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　Enter / Space でスタート');
   }
 
-  show(cards: readonly CourseCard[], selected: number): void {
+  show(cards: readonly CourseCard[], selected: number, mode: GameMode): void {
+    for (const [m, tab] of this.tabs) tab.classList.toggle('sel', m === mode);
     this.cards.innerHTML = '';
     this.cardEls = cards.map((c, i) => {
       const card = el(this.cards, 'select-card');

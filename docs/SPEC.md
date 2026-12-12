@@ -780,17 +780,22 @@ ignore_j > 0 または impact < CONTACT_SPEED:
 - `?ghost=0` または設定 OFF で非表示（記録は継続）。
 
 ### 5.6 保存（`save/SaveStore.ts`）
-- キー: `hda.v1.save`
+- キー: `hda.v1.save`（データ version 2。記録は **コースID × ゲームモード**（12 章）ごとに独立）
 ```json
-{ "version": 1,
-  "courses": {
-    "bayside": { "courseVersion": 1, "bestMs": null, "bestSplitsMs": null, "bestSectorsMs": null,
-                 "medal": null, "plays": 0 } },
+{ "version": 2,
+  "records": {
+    "timeattack": {
+      "bayside": { "courseVersion": 1, "bestMs": null, "bestSplitsMs": null, "bestSectorsMs": null,
+                   "medal": null, "plays": 0 } },
+    "survival": { } },
+  "mode": "survival",
   "settings": { "volume": 0.8, "showGhost": true, "shake": 1.0, "fovFx": true, "speedLines": true,
                 "autoAccel": true } }
 ```
-- ゴースト: キー `hda.v1.ghost.<courseId>`（5.5）。
-- `courseVersion` がコースデータと異なる場合、そのコースの PB・スプリット・ゴーストは破棄（`plays` は残す）。
+- `mode`: コース選択で最後に選んだモード（未保存・不正値は `survival`）。`?mode=` 指定時はその起動中だけ上書きし、保存しない。
+- ゴースト: キー `hda.v1.ghost.<mode>.<courseId>`（5.5）。
+- `courseVersion` がコースデータと異なる場合、そのコース × モードの PB・スプリット・セクター・メダル・ゴーストは破棄（`plays` は残す）。
+- **v1 からの移行**: `version: 1` のデータ（`courses.<id>`、HP 制で走った記録）は読み込み時に `records.survival` へ移し、`timeattack` は空で開始。旧ゴースト `hda.v1.ghost.<courseId>` は `hda.v1.ghost.survival.<courseId>` へ移して旧キーを削除し、その場で v2 として書き戻す。未知フィールドは保持。version 1/2 以外・JSON 破損は空データ。
 - localStorage 例外（容量・プライベートモード）・JSON 破損は握りつぶしてメモリ保持へフォールバック。テストではストレージをスタブ注入。
 - Phase 2 では `bestMs` と `bestSplitsMs` のみ実装し、残りは Phase 4。`settings.autoAccel`（3.8）は実装済み（他の settings フィールドは保持）。
 
@@ -1162,7 +1167,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 
 | 要素 | 位置 | 仕様 |
 |---|---|---|
-| コース名 | 左上 | 小さめ、`STAGE n` 表記は廃止 |
+| コース名 | 左上 | 小さめ、`STAGE n` 表記は廃止。右隣にモードバッジ `TIME ATTACK`（青）/ `SURVIVAL`（赤）（12 章） |
 | 現在タイム | 上中央 | `M:SS.cc`、等幅、最も大きい文字。DNF 3 s 前から赤点滅 |
 | PB | タイム下 | `PB 0:35.12`（無ければ非表示） |
 | ゴースト差 | 右上 | `GHOST −0.32`（緑/赤、10 Hz 更新、ゴースト無しで非表示） |
@@ -1170,7 +1175,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | 進行度バー | 左上 | 横バー、CP の目盛り、自車（赤）とゴースト（水色）のマーカー。`sU / goal` |
 | スピード | 右下 | km/h 整数の大きな数字＋円弧ゲージ（CSS conic-gradient、0〜270 km/h）。ブースト中はシアンに発光 |
 | ブーストゲージ | スピード下 | 残り時間 `remaining / BOOST_MAX_TIME` のバー。フェード中は点滅 |
-| 耐久 HP（v1.1） | スピード上 | `HP ▮▮`（2 セグメント）。被弾で該当セグメントが赤く点滅して消え、HP 1 の間は残り 1 本が赤橙で 1 Hz 脈動＋画面四隅に赤いビネット（不透明度 0.25 で脈動） |
+| 耐久 HP（v1.1） | スピード上 | `HP ▮▮`（2 セグメント）。被弾で該当セグメントが赤く点滅して消え、HP 1 の間は残り 1 本が赤橙で 1 Hz 脈動＋画面四隅に赤いビネット（不透明度 0.25 で脈動）。TIME ATTACK ではゲージ・ビネット・ダメージ白煙を出さない |
 | ニアピン（v1.1） | 壁側の画面端 | ウォール・ニアピン active 中のみ、縦長ゲージ（余白 g: PIN_GAP=緑 → PIN_RAZOR_GAP=赤）と `PIN 23m`（距離カウンタ）。11.5 |
 | 暴走族警告（v1.1） | 中央上 | `⚠ BOSOZOKU!` マゼンタ点滅 2 s（11.4） |
 | WRECKED（v1.1） | 中央 | `CRASH!`（赤）/ `COURSE OUT!`（橙）を拡大→小刻みに揺れて定着、下段に `[R] / タップでリトライ`。タイム・PB 差は出さない |
@@ -1209,11 +1214,13 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
   ジャンプ 1（NICE LANDING 1）／ ニアピン 3（RAZOR 1）／ 暴走族 ×2 ／ 残り HP 1
   [R] リトライ   [Enter] 次のコース   [G] ゴースト ON/OFF   [Esc] タイトル
 ```
+- コース名の右にモードバッジ（12 章）。NEW RECORD・PB差・スプリット差・メダル・理論ベストはすべて走行中モードの記録と照合する。
 - Phase 1 の MVP はタイム・PB差（メモリ内）・`[R]/[Enter]` のみ。スプリット表は Phase 2、メダル・理論ベスト・統計は Phase 4。
 
 ### 9.5 タイトル・コース選択（Phase 4）
 - タイトル: ロゴ `HIGHWAY DRIFT ATTACK`（仮）、背景は自動走行デモ（Autopilot、トラフィックあり）、`PRESS ANY KEY`。
 - コース選択: カード 3 枚（名称・難易度・種別と距離・PB・獲得メダル・メダル目標タイム・プレイ回数）、←→ / Enter・Space、カードのタップ（選択中を再タップで開始）。Esc でタイトル、O で設定。
+- モード切替（12 章）: 上部のタブ `TIME ATTACK` / `SURVIVAL (HP)`。↑↓・W/S・M キー、クリック・タップで切替。切替えると即保存し、各カードの PB・メダル・プレイ回数をそのモードの記録で再描画する。
 - `?course=N` なしで起動するとタイトルから。デモはタイトル時点のコースを自動走行（未計測・一般車あり）、sprint は終端の `DEMO_RESTART_MARGIN (80 m)` 手前でスタートに戻す。
 - 設定（5.6、`ui/SettingsMenu.ts`）: 音量（10% 刻み）・カメラシェイク（25% 刻み）・FOV 演出・スピードライン・ゴースト表示。コース選択とポーズから開き、変更は即保存・即反映（`AudioEngine.setVolume` / `CameraRig.shakeScale` / `CameraRig.fovFx` / `SpeedLines.enabled`）。↑↓ 項目、←→ 変更、Esc / O で閉じる。
 
@@ -1230,7 +1237,8 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 | `?city=0` | ビル群なしでコースを構築（描画負荷の確認用） |
 | `?touch=1` / `?touch=0` | タッチ UI を強制表示 / 無効（省略時は自動判定、3.8） |
 | `?bosozoku=1` / `?bosozoku=0` | 暴走族を確定出現 / 無効（省略時は抽選 `BOSO_CHANCE`、11.4）。`?bosozoku=snake` / `?bosozoku=trio` でパターンも固定して確定出現 |
-| `?nodamage=1` | ダメージ・クラッシュ無効（演出確認・コース走り込み用。コースアウトは有効） |
+| `?mode=timeattack` / `?mode=survival` | ゲームモードを指定（12 章。その起動中のみ、保存しない。省略時は最後に選んだモード、初回は `survival`） |
+| `?nodamage=1` | ダメージ・クラッシュ無効（演出確認・コース走り込み用。コースアウトは有効）。モードとは独立したデバッグフラグで、記録は現在モードに保存される |
 - lil-gui グループ: 走行 / グリップ / ドリフト / ミニターボ / ブースト / 壁・接触 / トラフィック / ニアミス / カメラ・FOV / 演出 / オーディオ / 耐久・コースアウト / ジャンプ / 暴走族 / ニアピン（v1.1）。追加ツール: `s へテレポート`（スライダー）、`一般車停止`、`接触無効`、`ダメージ無効`、`コースアウト無効`、`暴走族を今すぐ出す`（現在の sU + 300 m を出会い地点にして再生成）、`TUNING を JSON 出力`。デバッグ表示に HP・`h`・`vy`・ニアピン状態・暴走族の有無とパターンを追加。
 
 ---
@@ -1375,6 +1383,7 @@ function rollBosozoku(course: CourseDef, track: Track, seed: number, mode: 'auto
 - 数値は新規 `config/damage.ts` `config/jump.ts` `config/bosozoku.ts`、既存 `config/tuning.ts`（壁）・`config/boost.ts`（ブースト源・ニアピン）・`config/track.ts`（ヘアピン）に置き、lil-gui から調整できる（9.6）。
 
 ### 11.1 耐久（HP）とクラッシュ（`gameplay/Damage.ts` / `gameplay/Wreck.ts`、`config/damage.ts`）
+> SURVIVAL モードのみ（12 章）。TIME ATTACK ではステップ 10 を実行しない（HP 減少・クラッシュなし、接触は 4.5 の減速・押し出しのみ）。
 **ダメージ判定**（1.4 ステップ 10。入力は `collideCarMoving` の本接触 `BoxHit`、4.5）
 ```
 invuln = max(0, invuln − dt)
@@ -1630,3 +1639,18 @@ PLAYING ──HP 0──────────▶ WRECKED(crash) ──(R / En
 | `bosozoku.test.ts` | 同シード同結果、`BOSO_CHANCE` の出現率（固定の 10,000 シードで 9 ± 1%）、'on'/'off'/pattern 指定、蛇行が帯の 2 車線内・帯外が常に空く、整合検証で帯の一般車が消える、`'boso'` ニアミスでブースト、接触で即クラッシュ |
 | `courses.test.ts` 更新 | MIN_RADIUS 50、2.8-7〜9 |
 | E2E 更新 | 全コースでボット完走・ダメージ 0・コースアウト 0、暴走族 'on' でも完走（3 シード以上）、決定論 2 回一致 |
+
+---
+
+## 12. ゲームモード（`gameplay/GameMode.ts`、`config/mode.ts`）
+
+| モード | 表示名 | ルール |
+|---|---|---|
+| `timeattack` | TIME ATTACK | HP 制なし。一般車・トラック・暴走族との接触は 4.5 の減速・押し出しのみ（HP 減少・`DAMAGE!`・`CRASH!` なし）。コースアウト（11.3）は有効。HUD の HP ゲージ・赤ビネット・ダメージ白煙は出さない |
+| `survival` | SURVIVAL (HP) | 11.1 の HP 制（HP 2。普通車・バンの強接触で 1、トラック・暴走族で即クラッシュ）。従来ルール |
+
+- 実装: `RaceSim.mode` が `survival` のときだけ 1.4 ステップ 10（ダメージ判定）を実行する。`Game.mode` を `loadCourse` / リトライ時に `RaceSim` へ反映。`?nodamage=1`（`Damage.disabled`）はモードと独立。
+- 決定: 起動時は `?mode=`（有効値のみ、保存しない）→ 保存済み `mode`（5.6）→ `MODE.DEFAULT = 'survival'` の順。
+- 記録（PB・CP スプリット・理論ベスト・ゴースト・メダル・プレイ回数）はコース × モードごとに独立（5.6）。HUD の PB・ゴースト・ゴースト差、FINISH / リザルトの NEW RECORD・PB 差は現在モードの記録と照合する。
+- UI: コース選択上部のモードタブ（9.5）、HUD のモードバッジ（9.2）、リザルトのモードバッジ（9.4）。
+- テスト: `gameMode.test.ts`（`?mode=` パース、TIME ATTACK でトラックに突っ込んでも HP・ダメージ 0 で走行継続、SURVIVAL はクラッシュ、モード切替が次ステップから有効、TIME ATTACK でもコースアウト有効）、`saveStore.test.ts`（モード別の独立保存・ゴースト、最後のモード、v1 → v2 移行とストレージ失敗時の継続、壊れた v2 records）。

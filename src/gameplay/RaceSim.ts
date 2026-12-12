@@ -30,6 +30,7 @@ import { addBosozoku, planBosozoku, type BosozokuMode, type BosozokuPattern, typ
 import { BOSOZOKU } from '../config/bosozoku';
 import { CourseOut, type CourseOutKind } from './CourseOut';
 import { Damage, type DamageCause, type DamageContact } from './Damage';
+import { DEFAULT_MODE, modeHasDamage, type GameMode } from './GameMode';
 import { Gates } from './Gates';
 import { MiniTurbo, type MtLevel } from './MiniTurbo';
 import { NearMiss, type NearMissCar } from './NearMiss';
@@ -110,6 +111,8 @@ export class RaceSim {
   readonly nearMiss = new NearMiss();
   /** v1.1 (SPEC 11): HP, the post-crash slide, course jumps and the airborne state. */
   readonly damage = new Damage();
+  /** Game mode (SPEC 12): 'timeattack' skips the damage step (no HP loss, no crash). */
+  mode: GameMode = DEFAULT_MODE;
   readonly wreck = new Wreck();
   readonly jumps: JumpProfile;
   readonly air: Airborne;
@@ -397,8 +400,8 @@ export class RaceSim {
     this.traffic.step(this.tw, dt); // 8
     if (!ended) this.collideTraffic(timed); // 9
     else this.trafficHitCount = 0;
-    if (timed && !ended) {
-      // 10 (SPEC 11.1): HP 0 → crash; steps 11–17 are skipped
+    if (timed && !ended && modeHasDamage(this.mode)) {
+      // 10 (SPEC 11.1, survival only — SPEC 12): HP 0 → crash; steps 11–17 are skipped
       const crashed = this.damage.update(this.trafficHits, this.trafficHitCount, tr.d, dt);
       this.damageAmount = this.damage.amount;
       run.hp = this.damage.hp;

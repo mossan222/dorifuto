@@ -3,7 +3,9 @@
 // block, debug text; v1.1: HP gauge + red vignette, crash flash, CRASH! / COURSE OUT! banner. DOM writes
 // are skipped when nothing changed.
 import { HUD_FX } from '../config/hud';
+import { MODE } from '../config/mode';
 import { RACE } from '../config/race';
+import type { GameMode } from '../gameplay/GameMode';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 import { Popups, type PopupKind } from './Popups';
 
@@ -21,6 +23,7 @@ const SPEED_GAUGE_MAX = 270; // km/h
 export class Hud {
   private root: HTMLDivElement;
   private course: HTMLDivElement;
+  private modeBadge: HTMLDivElement;
   private progress: HTMLDivElement;
   private progressFill: HTMLDivElement;
   private progressCar: HTMLDivElement;
@@ -65,7 +68,9 @@ export class Hud {
     this.vignette = el(this.root, 'hud-vignette hidden');
     this.flashEl = el(this.root, 'hud-flash hidden');
     const tl = el(this.root, 'hud-tl');
-    this.course = el(tl, 'hud-course');
+    const head = el(tl, 'hud-course-row');
+    this.course = el(head, 'hud-course');
+    this.modeBadge = el(head, 'mode-badge');
     this.progress = el(tl, 'hud-progress');
     this.progressFill = el(this.progress, 'hud-progress-fill');
     this.progressTicks = el(this.progress, 'hud-progress-ticks');
@@ -127,6 +132,16 @@ export class Hud {
   /** Race HUD on / off (TITLE / COURSE_SELECT hide it; the debug text stays). */
   setVisible(on: boolean): void {
     this.root.classList.toggle('hud-off', !on);
+  }
+
+  /**
+   * Game mode (SPEC 12): the badge next to the course name; TIME ATTACK hides the HP gauge and the red
+   * vignette.
+   */
+  setMode(mode: GameMode): void {
+    this.modeBadge.className = `mode-badge mode-${mode}`;
+    this.set(this.modeBadge, MODE.LABEL[mode]);
+    this.root.classList.toggle('no-hp', mode === 'timeattack');
   }
 
   /** Course name and checkpoint ticks (fractions of the goal distance). */

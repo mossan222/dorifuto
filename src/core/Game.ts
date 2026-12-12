@@ -19,6 +19,7 @@ import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import type { BosozokuMode, BosozokuPattern } from '../gameplay/Bosozoku';
+import { modeHasDamage, type GameMode } from '../gameplay/GameMode';
 import type { TrafficPose } from '../gameplay/Traffic';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import type { RunStats } from '../gameplay/RunSession';
@@ -89,6 +90,8 @@ export interface GameOptions {
   title: boolean;
   /** ?nodamage=1: no damage / crash (SPEC 9.6). */
   noDamage?: boolean;
+  /** ?mode=timeattack|survival (SPEC 12): overrides the saved mode for this session (not saved). */
+  mode?: GameMode | null;
   /** v1.1 ?bosozoku=0|1|snake|trio (SPEC 11.4): 'auto' (default) / 'on' / 'off', optional forced pattern. */
   bosozoku?: BosozokuMode;
   bosozokuPattern?: BosozokuPattern;
@@ -108,6 +111,8 @@ export interface RunResult {
   theoreticalBestS: number | null;
   /** Statistics of the run (null for a DNF). */
   stats: RunStats | null;
+  /** Mode the run was played in (SPEC 12). */
+  mode: GameMode;
 }
 
 interface PrevPose {
@@ -160,6 +165,8 @@ export class Game {
   readonly autoInput: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
   /** Saved PBs (localStorage, SPEC 5.6). */
   readonly save = new SaveStore();
+  /** Game mode (SPEC 12): damage rules and which records / ghost the run uses. */
+  mode: GameMode = this.save.getMode();
   /** PB of the current course as of the start of this run (the reference of the split deltas). */
   private runBest: CourseBest = { bestMs: null, bestSplitsMs: null };
   /** Current PB of the course (updated on a new record, HUD). */
@@ -175,6 +182,7 @@ export class Game {
     newMedal: false,
     theoreticalBestS: null,
     stats: null,
+    mode: this.mode,
   };
   /** Ghost (SPEC 5.5): recorder of the current run, PB ghost per course, the one this run races. */
   private readonly ghostRec = new GhostRecorder();
@@ -238,6 +246,7 @@ export class Game {
     this.bosoMode = opts.bosozoku ?? 'auto';
     this.bosoPattern = opts.bosozokuPattern;
     this.debugFlags.noDamage = opts.noDamage ?? false;
+    if (opts.mode) this.mode = opts.mode;
     this.ghostAllowed = opts.ghost;
     this.showGhost = this.save.getSettings().showGhost;
     this.renderer = new Renderer(container, {
@@ -270,7 +279,9 @@ export class Game {
       },
       back: () => press('Escape'),
       settings: () => press('KeyO'),
+      mode: (m) => this.setMode(m),
     });
+    this.hud.setMode(this.mode);
     this.pauseMenu = new PauseMenu(ui, press);
     this.settingsMenu = new SettingsMenu(ui, (p) => this.changeSettings(p));
     this.touchUi = new TouchControls(ui, this.input, {
@@ -317,6 +328,7 @@ export class Game {
     sim.contactsOff = this.debugFlags.contactsOff;
     sim.damage.disabled = this.debugFlags.noDamage;
     sim.courseOut.disabled = this.debugFlags.noCourseOut;
+    sim.mode = this.mode;
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
@@ -400,7 +412,7 @@ export class Game {
   /** Course select cards from the course data and the saved records. */
   courseCards(): CourseCard[] {
     return COURSES.map((c) => {
-      const rec = this.save.getCourseRecord(c.id, c.version);
+      const rec = this.save.getCourseRecord(c.id, c.version, this.mode);
       const pathLen = c.path.reduce((a, seg) => a + segLength(seg), 0);
       const dist = c.type === 'lap' ? pathLen : (c.goalS ?? pathLen) - c.startS;
       return {
@@ -414,6 +426,19 @@ export class Game {
         medals: c.medals,
       };
     });
+  }
+
+  /**
+   * Switch the game mode (course select, SPEC 12): saved as the last mode; the cards show that mode's
+   * records and the next run uses its rules, PB and ghost.
+   */
+  setMode(mode: GameMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.save.setMode(mode);
+    this.sim.mode = mode;
+    this.hud.setMode(mode);
+    if (this.fsm.current === 'courseSelect') this.courseSelect.show(this.courseCards(), this.courseSelect.selected, mode);
   }
 
   /** Current debug flags (the panel starts from them). */
@@ -450,7 +475,7 @@ export class Game {
     const run = this.sim.run;
     const c = this.course;
     const outcome = run.outcome === 'courseOut' ? 'courseOut' : 'crash';
-    this.save.recordRun(c.id, c.version, { outcome });
+    this.save.recordRun(c.id, c.version, this.mode, { outcome });
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
     this.hud.setGhostProgress(null);
@@ -521,7 +546,8 @@ export class Game {
     // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
     if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
     this.trafficView.setSim(sim.traffic);
-    this.runBest = this.save.getBest(this.course.id, this.course.version);
+    sim.mode = this.mode;
+    this.runBest = this.save.getBest(this.course.id, this.course.version, this.mode);
     this.pbMs = this.runBest.bestMs;
     sim.timing.setReference(this.runBest.bestSplitsMs);
     this.runGhost = this.courseGhost();
@@ -558,14 +584,15 @@ export class Game {
     this.updateHud();
   }
 
-  /** PB ghost of the current course (decoded once; null if none / stale / broken). */
+  /** PB ghost of the current course × mode (decoded once; null if none / stale / broken). */
   private courseGhost(): GhostPlayer | null {
     const c = this.course;
-    if (!this.ghosts.has(c.id)) {
-      const data = this.save.getGhost(c.id, c.version);
-      this.ghosts.set(c.id, data ? GhostPlayer.decode(data, { courseId: c.id, courseVersion: c.version }) : null);
+    const key = `${this.mode}.${c.id}`;
+    if (!this.ghosts.has(key)) {
+      const data = this.save.getGhost(c.id, c.version, this.mode);
+      this.ghosts.set(key, data ? GhostPlayer.decode(data, { courseId: c.id, courseVersion: c.version }) : null);
     }
-    return this.ghosts.get(c.id) ?? null;
+    return this.ghosts.get(key) ?? null;
   }
 
   /** The car's state as a ghost sample (draw height, flags). */
@@ -748,7 +775,7 @@ export class Game {
     // NEW RECORD: time_ms < best_ms; saved only then (SPEC 5.2 / 5.6). DNF only counts a play.
     const c = this.course;
     const medal = dnf ? null : medalFor(timeS, c.medals);
-    const saved = this.save.recordRun(c.id, c.version, dnf ? { outcome: 'dnf' } : { outcome: 'goal', timeMs: ms, splitsMs: splitsS.map(toMs), medal });
+    const saved = this.save.recordRun(c.id, c.version, this.mode, dnf ? { outcome: 'dnf' } : { outcome: 'goal', timeMs: ms, splitsMs: splitsS.map(toMs), medal });
     const newRecord = saved.newRecord;
     if (newRecord) {
       this.pbMs = ms;
@@ -756,8 +783,8 @@ export class Game {
       this.ghostRec.finish(this.captureGhost());
       const meta = { courseId: c.id, courseVersion: c.version };
       const data = this.ghostRec.encode(meta);
-      this.save.setGhost(c.id, data);
-      this.ghosts.set(c.id, GhostPlayer.decode(data, meta));
+      this.save.setGhost(c.id, this.mode, data);
+      this.ghosts.set(`${this.mode}.${c.id}`, GhostPlayer.decode(data, meta));
     }
     const n = this.course.checkpoints.length;
     this.result = {
@@ -777,6 +804,7 @@ export class Game {
       newMedal: saved.newMedal,
       stats: dnf ? null : run.stats(this.sim.gates.count),
       theoreticalBestS: saved.theoreticalBestMs === null ? null : saved.theoreticalBestMs / 1000,
+      mode: this.mode,
     };
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
@@ -925,7 +953,7 @@ export class Game {
       realDt,
       aspect: this.renderer.camera.aspect,
       viewportH: this.renderer.gl.domElement.height,
-      damaged: sim.damage.hp < DAMAGE.HP_MAX,
+      damaged: modeHasDamage(this.mode) && sim.damage.hp < DAMAGE.HP_MAX,
       airborne: sim.air.airborne,
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
@@ -1078,7 +1106,7 @@ export class Game {
         `charge ${this.sim.miniTurbo.charge.toFixed(2)} Lv${this.sim.miniTurbo.level}  boost ${this.sim.boost.remaining.toFixed(2)}s env ${this.sim.boost.env.toFixed(2)}`,
         `traffic ${this.sim.traffic.count} seed ${this.sim.trafficSeed} near ${this.sim.nearCars.length} hits ${this.sim.run.contactsTraffic}`,
         `nearMiss ${this.sim.run.nearMissCount} combo ${this.sim.nearMiss.combo} (max ${this.sim.run.maxCombo})  gates ${this.sim.run.gatesHit}/${this.sim.gates.count}`,
-        `HP ${this.sim.damage.hp}${this.sim.damage.disabled ? ' (nodamage)' : ''} iframe ${this.sim.damage.invuln.toFixed(2)}  outcome ${this.sim.run.outcome}  air ${this.sim.air.airborne ? 1 : 0} h ${this.sim.air.h.toFixed(2)} vy ${this.sim.air.vy.toFixed(2)} jumps ${this.sim.run.jumps}/${this.sim.run.cleanLandings}`,
+        `${this.mode} HP ${this.sim.damage.hp}${this.sim.damage.disabled ? ' (nodamage)' : ''} iframe ${this.sim.damage.invuln.toFixed(2)}  outcome ${this.sim.run.outcome}  air ${this.sim.air.airborne ? 1 : 0} h ${this.sim.air.h.toFixed(2)} vy ${this.sim.air.vy.toFixed(2)} jumps ${this.sim.run.jumps}/${this.sim.run.cleanLandings}`,
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

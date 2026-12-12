@@ -1,14 +1,22 @@
-// Save data (SPEC 5.6). Pure TS (storage is injected). Key `hda.v1.save`:
-//   per course: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
+// Save data (SPEC 5.6 / 12). Pure TS (storage is injected). Key `hda.v1.save`, data version 2:
+//   records[mode][courseId]: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
+//   mode: the last selected game mode (SPEC 12)
 //   settings: volume, showGhost, shake, fovFx, speedLines, autoAccel
-// Ghosts live under their own key `hda.v1.ghost.<courseId>` (SPEC 5.5). A courseVersion that differs
-// from the course data discards that course's PB, splits, sectors, medal and ghost (plays stay).
+// Ghosts live under their own key `hda.v1.ghost.<mode>.<courseId>` (SPEC 5.5). A courseVersion that
+// differs from the course data discards that course × mode's PB, splits, sectors, medal and ghost (plays stay).
+// Data version 1 (one record per course, played with HP) is migrated to records.survival, and its ghosts
+// (`hda.v1.ghost.<courseId>`) to the survival ghost keys.
 // Storage exceptions (quota, private mode) and broken JSON are swallowed: the store keeps working
 // from memory. Unknown fields are preserved when writing back.
 import { GHOST } from '../config/ghost';
+import { DEFAULT_MODE, GAME_MODES, isGameMode, type GameMode } from '../gameplay/GameMode';
 
 export const SAVE_KEY = 'hda.v1.save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
+/** Data version migrated on load (SPEC 5.6). */
+const LEGACY_VERSION = 1;
+/** v1 records were played with the HP rules. */
+const LEGACY_MODE: GameMode = 'survival';
 
 /** The part of Web Storage the store needs (stubbed in tests). */
 export interface StorageLike {
@@ -26,7 +34,7 @@ export interface CourseBest {
   bestSplitsMs: number[] | null;
 }
 
-/** Everything saved for one course (current data version). */
+/** Everything saved for one course × mode (current data version). */
 export interface CourseRecord extends CourseBest {
   /** Fastest time ever per sector (start → CP1, …, last CP → goal), ms. */
   bestSectorsMs: number[] | null;
@@ -75,10 +83,13 @@ interface CourseSave extends CourseRecord {
   [extra: string]: unknown;
 }
 
+type CourseMap = Record<string, CourseSave>;
+
 interface SaveData {
   version: number;
-  courses: Record<string, CourseSave>;
+  records: Record<GameMode, CourseMap>;
   settings: Record<string, unknown>;
+  mode?: unknown;
   [extra: string]: unknown;
 }
 
@@ -95,60 +106,86 @@ export function browserStorage(): StorageLike | null {
 const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const msList = (v: unknown): number[] | null => (Array.isArray(v) && v.length > 0 && v.every(isMs) ? (v as number[]) : null);
 const isMedal = (v: unknown): v is Medal => v === 'gold' || v === 'silver' || v === 'bronze';
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-function fresh(): SaveData {
-  return { version: SAVE_VERSION, courses: {}, settings: {} };
+function emptyRecords(): Record<GameMode, CourseMap> {
+  return { timeattack: {}, survival: {} };
 }
 
-/** Parse and sanitise stored JSON; anything unusable becomes a fresh save. */
-function parse(raw: string | null): SaveData {
-  if (raw === null) return fresh();
+function fresh(): SaveData {
+  return { version: SAVE_VERSION, records: emptyRecords(), settings: {} };
+}
+
+/** Sanitise one course map (`{ courseId: record }`); malformed entries are dropped. */
+function parseCourses(courses: unknown): CourseMap {
+  const out: CourseMap = {};
+  if (!isObj(courses)) return out;
+  for (const [id, c] of Object.entries(courses)) {
+    if (!isObj(c)) continue;
+    if (typeof c.courseVersion !== 'number') continue;
+    out[id] = {
+      ...c,
+      courseVersion: c.courseVersion,
+      bestMs: isMs(c.bestMs) ? c.bestMs : null,
+      bestSplitsMs: msList(c.bestSplitsMs),
+      bestSectorsMs: msList(c.bestSectorsMs),
+      medal: isMedal(c.medal) ? c.medal : null,
+      plays: typeof c.plays === 'number' && Number.isInteger(c.plays) && c.plays >= 0 ? c.plays : 0,
+    };
+  }
+  return out;
+}
+
+/**
+ * Parse and sanitise stored JSON; anything unusable becomes a fresh save. `migrated` is true when a
+ * data version 1 save was converted (its records become survival records).
+ */
+function parse(raw: string | null): { data: SaveData; migrated: boolean } {
+  if (raw === null) return { data: fresh(), migrated: false };
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return fresh();
+    return { data: fresh(), migrated: false };
   }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return fresh();
-  const d = data as Record<string, unknown>;
-  if (d.version !== SAVE_VERSION) return fresh();
-  const settings = d.settings && typeof d.settings === 'object' && !Array.isArray(d.settings) ? (d.settings as Record<string, unknown>) : {};
-  const out: SaveData = { ...d, version: SAVE_VERSION, courses: {}, settings: { ...settings } };
-  const courses = d.courses;
-  if (courses && typeof courses === 'object' && !Array.isArray(courses)) {
-    for (const [id, c] of Object.entries(courses as Record<string, unknown>)) {
-      if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
-      const r = c as Record<string, unknown>;
-      if (typeof r.courseVersion !== 'number') continue;
-      out.courses[id] = {
-        ...r,
-        courseVersion: r.courseVersion,
-        bestMs: isMs(r.bestMs) ? r.bestMs : null,
-        bestSplitsMs: msList(r.bestSplitsMs),
-        bestSectorsMs: msList(r.bestSectorsMs),
-        medal: isMedal(r.medal) ? r.medal : null,
-        plays: typeof r.plays === 'number' && Number.isInteger(r.plays) && r.plays >= 0 ? r.plays : 0,
-      };
-    }
+  if (!isObj(data)) return { data: fresh(), migrated: false };
+  const settings = isObj(data.settings) ? data.settings : {};
+  if (data.version === LEGACY_VERSION) {
+    const { courses, ...rest } = data;
+    const records = emptyRecords();
+    records[LEGACY_MODE] = parseCourses(courses);
+    return { data: { ...rest, version: SAVE_VERSION, records, settings: { ...settings } }, migrated: true };
   }
-  return out;
+  if (data.version !== SAVE_VERSION) return { data: fresh(), migrated: false };
+  const src = isObj(data.records) ? data.records : {};
+  const records = emptyRecords();
+  for (const m of GAME_MODES) records[m] = parseCourses(src[m]);
+  return { data: { ...data, version: SAVE_VERSION, records, settings: { ...settings } }, migrated: false };
 }
 
 function emptyCourse(courseVersion: number): CourseSave {
   return { courseVersion, bestMs: null, bestSplitsMs: null, bestSectorsMs: null, medal: null, plays: 0 };
 }
 
-export function ghostKey(courseId: string): string {
+/** Storage key of a course × mode ghost (SPEC 5.5 / 5.6). */
+export function ghostKey(courseId: string, mode: GameMode): string {
+  return `${GHOST.STORAGE_PREFIX}${mode}.${courseId}`;
+}
+
+/** Data version 1 ghost key (migrated to the survival key on load). */
+export function legacyGhostKey(courseId: string): string {
   return GHOST.STORAGE_PREFIX + courseId;
 }
 
 export class SaveStore {
   private data: SaveData;
-  /** In-memory ghosts (also the fallback when storage fails). */
+  /** In-memory ghosts by `mode.courseId` (also the fallback when storage fails). */
   private ghosts = new Map<string, string | null>();
 
   constructor(private storage: StorageLike | null = browserStorage()) {
-    this.data = parse(this.read(SAVE_KEY));
+    const { data, migrated } = parse(this.read(SAVE_KEY));
+    this.data = data;
+    if (migrated) this.migrateGhosts();
   }
 
   private read(key: string): string | null {
@@ -159,38 +196,66 @@ export class SaveStore {
     }
   }
 
-  /** The course entry for this data version (a stale version is reset first, SPEC 5.6). */
-  private course(courseId: string, courseVersion: number, create: boolean): CourseSave | null {
-    let c = this.data.courses[courseId];
+  /** v1 → v2: move each course's ghost to its survival key, then save the converted data once. */
+  private migrateGhosts(): void {
+    for (const id of Object.keys(this.data.records[LEGACY_MODE])) {
+      const old = this.read(legacyGhostKey(id));
+      if (old === null) continue;
+      this.ghosts.set(`${LEGACY_MODE}.${id}`, old);
+      try {
+        if (this.storage && this.read(ghostKey(id, LEGACY_MODE)) === null) this.storage.setItem(ghostKey(id, LEGACY_MODE), old);
+        this.storage?.removeItem?.(legacyGhostKey(id));
+      } catch {
+        // quota: the ghost stays in memory (and under the old key) for this session
+      }
+    }
+    this.write();
+  }
+
+  /** The course × mode entry for this data version (a stale version is reset first, SPEC 5.6). */
+  private course(courseId: string, courseVersion: number, mode: GameMode, create: boolean): CourseSave | null {
+    const map = this.data.records[mode];
+    let c = map[courseId];
     if (c && c.courseVersion !== courseVersion) {
       c.courseVersion = courseVersion;
       c.bestMs = null;
       c.bestSplitsMs = null;
       c.bestSectorsMs = null;
       c.medal = null;
-      this.dropGhost(courseId);
+      this.dropGhost(courseId, mode);
       this.write();
     }
     if (!c && create) {
       c = emptyCourse(courseVersion);
-      this.data.courses[courseId] = c;
+      map[courseId] = c;
     }
     return c ?? null;
   }
 
+  /** Last selected game mode (SPEC 12); DEFAULT_MODE when unset or invalid. */
+  getMode(): GameMode {
+    return isGameMode(this.data.mode) ? this.data.mode : DEFAULT_MODE;
+  }
+
+  setMode(mode: GameMode): void {
+    if (this.data.mode === mode) return;
+    this.data.mode = mode;
+    this.write();
+  }
+
   /**
-   * Best of a course for its current data version. A record of another courseVersion is discarded
-   * (SPEC 5.6: PB, splits and ghost go, other fields stay).
+   * Best of a course × mode for its current data version. A record of another courseVersion is
+   * discarded (SPEC 5.6: PB, splits and ghost go, other fields stay).
    */
-  getBest(courseId: string, courseVersion: number): CourseBest {
-    const c = this.course(courseId, courseVersion, false);
+  getBest(courseId: string, courseVersion: number, mode: GameMode): CourseBest {
+    const c = this.course(courseId, courseVersion, mode, false);
     if (!c) return { bestMs: null, bestSplitsMs: null };
     return { bestMs: c.bestMs, bestSplitsMs: c.bestSplitsMs ? [...c.bestSplitsMs] : null };
   }
 
-  /** Full record of a course (course select / result screen). */
-  getCourseRecord(courseId: string, courseVersion: number): CourseRecord {
-    const c = this.course(courseId, courseVersion, false) ?? emptyCourse(courseVersion);
+  /** Full record of a course × mode (course select / result screen). */
+  getCourseRecord(courseId: string, courseVersion: number, mode: GameMode): CourseRecord {
+    const c = this.course(courseId, courseVersion, mode, false) ?? emptyCourse(courseVersion);
     return {
       bestMs: c.bestMs,
       bestSplitsMs: c.bestSplitsMs ? [...c.bestSplitsMs] : null,
@@ -204,8 +269,8 @@ export class SaveStore {
    * A finished (non-DNF) run. Saves only a new record (time_ms < best_ms, SPEC 5.2).
    * @returns true when it was a new record.
    */
-  submitRun(courseId: string, courseVersion: number, timeMs: number, splitsMs: readonly number[]): boolean {
-    const c = this.course(courseId, courseVersion, true)!;
+  submitRun(courseId: string, courseVersion: number, mode: GameMode, timeMs: number, splitsMs: readonly number[]): boolean {
+    const c = this.course(courseId, courseVersion, mode, true)!;
     if (c.bestMs !== null && timeMs >= c.bestMs) return false;
     c.bestMs = timeMs;
     c.bestSplitsMs = [...splitsMs];
@@ -215,10 +280,10 @@ export class SaveStore {
 
   /**
    * Any finished run (SPEC 5.2 / 5.6): counts a play; a goal also updates the sector bests
-   * (theoretical best), the medal and the PB. DNF / crash / course-out save nothing else.
+   * (theoretical best), the medal and the PB of that mode. DNF / crash / course-out save nothing else.
    */
-  recordRun(courseId: string, courseVersion: number, run: RunRecord): RunSaveResult {
-    const c = this.course(courseId, courseVersion, true)!;
+  recordRun(courseId: string, courseVersion: number, mode: GameMode, run: RunRecord): RunSaveResult {
+    const c = this.course(courseId, courseVersion, mode, true)!;
     c.plays++;
     let newRecord = false;
     let newMedal = false;
@@ -245,31 +310,32 @@ export class SaveStore {
     return { newRecord, newMedal, theoreticalBestMs: sectors ? sectors.reduce((a, b) => a + b, 0) : null };
   }
 
-  /** Ghost data (base64, SPEC 5.5) of the course's PB run; null if none or of another version. */
-  getGhost(courseId: string, courseVersion: number): string | null {
-    const c = this.course(courseId, courseVersion, false);
+  /** Ghost data (base64, SPEC 5.5) of the course × mode PB run; null if none or of another version. */
+  getGhost(courseId: string, courseVersion: number, mode: GameMode): string | null {
+    const c = this.course(courseId, courseVersion, mode, false);
     if (!c || c.bestMs === null) return null;
-    if (this.ghosts.has(courseId)) return this.ghosts.get(courseId) ?? null;
-    const g = this.read(ghostKey(courseId));
-    this.ghosts.set(courseId, g);
+    const k = `${mode}.${courseId}`;
+    if (this.ghosts.has(k)) return this.ghosts.get(k) ?? null;
+    const g = this.read(ghostKey(courseId, mode));
+    this.ghosts.set(k, g);
     return g;
   }
 
   /** Save the PB run's ghost (call after recordRun reported a new record). */
-  setGhost(courseId: string, data: string): void {
-    this.ghosts.set(courseId, data);
+  setGhost(courseId: string, mode: GameMode, data: string): void {
+    this.ghosts.set(`${mode}.${courseId}`, data);
     if (!this.storage) return;
     try {
-      this.storage.setItem(ghostKey(courseId), data);
+      this.storage.setItem(ghostKey(courseId, mode), data);
     } catch {
       // quota: the ghost stays in memory for this session
     }
   }
 
-  private dropGhost(courseId: string): void {
-    this.ghosts.set(courseId, null);
+  private dropGhost(courseId: string, mode: GameMode): void {
+    this.ghosts.set(`${mode}.${courseId}`, null);
     try {
-      this.storage?.removeItem?.(ghostKey(courseId));
+      this.storage?.removeItem?.(ghostKey(courseId, mode));
     } catch {
       // ignore
     }

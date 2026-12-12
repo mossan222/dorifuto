@@ -1,4 +1,6 @@
 // Small DOM helpers shared by the menu screens (title / course select / pause / settings / result).
+import { MODE } from '../config/mode';
+import type { GameMode } from '../gameplay/GameMode';
 
 export function el<K extends keyof HTMLElementTagNameMap = 'div'>(
   parent: HTMLElement,
@@ -25,6 +27,11 @@ export function actionButton(parent: HTMLElement, html: string, onTap: () => voi
     onTap();
   });
   return b;
+}
+
+/** Game mode badge (`TIME ATTACK` / `SURVIVAL`, SPEC 12). */
+export function modeBadge(mode: GameMode): string {
+  return `<span class="mode-badge mode-${mode}">${MODE.LABEL[mode]}</span>`;
 }
 
 export const MEDAL_LABEL = { gold: 'GOLD', silver: 'SILVER', bronze: 'BRONZE' } as const;

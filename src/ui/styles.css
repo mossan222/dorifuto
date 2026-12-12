@@ -1422,3 +1422,80 @@ body.touch-ui .hud-ghost {
     height: 80px;
   }
 }
+
+/* ---- Game modes (SPEC 12): course select tabs, mode badge, TIME ATTACK hides HP ---- */
+.select-modes {
+  display: flex;
+  gap: 8px;
+}
+.select-mode {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 40px;
+  min-width: 150px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 22, 34, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  opacity: 0.6;
+  touch-action: manipulation;
+  transition: opacity 0.12s, background 0.12s;
+}
+.select-mode.sel {
+  opacity: 1;
+}
+.select-mode.mode-timeattack.sel {
+  background: rgba(40, 150, 230, 0.85);
+}
+.select-mode.mode-survival.sel {
+  background: rgba(220, 60, 50, 0.85);
+}
+.hud-course-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.hud-course-row .hud-course {
+  margin-bottom: 0;
+}
+.mode-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  line-height: 16px;
+  vertical-align: middle;
+  text-shadow: none;
+  color: #fff;
+}
+.mode-badge.mode-timeattack {
+  background: rgba(40, 150, 230, 0.85);
+}
+.mode-badge.mode-survival {
+  background: rgba(220, 60, 50, 0.85);
+}
+.hud.no-hp .hud-hp,
+.hud.no-hp .hud-vignette {
+  display: none;
+}
+@media (max-width: 600px) {
+  .select-mode {
+    min-width: 0;
+    flex: 1;
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+  .select-modes {
+    width: calc(100% - 24px);
+  }
+}
