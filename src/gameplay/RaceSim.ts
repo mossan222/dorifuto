@@ -125,8 +125,8 @@ export class RaceSim {
   /** Seed of the current traffic schedule. */
   trafficSeed: number;
   private readonly trafficOn: boolean;
-  private readonly bosoMode: BosozokuMode;
-  private readonly bosoPattern: BosozokuPattern | undefined;
+  private bosoMode: BosozokuMode;
+  private bosoPattern: BosozokuPattern | undefined;
   /** v1.1: the bosozoku of the current schedule (null: none this run, SPEC 11.4). */
   bosozoku: BosozokuPlan | null = null;
   /** A bosozoku came within BOSO_WARN_DIST ahead for the first time on this step. */
@@ -238,6 +238,38 @@ export class RaceSim {
     if (seed === this.trafficSeed) return;
     this.trafficSeed = seed;
     this.traffic = this.makeTraffic();
+  }
+
+  /**
+   * Traffic schedule from a seed and a bosozoku draw mode (SPEC 4.2 / 11.4): the room race starts everyone
+   * from the host's seed and setting (SPEC 16.4, the 1.3 initialization with a given seed); solo play
+   * goes back to its own setting. Call before reset(); a no-op when nothing changes.
+   */
+  setTrafficPlan(seed: number, bosozoku: BosozokuMode, pattern?: BosozokuPattern): void {
+    if (seed === this.trafficSeed && bosozoku === this.bosoMode && pattern === this.bosoPattern && !this.bosoDebug) return;
+    this.trafficSeed = seed;
+    this.bosoMode = bosozoku;
+    this.bosoPattern = pattern;
+    this.bosoDebug = false;
+    this.traffic = this.makeTraffic();
+  }
+
+  /** Bosozoku draw mode of the current schedule. */
+  get bosozokuMode(): BosozokuMode {
+    return this.bosoMode;
+  }
+
+  /**
+   * A room race that starts late (course still loading, tab hidden, SPEC 16.4): the clock (and with it the
+   * traffic, a function of game time) jumps to t while the car stays on the grid — the lost time is the
+   * player's. Call right after reset(), before the first timed step.
+   */
+  startClockAt(t: number): void {
+    if (!(t > 0)) return;
+    this.t = this.tPrev = t;
+    this.tw = this.twPrev = t;
+    this.run.elapsed = t;
+    this.traffic.step(t, 0);
   }
 
   /**

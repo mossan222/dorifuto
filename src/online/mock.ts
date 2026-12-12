@@ -1,12 +1,14 @@
 // ?online=mock (SPEC 15.2 / 16.13): a MemoryBackend with the ranking rules, the board config and some
-// made-up records, so the ranking UI works without Firebase. Data lives in this tab only.
+// made-up records, so the ranking UI works without Firebase; the room / index rules (ONLINE_RULES); the virtual server's latency / jitter / loss
+// / clock error of SPEC 16.13 (room races, the bots share its database). Data lives in this tab only.
 import type { CourseDef } from '../courses/CourseTypes';
 import { GAME_MODES } from '../gameplay/GameMode';
-import { LB_RULES, MemoryBackend } from './backend/MemoryBackend';
+import { MemoryBackend } from './backend/MemoryBackend';
+import { ONLINE_RULES } from './backend/roomRules';
+import { mockNetOptions } from './mp/MockBots';
 import { boardConfigs } from './ranking/boardKey';
 
 const MOCK_NAMES = ['KAZE', 'drift_king', 'ハチロク', 'NightRunner', '湾岸ミッドナイト', 'R-Spec', 'yuki', 'Turbo☆', 'SLIDE', 'ghost_rider', 'AE86', '首都高'];
-const MOCK_LATENCY_MS = 250;
 const MOCK_ENTRIES = 24;
 
 /** Small deterministic PRNG (the mock list is the same on every load). */
@@ -19,7 +21,7 @@ function lcg(seed: number): () => number {
 }
 
 export function createMockBackend(courses: readonly CourseDef[]): MemoryBackend {
-  const b = new MemoryBackend({ uid: 'mock-you', latencyMs: MOCK_LATENCY_MS, rules: LB_RULES });
+  const b = new MemoryBackend({ uid: 'mock-you', rules: ONLINE_RULES, ...mockNetOptions() });
   const boards = boardConfigs(courses);
   const lb: Record<string, Record<string, Record<string, unknown>>> = {};
   const rand = lcg(20261213);

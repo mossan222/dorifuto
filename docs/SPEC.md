@@ -2299,7 +2299,8 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
 | 場面 | onDisconnect の内容 |
 |---|---|
 | LOBBY | `players/{uid}` と `slots/{i}` を削除 |
-| countdown 〜 MP_RESULT | `players/{uid}/connected = false`、`state/{uid}` を削除（results は残す） |
+| countdown 〜 MP_RESULT | `players/{uid}/connected = false`、`state/{uid}` を削除（results は残す）。`slots/{i}` の LOBBY 用の削除 op は `cancel()` するだけ（ルールが使用中スロットへの set を拒否するため、同じ値の set で上書きしない） |
+| LOBBY のホスト（公開ルーム） | 上に加えて `/v1/lobbies/{code}` を削除（16.15） |
 
 - 他人の切断: LOBBY では一覧から消える。レース中はリモート車を即非表示、順位は ④、結果は `disconnected`（終了判定は「接続中の全員」なので待たされない）。
 - **ホスト離脱**: `players[hostUid]` が消えた／`connected === false` を検知したら、接続中で最小スロットのプレイヤーが `transaction(meta)` で `hostUid` を自分に変える（ルールは「現ホストが不在・未接続のときだけ」許可）。レース中はホスト不在でも進行に影響しない（同期に必要な値は開始時に確定済み）。全員が去ったルームは期限（2 h）後に再利用される。
@@ -2311,6 +2312,7 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
 "rooms": {
   "$code": {
     ".read": "auth != null",
+    ".write": "auth != null && (!data.child('meta').exists() || data.child('meta/state').val() === 'closed' || data.child('meta/expiresAt').val() < now) && newData.child('meta/hostUid').val() === auth.uid",
     ".validate": "$code.matches(/^[0-9]{4}$/)",
     "meta": {
       ".write": "auth != null && (!data.exists() || data.child('state').val() === 'closed' || data.child('expiresAt').val() < now || data.child('hostUid').val() === auth.uid || (data.parent().child('players/' + auth.uid).exists() && data.parent().child('players/' + data.child('hostUid').val() + '/connected').val() !== true && newData.child('hostUid').val() === auth.uid))",
@@ -2325,13 +2327,15 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
     },
     "slots": {
       "$i": {
-        ".write": "auth != null && $i.matches(/^[0-3]$/) && ((!data.exists() && newData.val() === auth.uid && root.child('v1/rooms/' + $code + '/meta/state').val() === 'lobby') || (data.val() === auth.uid && !newData.exists()))"
+        ".write": "auth != null && $i.matches(/^[0-3]$/) && ((!data.exists() && newData.val() === auth.uid && root.child('v1/rooms/' + $code + '/meta/state').val() === 'lobby') || (data.val() === auth.uid && !newData.exists()))",
+        ".validate": "newData.isString()"
       }
     },
     "players": {
       "$uid": {
         ".write": "auth != null && auth.uid === $uid",
-        ".validate": "!newData.exists() || (newData.hasChildren(['name', 'slot']) && root.child('v1/rooms/' + $code + '/slots/' + newData.child('slot').val()).val() === $uid)"
+        ".validate": "!newData.exists() || (newData.hasChildren(['name', 'slot']) && newData.parent().parent().child('slots/' + newData.child('slot').val()).val() === $uid)",
+        "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" }
       }
     },
     "state": {
@@ -2345,6 +2349,7 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
   }
 }
 ```
+- **ルームの作成**（実装時の補足、2026-12-13）: `rooms/{code}` ノード全体への `transaction` 1 回で meta・`slots/0`・自分の players を書き、旧ルームの残骸（他人の slots・players・state・results）ごと置き換える。これを許すのが `$code` の `.write`（コードが空き＝meta 無し／closed／期限切れ、かつ新しい meta のホストが自分）。子の `.write` は親への書込みを許さないため、16.4 当初案の「meta の transaction ＋ `rooms/{code}` への update」は実際のルールでは拒否される。同じ理由で players の `.validate` は `root`（書込み前）ではなく `newData` 側のスロットを見る（作成の 1 回の書込みで成立させるため）。
 - 公開ルームの索引（16.15。`"rooms"` と同じ階層の `"lobbies"`）:
 ```json
 "lobbies": {
@@ -2358,7 +2363,7 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
   }
 }
 ```
-  - 書けるのはそのルームの参加者だけ（`newData` 側で判定するので、ルーム作成と索引の登録を 1 回のマルチパス更新で行える）。
+  - 書けるのはそのルームの参加者だけ（`newData` 側で判定するので、START・公開切替・ロビーへ戻る・4 人目の参加などを meta / players と同じマルチパス更新で行える。ルーム作成だけは transaction のため、作成直後に別の書込みで登録する）。
   - **ルームが公開・待機中・3 人以下でなければ索引は存在できない**（`count ≤ 3`、満員・非公開・レース開始では作成・更新が拒否される）。
   - 削除は参加者のほか、**誰でも「放置（更新 60 s 超）」または「対応するルームがもう公開待機中でない」索引を消せる**（クイックマッチの探索側が掃除する、16.15）。
 - 定員 4 は `slots/0..3` の早い者勝ち（RTDB ルールは子の数を数えられないため）。players は自分のスロットを持つ uid だけが作れる。
@@ -2373,6 +2378,8 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
 - `?online=mock`: `MemoryBackend` に仮想サーバ（遅延 `MOCK_LATENCY (80 ms)`・ジッタ `MOCK_JITTER (40 ms)`・ロス `MOCK_LOSS (2%)`・時計ずれ `MOCK_CLOCK_SKEW (±60 ms)`）を持たせる。`&mockbots=N`（1〜3）でボット参加者（別の `RaceSim` ＋ Autopilot、同じシード、名前 `BOT-1`…）を同じタブ内で走らせる → 1 台の PC で 4 人対戦の UI・補間・順位・リザルトを確認できる。
 - クイックマッチの確認（16.15）: `&mockrooms=N`（1〜6）で仮想サーバに公開ルームを N 個あらかじめ作る。内訳は決定論的に「待機中 1〜3 人・満員・レース中・非公開・放置（updatedAt が 90 s 前）・protocol 違い」を巡回し、`mockrooms=1` は常に「待機中 2 人」。ボットのホストは `LOBBY_HEARTBEAT`（20 s）ごとに索引を更新し、人数がそろえば 16.15 の自動開始を行う。例: `?online=mock&mockrooms=6` で正しい 1 部屋に入る、`?online=mock&mockrooms=0` で自分の公開ルームが作られる、`&mockjoin=2` で自分が作った公開ルームに 10 s 後からボット 2 人が順に入ってくる。
 - `?debug=1` の対戦表示: RTT、serverTimeOffset、受信 Hz、各リモートの補間遅延・外挿中フラグ、時計の遅れ（tTarget − t）。
+  - 実装（6-29 時点）: 画面左下の MP DEBUG パネル（`ui/MpDebugPanel.ts`）に、ルームの状態（コード・局面・公開／非公開・ホストか・席数・round・OFFLINE）と `/v1/lobbies` の索引ビュー（コード・人数・コース・モード・最終更新からの秒数）。`?online=mock` では「ボットを切断」（今いるルームのボットのホスト、いなければボット 1 人の回線を落とす）と「自分の回線 切断/復帰」（自分の mock クライアントの接続を切替。onDisconnect・再接続・15 s の暫定結果の確認用）。RTT・受信 Hz などの数値表示は未実装。
+  - `&mockrooms` の実装: 「待機中 2 人」はボットのホスト＋ボット 1 人の **実クライアント**（参加すると自動開始 → レース → リザルト → 再戦まで動く）。それ以外（満員・レース中・非公開・放置・protocol 違い）は索引が古いまま残っている状況を再現する **静的データ**（満員は索引の count が 3 のまま、レース中・非公開は索引だけ公開待機中のまま）。静的な部屋は待機中 2 人より古い createdAt にしてあり、クイックマッチは満員 → レース中 → 非公開 の順に失敗してから正しい部屋に入る（レース中・非公開の索引は探索側が掃除する）。仮想サーバのルールは `ONLINE_RULES`（`online/backend/roomRules.ts`、database.rules.json の TS 版）。
 - 観戦カメラ（任意）: 自分の FINISH / WRECKED 後、`C` / タップでリモート車を順に追う（CameraRig に補間後のポーズを渡す）。
 
 ### 16.14 テスト
@@ -2386,8 +2393,9 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
 | `room.test.ts`（MemoryBackend・複数クライアント） | 作成・参加・満員・レース中・protocol 不一致、READY → START で全員同じ startAt / seed、onDisconnect（LOBBY は削除、レース中は connected=false）、ホスト引継ぎ、全員終了／タイムアウトで結果確定、再戦で round + 1・新シード |
 | `e2e.multiplayer.test.ts` | 同じ trafficSeed の 4 つの RaceSim（ボット 4 台、開始を最大 0.1 s ずらす）が全員 goal、同じ t で一般車の位置が一致（押され量を除く）、送信フレーム経由の順位が最終結果と一致 |
 | `quickMatch.test.ts`（MemoryBackend） | 16.15 の候補選択（放置・満員・レース中・非公開・protocol 違いの除外、並び順）、参加失敗時に次の候補へ、候補なしで公開ルーム作成、2 人が同時に探しても重複部屋ができにくい（作成前の再探索）、自動開始 |
-| `lobbyIndex.test.ts`（MemoryBackend） | 索引が消える全ケース: 満員（4 人目の参加）、START（countdown）、非公開へ切替、ホスト切断（onDisconnect）、全員退出、放置（探索側の掃除）。ロビーへ戻ると再掲載、ホスト引継ぎで新ホストが再登録 |
-| 既存 | ソロのループ・RaceSim・決定論テストは無変更でグリーン（MP の時計はループ側のみ） |
+| `lobbyIndex.test.ts`（MemoryBackend） | 索引が消える全ケース: 満員（4 人目の参加）、START（countdown）、非公開へ切替、ホスト切断（onDisconnect）、全員退出、放置（探索側の掃除）。ロビーへ戻ると再掲載、ホスト引継ぎで新ホストが再登録。ルール（ONLINE_RULES）が拒否する書込み（非公開・レース中・count 4 の登録、部外者による新しい索引の削除、5 人目のスロット、他人の state / results、在席ホストの hostUid 変更、範囲外の startAt、results の二重書込み） |
+| `mpSession.test.ts` | 16.8 の HUD 行（順位・自分・進行度）と他人の終了トースト（1 回だけ）、gap 表示（+42m / −1.77 / ゴールタイム）、16.9 のリザルト集計（goal → 終了 → 切断の順・距離）、16.10 の暫定結果（自分だけ） |
+| 既存 | ソロのループ・RaceSim・決定論テストは無変更でグリーン（MP の時計はループ側のみ）。`room.test.ts` / `quickMatch.test.ts` / `lobbyIndex.test.ts` は MemoryBackend に ONLINE_RULES を付けて実行し、正規の流れ（作成〜再戦〜退出・引継ぎ）がルールを通ることも確認する |
 - 手動: 2〜4 台（PC＋スマホ）で実 Firebase、DevTools のネットワーク制限（Fast 3G）で補間・外挿の見え方、タブを閉じる・機内モードで切断表示、ホストのタブを閉じて引継ぎ、`?online=mock&mockbots=3`。クイックマッチは 2 台で同時に押して同じ部屋に入ること、Firebase コンソールで `/v1/lobbies` が満員・開始・切断で消えることを確認。
 
 ### 16.15 クイックマッチ（公開ルーム）（`online/mp/QuickMatch.ts`、`online/mp/LobbyIndex.ts`）
@@ -2400,7 +2408,7 @@ steps   = clamp(round((tTarget − t) / dt), 0, MP_MAX_STEPS_PER_FRAME (24 = 0.2
 
 | きっかけ | 索引の扱い | 誰が |
 |---|---|---|
-| 公開ルームの作成 | meta・slots・players と **同じマルチパス更新** で登録（count 1） | ホスト |
+| 公開ルームの作成 | ルーム作成の transaction（16.11 の補足）の **直後** に登録（count 1）。transaction はマルチパスにできないため 2 回の書込み | ホスト |
 | 参加・退出（人数が変わった） | `slots` を読み直して `count` と `updatedAt` を更新。**4 人目の参加は自分のスロット確保の直後に索引を削除**。退出は自分の `players` を消す **前に** 索引を更新（ルール上、参加者でなくなると書けないため） | 参加・退出した本人 |
 | START（countdown へ） | meta.state の更新と **同じマルチパス更新** で削除（再戦の自動開始も同じ） | ホスト |
 | 非公開へ切替 | 同じマルチパス更新で削除。公開へ戻したら再登録 | ホスト |

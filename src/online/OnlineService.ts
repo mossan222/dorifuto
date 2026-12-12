@@ -210,6 +210,14 @@ export class OnlineService {
     return r;
   }
 
+  /**
+   * The backend itself, once signed in (rooms, SPEC 16: subscriptions and onDisconnect need it; the room
+   * code times its own operations out). null before the first successful connect.
+   */
+  signedInBackend(): Backend | null {
+    return this.uid !== null ? this.backend : null;
+  }
+
   /** Server time (falls back to the local clock before the backend loads). */
   serverNow(): number {
     return this.backend ? this.backend.serverNow() : Date.now();

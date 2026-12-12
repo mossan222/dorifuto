@@ -15,6 +15,10 @@ export interface QueryOpts {
   limitFirst?: number;
   /** Only children whose ordered value is < endBefore. */
   endBefore?: number;
+  /** Only children whose ordered value is ≥ startAt. */
+  startAt?: number;
+  /** The last N (highest ordered values), still in ascending order. */
+  limitLast?: number;
 }
 
 export interface Backend {
@@ -26,6 +30,7 @@ export interface Backend {
   serverNow(): number;
   get<T>(path: string): Promise<Result<T | null>>;
   set(path: string, v: unknown): Promise<Result<void>>;
+  /** Keys may be relative paths ('rooms/1234/meta/state'): one atomic multi-path update. */
   update(path: string, v: Record<string, unknown>): Promise<Result<void>>;
   remove(path: string): Promise<Result<void>>;
   transaction<T>(path: string, fn: (cur: T | null) => T | undefined): Promise<Result<{ committed: boolean; value: T | null }>>;
@@ -33,6 +38,8 @@ export interface Backend {
   subscribe<T>(path: string, cb: (v: T | null) => void): () => void;
   /** Re-arming cancels the previous op on the same path. */
   onDisconnect(path: string, op: 'remove' | { set: unknown }): Promise<Result<void>>;
+  /** Cancel the onDisconnect op armed on `path` (no-op when none). */
+  cancelDisconnect(path: string): Promise<Result<void>>;
   goOffline(): void;
   goOnline(): void;
 }

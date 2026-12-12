@@ -1,12 +1,15 @@
 // Title screen (SPEC 9.5): logo over the autopilot demo run, PRESS ANY KEY (a tap works too).
 // Bottom right (SPEC 14.7 / 14.8): the install button (when installable) and the version.
+// v1.3 (SPEC 16.2): ONLINE 対戦 [N] under PRESS ANY KEY when room races are available.
 import { actionButton, el } from './dom';
 
 export class TitleScreen {
   private root: HTMLDivElement;
   private installBtn: HTMLDivElement;
   private versionEl: HTMLDivElement;
+  private onlineBtn: HTMLDivElement;
   private onInstall: () => void = () => {};
+  private onOnline: () => void = () => {};
 
   constructor(ui: HTMLElement, onTap: () => void) {
     this.root = el(ui, 'title-screen hidden');
@@ -14,6 +17,8 @@ export class TitleScreen {
     el(box, 'title-logo', 'HIGHWAY<br><b>DRIFT ATTACK</b>');
     el(box, 'title-sub', '高速道路ドリフト・タイムアタック');
     el(this.root, 'title-press', 'PRESS ANY KEY');
+    this.onlineBtn = actionButton(this.root, '🌐 ONLINE 対戦 <small>[N]</small>', () => this.onOnline(), 'result-btn title-online hidden');
+    this.onlineBtn.addEventListener('click', (e) => e.stopPropagation());
     el(
       this.root,
       'title-help',
@@ -32,6 +37,12 @@ export class TitleScreen {
 
   setVersion(text: string): void {
     this.versionEl.textContent = text;
+  }
+
+  /** ONLINE button (SPEC 16.2): its action, or null to hide it. */
+  setOnline(onTap: (() => void) | null): void {
+    this.onOnline = onTap ?? (() => {});
+    this.onlineBtn.classList.toggle('hidden', onTap === null);
   }
 
   /** Install button: label, or null to hide it. */

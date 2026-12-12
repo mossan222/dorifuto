@@ -1,6 +1,8 @@
-// In-memory Backend (SPEC 15.1 / 16.13): Vitest and `?online=mock` (ranking UI without Firebase; the data
-// lives in the tab). Several clients can share one MemoryDb (two players in a test). Rules are a plain
-// function (`LB_RULES` mirrors database.rules.json for /v1/players and /v1/lb).
+// In-memory Backend (SPEC 15.1 / 16.13): Vitest and `?online=mock` (ranking UI and room races without
+// Firebase; the data lives in the tab). Several clients can share one MemoryDb (players in a test, the mock
+// bots). Rules are a plain function (`LB_RULES` mirrors database.rules.json for /v1/players and /v1/lb).
+// The virtual server of ?online=mock (SPEC 16.13): write latency + jitter (a client's writes stay in
+// order), lost writes on the paths `lossFilter` picks (state frames), and a per-client clock error.
 import { fail, ok, splitPath, type Backend, type FailReason, type OnlineStatus, type QueryOpts, type Result } from './Backend';
 
 type Json = unknown;
@@ -9,6 +11,12 @@ type Tree = Record<string, Json>;
 /** The shared data of all MemoryBackend clients. */
 export class MemoryDb {
   root: Tree = {};
+  /** Every client's change check (a write by one client reaches the others' subscriptions). */
+  readonly listeners = new Set<() => void>();
+
+  changed(): void {
+    for (const l of [...this.listeners]) l();
+  }
 }
 
 export interface RuleCtx {
@@ -18,7 +26,10 @@ export interface RuleCtx {
   oldValue: Json;
   uid: string;
   now: number;
+  /** The data before the write (RTDB `root` / `data`). */
   root: Tree;
+  /** The data after the whole write (RTDB `newData`; a multi-path update applied in full). */
+  newRoot: Tree;
 }
 
 /** true = allowed. */
@@ -32,8 +43,15 @@ export interface MemoryBackendOptions {
   /** Consumed one per init() call: a failure reason, or 'hang' (never resolves). */
   initFail?: Array<FailReason | 'hang'>;
   latencyMs?: number;
-  /** Server clock − client clock (ms). */
+  /** ± ms added to each write's latency (uniform). */
+  jitterMs?: number;
+  /** Share of writes (set) silently lost on the paths `lossFilter` accepts (default: state frames). */
+  lossRate?: number;
+  lossFilter?: (path: string) => boolean;
+  /** Error of this client's server-time estimate (ms): serverNow() = true time + skew. */
   clockSkew?: number;
+  /** Random source of jitter / loss (default Math.random). */
+  rand?: () => number;
   now?: () => number;
   rules?: MemoryRule;
 }
@@ -98,6 +116,8 @@ export class MemoryBackend implements Backend {
   private readonly statusCbs = new Set<(s: OnlineStatus) => void>();
   private readonly subs = new Set<{ path: string; cb: (v: Json) => void; last: string }>();
   private readonly disconnectOps = new Map<string, 'remove' | { set: unknown }>();
+  /** Time the previous delayed write lands (a client's writes never overtake each other). */
+  private lastLand = 0;
   /** Calls per method (tests). */
   readonly calls: Record<string, number> = {};
 
@@ -106,10 +126,12 @@ export class MemoryBackend implements Backend {
     this.db = opts.db ?? new MemoryDb();
     this.uid = opts.uid ?? 'mock-' + Math.random().toString(36).slice(2, 10);
     this.connected = opts.connected ?? true;
+    this.db.listeners.add(() => this.notify());
   }
 
+  /** The server's clock (timestamps, rules). */
   private now(): number {
-    return (this.opts.now ?? Date.now)() + (this.opts.clockSkew ?? 0);
+    return (this.opts.now ?? Date.now)();
   }
 
   private count(name: string): void {
@@ -117,8 +139,21 @@ export class MemoryBackend implements Backend {
   }
 
   private delay(): Promise<void> {
-    const ms = this.opts.latencyMs ?? 0;
-    return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
+    const base = this.opts.latencyMs ?? 0;
+    const jitter = this.opts.jitterMs ?? 0;
+    if (base <= 0 && jitter <= 0) return Promise.resolve();
+    const rand = this.opts.rand ?? Math.random;
+    const t = Date.now();
+    const land = Math.max(this.lastLand, t + Math.max(0, base + (rand() * 2 - 1) * jitter));
+    this.lastLand = land;
+    return new Promise((r) => setTimeout(r, land - t));
+  }
+
+  private lost(path: string): boolean {
+    const rate = this.opts.lossRate ?? 0;
+    if (rate <= 0) return false;
+    const f = this.opts.lossFilter ?? ((p: string) => /\/state\/[^/]+$/.test(p));
+    return f(path) && (this.opts.rand ?? Math.random)() < rate;
   }
 
   private get live(): boolean {
@@ -128,6 +163,7 @@ export class MemoryBackend implements Backend {
   private emitStatus(): void {
     const s: OnlineStatus = this.live ? 'online' : 'offline';
     for (const cb of [...this.statusCbs]) cb(s);
+    if (this.live) this.notify(); // what changed while away
   }
 
   /** Test / mock hook: the network goes away or comes back (`.info/connected`). */
@@ -159,21 +195,32 @@ export class MemoryBackend implements Backend {
   }
 
   serverNow(): number {
-    return this.now();
+    return this.now() + (this.opts.clockSkew ?? 0);
+  }
+
+  /** Rules of a write of `writes` (path → value, null = delete), each checked against the result of all. */
+  private allowedAll(writes: ReadonlyArray<[string, Json]>, now: number): boolean {
+    const rules = this.opts.rules;
+    if (!rules) return true;
+    const newRoot = clone(this.db.root);
+    for (const [path, v] of writes) writeAt(newRoot, splitPath(path), clone(v));
+    return writes.every(([path, v]) =>
+      rules({ path, newValue: v, oldValue: readAt(this.db.root, splitPath(path)), uid: this.uid, now, root: this.db.root, newRoot }),
+    );
   }
 
   private allowed(path: string, newValue: Json, now: number): boolean {
-    const rules = this.opts.rules;
-    if (!rules) return true;
-    return rules({ path, newValue, oldValue: readAt(this.db.root, splitPath(path)), uid: this.uid, now, root: this.db.root });
+    return this.allowedAll([[path, newValue]], now);
   }
 
   private commit(path: string, v: Json): void {
     writeAt(this.db.root, splitPath(path), clone(v));
-    this.notify();
+    this.db.changed();
   }
 
+  /** Deliver changed values to this client's subscriptions (not while it is offline). */
   private notify(): void {
+    if (!this.live) return;
     for (const s of [...this.subs]) {
       const v = readAt(this.db.root, splitPath(s.path));
       const j = JSON.stringify(v ?? null);
@@ -195,6 +242,7 @@ export class MemoryBackend implements Backend {
     this.count('set');
     await this.delay();
     if (!this.live) return fail('offline');
+    if (this.lost(path)) return ok(undefined);
     const now = this.now();
     const value = resolveTs(clone(v), now);
     if (!this.allowed(path, value, now)) return fail('denied');
@@ -206,10 +254,19 @@ export class MemoryBackend implements Backend {
     this.count('update');
     await this.delay();
     if (!this.live) return fail('offline');
+    const now = this.now();
+    if (Object.keys(v).some((k) => k.includes('/'))) {
+      // multi-path update: every key is a write of its own, all or nothing (rules see the whole result)
+      const base = splitPath(path);
+      const writes: Array<[string, Json]> = Object.entries(v).map(([k, x]) => ['/' + [...base, ...splitPath(k)].join('/'), resolveTs(clone(x), now) ?? null]);
+      if (!this.allowedAll(writes, now)) return fail('denied');
+      for (const [p, x] of writes) writeAt(this.db.root, splitPath(p), clone(x));
+      this.db.changed();
+      return ok(undefined);
+    }
     const parts = splitPath(path);
     const cur = readAt(this.db.root, parts);
     const merged: Tree = typeof cur === 'object' && cur !== null ? clone(cur as Tree) : {};
-    const now = this.now();
     for (const [k, x] of Object.entries(v)) {
       const r = resolveTs(clone(x), now);
       if (r === null || r === undefined) delete merged[k];
@@ -255,8 +312,10 @@ export class MemoryBackend implements Backend {
       return typeof x === 'number' ? x : Number.NEGATIVE_INFINITY; // RTDB: missing child sorts first
     };
     let rows = Object.entries(node as Tree).sort((a, b) => key(a[1]) - key(b[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    if (opt.startAt !== undefined) rows = rows.filter(([, v]) => key(v) >= opt.startAt!);
     if (opt.endBefore !== undefined) rows = rows.filter(([, v]) => key(v) < opt.endBefore!);
     if (opt.limitFirst !== undefined) rows = rows.slice(0, opt.limitFirst);
+    if (opt.limitLast !== undefined) rows = rows.slice(Math.max(0, rows.length - opt.limitLast));
     return ok(rows.map(([k, v]) => [k, clone(v) as T]));
   }
 
@@ -265,7 +324,10 @@ export class MemoryBackend implements Backend {
     const s = { path, cb: cb as (v: Json) => void, last: JSON.stringify(v ?? null) };
     this.subs.add(s);
     queueMicrotask(() => {
-      if (this.subs.has(s)) cb(clone(v) as T | null);
+      if (!this.subs.has(s)) return;
+      const cur = readAt(this.db.root, splitPath(path)); // the value now (a write may have come in between)
+      s.last = JSON.stringify(cur ?? null);
+      cb(clone(cur) as T | null);
     });
     return () => this.subs.delete(s);
   }
@@ -277,12 +339,23 @@ export class MemoryBackend implements Backend {
     return ok(undefined);
   }
 
+  async cancelDisconnect(path: string): Promise<Result<void>> {
+    this.count('cancelDisconnect');
+    this.disconnectOps.delete(path);
+    return ok(undefined);
+  }
+
+  /** Armed onDisconnect ops (tests). */
+  get armedDisconnects(): ReadonlyMap<string, 'remove' | { set: unknown }> {
+    return this.disconnectOps;
+  }
+
   private runDisconnectOps(): void {
     for (const [path, op] of this.disconnectOps) {
       writeAt(this.db.root, splitPath(path), op === 'remove' ? null : resolveTs(clone(op.set), this.now()));
     }
     this.disconnectOps.clear();
-    this.notify();
+    this.db.changed();
   }
 
   goOffline(): void {

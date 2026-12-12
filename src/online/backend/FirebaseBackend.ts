@@ -10,6 +10,7 @@ import {
   goOffline,
   goOnline,
   limitToFirst,
+  limitToLast,
   onDisconnect,
   onValue,
   orderByChild,
@@ -18,6 +19,7 @@ import {
   remove,
   runTransaction,
   set,
+  startAt,
   update,
   type Database,
   type OnDisconnect,
@@ -122,8 +124,10 @@ export class FirebaseBackend implements Backend {
   queryOrdered<T>(path: string, child: string, opt: QueryOpts): Promise<Result<Array<[string, T]>>> {
     return this.op(async (db) => {
       const cons: QueryConstraint[] = [orderByChild(child)];
+      if (opt.startAt !== undefined) cons.push(startAt(opt.startAt));
       if (opt.endBefore !== undefined) cons.push(endBefore(opt.endBefore));
       if (opt.limitFirst !== undefined) cons.push(limitToFirst(opt.limitFirst));
+      if (opt.limitLast !== undefined) cons.push(limitToLast(opt.limitLast));
       const s = await get(query(ref(db, path), ...cons));
       const rows: Array<[string, T]> = [];
       s.forEach((c) => {
@@ -155,6 +159,15 @@ export class FirebaseBackend implements Backend {
       this.disconnects.set(path, od);
       if (op === 'remove') await od.remove();
       else await od.set(op.set);
+    });
+  }
+
+  cancelDisconnect(path: string): Promise<Result<void>> {
+    const prev = this.disconnects.get(path);
+    if (!prev) return Promise.resolve(ok(undefined));
+    this.disconnects.delete(path);
+    return this.op(async () => {
+      await prev.cancel();
     });
   }
 

@@ -134,6 +134,8 @@ export interface FinishedRun {
   timeMs: number;
   splitsMs: readonly number[];
   input: InputKind;
+  /** A room race goal (SPEC 16.9: ranked like a solo run, flagged mp). */
+  mp?: boolean;
 }
 
 export class RankingService {
@@ -204,7 +206,7 @@ export class RankingService {
         splitsMs: [...run.splitsMs],
         appVersion: this.appVersion,
         input: run.input,
-        mp: false,
+        mp: run.mp ?? false,
       });
       if (!this.store.get().name) {
         show({ kind: 'noName' });

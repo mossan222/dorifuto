@@ -1,16 +1,30 @@
 // READY: countdown 3·2·1·GO (SPEC 1.2). The car waits on the grid; steering / throttle can be
 // pre-set (analog values keep ramping) but nothing moves and the clock does not run.
+// v1.3 room race (SPEC 16.4): the countdown follows the shared clock so GO lands on startAt for everyone
+// (no pause); a late arrival jumps the clock to the race time (the car stays on the grid).
 import { RACE } from '../config/race';
 import type { Game, StateName } from '../core/Game';
 import type { State } from '../core/StateMachine';
+import { countdownAt } from '../online/mp/RaceClock';
 
 let t = 0;
-let shown = 3;
+let shown: number | null = 3;
+
+function go(g: Game): void {
+  g.hud.showCenter('GO!');
+  g.events.emit('countdown', { n: 0 });
+  g.fsm.change('playing');
+}
 
 export const ReadyState: State<Game, StateName> = {
   name: 'ready',
   enter(g) {
     t = 0;
+    if (g.mpRace) {
+      shown = null;
+      g.hud.showCenter(null);
+      return;
+    }
     shown = 3;
     g.hud.showCenter('3');
     g.events.emit('countdown', { n: 3 });
@@ -20,6 +34,22 @@ export const ReadyState: State<Game, StateName> = {
     g.car.steer = g.input.drive.steer;
   },
   update(g, realDt) {
+    const mp = g.mpRace;
+    if (mp) {
+      const tr = mp.raceTime();
+      const n = countdownAt(tr, RACE.COUNT_STEP);
+      if (n === 0) {
+        g.mpLateStart(tr);
+        go(g);
+        return;
+      }
+      if (n !== shown) {
+        shown = n;
+        if (n !== null) g.events.emit('countdown', { n });
+      }
+      g.hud.showCenter(n === null ? null : String(n));
+      return;
+    }
     if (g.pauseRequested()) {
       g.fsm.suspend('paused');
       return;
@@ -27,9 +57,7 @@ export const ReadyState: State<Game, StateName> = {
     t += realDt;
     const n = Math.floor(t / RACE.COUNT_STEP);
     if (n >= 3) {
-      g.hud.showCenter('GO!');
-      g.events.emit('countdown', { n: 0 });
-      g.fsm.change('playing');
+      go(g);
       return;
     }
     const left = (3 - n) as 3 | 2 | 1;

@@ -1,7 +1,8 @@
 // Wires the online ranking to the game (SPEC 15): the service (FirebaseBackend / ?online=mock), the start-up
 // connection (TITLE + ONLINE_PRELOAD_DELAY at an idle moment), the RESULT ONLINE line, the ranking overlay
-// (COURSE_SELECT 🏆 / L, RESULT L), the name dialog and the settings name row. Loaded by main.ts with a
-// dynamic import only when online is on, so an offline build carries none of this.
+// (COURSE_SELECT 🏆 / L, RESULT L), the name dialog and the settings name row; room races (SPEC 16): the
+// ONLINE_MENU / LOBBY states, TITLE's ONLINE button and ?room=NNNN. Loaded by main.ts with a dynamic
+// import only when online is on, so an offline build carries none of this.
 import { ONLINE } from '../config/online';
 import type { Game } from '../core/Game';
 import { COURSES } from '../courses';
@@ -19,6 +20,11 @@ import { courseBoardKey } from './ranking/boardKey';
 import { rankFlagsFromParams, type RankFlags } from './ranking/eligibility';
 import { RankingService, type ResultOnlineView } from './ranking/Ranking';
 import { SERVER_TIMESTAMP } from './backend/Backend';
+import { createLobbyState } from '../states/LobbyState';
+import { createMpResultState } from '../states/MpResultState';
+import { createOnlineMenuState } from '../states/OnlineMenuState';
+import { MpController } from './mp/MpController';
+import { isRoomCode } from './mp/RoomCode';
 
 export interface OnlineSetupOptions {
   mode: Exclude<OnlineMode, 'off'>;
@@ -58,6 +64,7 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   let playerSynced = false;
   online.onStatus((s) => {
     log(`status ${s}`);
+    if (game.fsm.current === 'onlineMenu') mp.renderMenu();
     if (s !== 'online' || playerSynced || !store.get().name) return;
     playerSynced = true; // /v1/players once per session (the name may have been set offline)
     void online.run((b) => b.set(`/v1/players/${online.uid}`, { name: store.get().name, updatedAt: SERVER_TIMESTAMP }));
@@ -116,11 +123,15 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
           log(`name saved (${r.ok ? 'online' : r.reason})`);
           refreshName();
           panel.refresh(true);
+          if (game.fsm.current === 'onlineMenu') mp.renderMenu();
           if (game.fsm.current === 'result') resultShown(); // the ONLINE line with the name
           else void ranking.queue.flush();
           return null;
         },
-        dismiss: () => panel.refresh(),
+        dismiss: () => {
+          panel.refresh();
+          if (game.fsm.current === 'onlineMenu') mp.renderMenu();
+        },
       },
       change,
     );
@@ -149,7 +160,45 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
     );
   }
 
-  game.online = { openRanking, resultShown };
+  // ---- room races (SPEC 16) ----
+  const mockN = (key: string, max: number) => {
+    const v = Number(opts.params.get(key));
+    return Number.isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0;
+  };
+  const mp = new MpController({
+    game,
+    ui,
+    online,
+    store,
+    courses: COURSES,
+    appVersion: VERSION_LABEL,
+    debug: opts.debug,
+    askName: () => askName(store.get().name !== null),
+    mock:
+      opts.mode === 'mock'
+        ? { db: () => mock?.db ?? null, self: () => mock, bots: mockN('mockbots', 3), join: mockN('mockjoin', 3), rooms: mockN('mockrooms', 6) }
+        : null,
+    // a room race goal is ranked like a solo run, flagged mp (SPEC 16.9)
+    rankGoal: (onView) => {
+      const run = game.lastRun;
+      if (!run || run.outcome !== 'goal') return;
+      const course = COURSES[run.courseIndex];
+      void ranking.onRunFinished(
+        { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input, mp: true },
+        flags(),
+        (v) => onView(onlineLineHtml(v), `is-${v.kind}`),
+      );
+    },
+    log,
+  });
+  game.fsm.add(createOnlineMenuState(mp)).add(createLobbyState(mp)).add(createMpResultState(mp));
+  const openOnlineMenu = () => mp.openMenu();
+  game.titleScreen.setOnline(openOnlineMenu);
+  // ?room=NNNN (SPEC 16.2): after the title, ONLINE_MENU with the code filled in and a join attempt
+  const roomParam = opts.params.get('room');
+  let roomPending = roomParam !== null && isRoomCode(roomParam) ? roomParam : null;
+
+  game.online = { openRanking, resultShown, openOnlineMenu };
   game.courseSelect.setRanking((i) => openRanking(i, game.mode));
   game.resultScreen.setRanking(() => openRanking(game.courseIndex, game.result.mode));
   refreshName();
@@ -157,8 +206,15 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   // TITLE + ONLINE_PRELOAD_DELAY → connect (SPEC 15.1); menus close the overlays when a run starts
   const prev = game.fsm.onEnter;
   const onState = (st: string) => {
-    if (st === 'title') preload();
-    if (st === 'ready' || st === 'playing') {
+    if (st === 'title') {
+      preload();
+      if (roomPending) {
+        const code = roomPending;
+        roomPending = null;
+        queueMicrotask(() => mp.openMenu(code));
+      }
+    }
+    if (st === 'ready' || st === 'playing' || st === 'lobby' || st === 'mpResult') {
       panel.close();
       nameDialog.close();
     }
@@ -172,6 +228,6 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
 
   if (opts.debug || opts.mode === 'mock') {
     // console checks (TASKS 6-21: rule rejections, offline queue)
-    (window as unknown as { __online: unknown }).__online = { online, store, ranking, get backend() { return mock; } };
+    (window as unknown as { __online: unknown }).__online = { online, store, ranking, mp, get backend() { return mock; } };
   }
 }

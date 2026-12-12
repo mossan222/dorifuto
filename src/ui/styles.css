@@ -1958,3 +1958,525 @@ body.touch-ui .hud-ghost {
   font-size: 11px;
   opacity: 0.6;
 }
+
+/* ---- v1.3 room races (SPEC 16.2 / 16.7) ---- */
+.title-online {
+  position: absolute;
+  bottom: calc(22% + var(--sab) - 64px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.hud-note {
+  margin-top: 4px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: rgba(14, 18, 28, 0.5);
+  font-size: 14px;
+  font-weight: 700;
+}
+.result-btn.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.result-btn.selected {
+  background: rgba(51, 230, 255, 0.22);
+  box-shadow: inset 0 0 0 2px var(--boost);
+}
+.om-box {
+  width: min(440px, calc(100% - 24px));
+}
+.om-screen.busy .om-list {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.om-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.om-name-btn {
+  min-height: 32px;
+  padding: 2px 12px;
+  font-size: 13px;
+}
+.om-item {
+  justify-content: space-between !important;
+}
+.om-vis {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 14px;
+}
+.om-vis.is-public {
+  background: rgba(61, 220, 132, 0.35);
+}
+.om-code {
+  display: flex;
+  gap: 6px;
+}
+.om-code-cell {
+  width: 26px;
+  height: 32px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 22px;
+  line-height: 32px;
+  text-align: center;
+}
+.om-code-cell.cur {
+  box-shadow: inset 0 -3px 0 var(--boost);
+}
+.om-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: -2px 0 4px;
+}
+.om-key {
+  justify-content: center !important;
+  min-height: 40px;
+  padding: 4px 0;
+  font-size: 18px;
+}
+.om-key-go {
+  background: rgba(51, 230, 255, 0.25);
+  font-size: 15px;
+}
+.om-status {
+  min-height: 20px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.om-status.error {
+  color: var(--bad);
+}
+.om-help,
+.lobby-help {
+  margin-top: 6px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+.lobby {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(4, 8, 16, 0.25), rgba(4, 8, 16, 0.6) 50%, rgba(4, 8, 16, 0.25));
+}
+.lobby-box {
+  pointer-events: auto;
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 18px 22px 14px;
+  border-radius: 12px;
+  background: rgba(16, 22, 34, 0.86);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+  text-shadow: none;
+}
+.lobby-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.lobby-badge {
+  pointer-events: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 13px;
+  font-weight: 800;
+}
+.lobby-badge.public {
+  background: rgba(61, 220, 132, 0.4);
+}
+.lobby-badge.host {
+  cursor: pointer;
+}
+.lobby-room-label {
+  font-size: 13px;
+  letter-spacing: 0.3em;
+  opacity: 0.7;
+}
+.lobby-code {
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+.lobby-share {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 4px 14px;
+  font-size: 14px;
+}
+.lobby-players {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lobby-player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 16px;
+  font-weight: 700;
+}
+.lobby-player.me {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+.lobby-player.empty,
+.lobby-player.off {
+  opacity: 0.45;
+}
+.lobby-chip {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+.lobby-pname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lobby-pname small {
+  opacity: 0.6;
+}
+.lobby-pstate {
+  font-size: 13px;
+  opacity: 0.7;
+}
+.lobby-pstate.ok {
+  color: var(--good, #3ddc84);
+  opacity: 1;
+}
+.lobby-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+.lobby-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.lobby-row-label {
+  width: 92px;
+  opacity: 0.75;
+}
+.lobby-row-label small {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.lobby-course {
+  flex: 1;
+  font-weight: 800;
+  text-align: center;
+}
+.lobby-arrow {
+  min-height: 34px;
+  padding: 2px 12px;
+}
+.lobby-value {
+  pointer-events: auto;
+  cursor: pointer;
+  font-weight: 800;
+}
+.lobby-value.locked {
+  cursor: default;
+}
+.lobby-ready.on {
+  background: rgba(61, 220, 132, 0.35);
+}
+.lobby-start {
+  background: rgba(51, 230, 255, 0.25);
+}
+.lobby-status {
+  min-height: 20px;
+  margin-top: 8px;
+  font-size: 14px;
+  text-align: center;
+}
+.mp-tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.mp-tag {
+  position: absolute;
+  padding: 1px 8px;
+  border: 2px solid var(--slot, #fff);
+  border-radius: 6px;
+  background: rgba(10, 14, 24, 0.6);
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+  transform-origin: 50% 100%;
+}
+.mp-tag b {
+  color: var(--slot, #fff);
+}
+
+/* ---- v1.3 room race HUD (SPEC 16.8) ---- */
+.hud-progress-marks {
+  position: absolute;
+  inset: 0;
+}
+.hud-progress-mark {
+  position: absolute;
+  top: -2px;
+  width: 8px;
+  height: 12px;
+  margin-left: -4px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.hud-mp {
+  position: absolute;
+  top: calc(14px + var(--sat));
+  right: calc(18px + var(--sar));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+body.touch-ui .hud-mp {
+  top: calc(66px + var(--sat)); /* below the touch buttons */
+}
+.mp-hud {
+  min-width: 190px;
+  padding: 4px 10px 6px;
+  border-radius: 10px;
+  background: rgba(14, 18, 28, 0.45);
+}
+.mp-rank {
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1.1;
+  text-align: right;
+}
+.mp-rank small {
+  font-size: 18px;
+  opacity: 0.7;
+}
+.mp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mp-row.me {
+  color: #ffd2cc;
+}
+.mp-row.off {
+  opacity: 0.45;
+}
+.mp-pos {
+  width: 12px;
+  text-align: right;
+  opacity: 0.8;
+}
+.mp-name {
+  flex: 1;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-gap {
+  min-width: 48px;
+  text-align: right;
+  opacity: 0.9;
+}
+.mp-icon {
+  width: 18px;
+  text-align: center;
+}
+.mp-toasts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.mp-toast {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(14, 18, 28, 0.6);
+  font-size: 14px;
+  font-weight: 700;
+  animation: mp-toast-in 0.2s ease-out;
+}
+.mp-toast.goal b {
+  color: var(--good, #3ddc84);
+}
+.mp-toast.crash b,
+.mp-toast.courseOut b {
+  color: var(--bad, #ff5a4d);
+}
+@keyframes mp-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+}
+
+/* ---- v1.3 room race result (SPEC 16.9) ---- */
+.mp-result {
+  min-width: min(560px, calc(100% - 24px));
+}
+.mp-res-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mp-res-title {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+.mp-res-room {
+  margin-left: auto;
+  opacity: 0.7;
+}
+.mp-res-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+.mp-res-table td {
+  padding: 5px 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+.mp-res-table tr.me td {
+  background: rgba(255, 77, 61, 0.14);
+}
+.mp-res-table tr.off td {
+  opacity: 0.5;
+}
+.mp-res-pos {
+  width: 20px;
+  font-weight: 900;
+  text-align: right !important;
+}
+.mp-res-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+.mp-res-name small {
+  opacity: 0.6;
+}
+.mp-res-diff {
+  opacity: 0.85;
+}
+.mp-res-state .result-rec {
+  margin-left: 6px;
+}
+.mp-res-note {
+  margin-top: 8px;
+  color: var(--bad, #ff5a4d);
+  font-weight: 700;
+}
+.mp-res-rematch.on {
+  background: rgba(61, 220, 132, 0.3);
+}
+.mp-res-status {
+  min-height: 18px;
+  margin-top: 6px;
+  font-size: 13px;
+  opacity: 0.8;
+}
+.om-cancel {
+  margin: 8px auto 0;
+}
+.om-screen.searching .om-quick {
+  animation: om-search 1s ease-in-out infinite alternate;
+}
+@keyframes om-search {
+  to {
+    background: rgba(51, 230, 255, 0.3);
+  }
+}
+
+/* ---- ?debug=1 room race panel (SPEC 16.13) ---- */
+.mp-debug {
+  position: absolute;
+  right: calc(8px + var(--sar));
+  bottom: calc(8px + var(--sab));
+  max-width: 320px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 11px;
+  line-height: 1.35;
+  z-index: 30;
+}
+.mp-debug-title {
+  margin-top: 4px;
+  color: #7fd6ff;
+}
+.mp-debug-bar {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mp-debug-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+}
+
+@media (max-height: 500px), (max-width: 640px) {
+  .mp-hud {
+    min-width: 150px;
+    padding: 2px 8px 4px;
+  }
+  .mp-rank {
+    font-size: 26px;
+  }
+  .mp-row {
+    font-size: 11px;
+  }
+  .mp-result {
+    min-width: 0;
+    padding: 12px 12px 10px;
+  }
+  .mp-res-table {
+    font-size: 13px;
+  }
+}

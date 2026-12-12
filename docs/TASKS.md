@@ -444,43 +444,45 @@
 
 ### 6D オンラインマルチプレイ（ルーム対戦）
 
-- [ ] **6-22 対戦の純粋ロジック**（SPEC 16.3, 16.5〜16.8）
+- [x] **6-22 対戦の純粋ロジック**（SPEC 16.3, 16.5〜16.8）
   - 対象: `src/online/mp/RoomCode.ts` `StateCodec.ts` `RemoteInterpolator.ts` `RaceClock.ts` `Standings.ts`（新規）, `src/config/mp.ts`（新規）, `tests/roomCode.test.ts` `stateCodec.test.ts` `remoteInterp.test.ts` `raceClock.test.ts` `standings.test.ts`
   - 完了条件: SPEC 16.14 の該当ケース。Three.js・Firebase を import しない。
 
-- [ ] **6-23 ルーム管理とモック対戦相手**（SPEC 16.3, 16.4, 16.9, 16.10, 16.13）
+- [x] **6-23 ルーム管理とモック対戦相手**（SPEC 16.3, 16.4, 16.9, 16.10, 16.13）
   - 対象: `src/online/mp/Room.ts` `MpSession.ts`（新規）, `src/online/backend/MemoryBackend.ts`（遅延・ジッタ・ロス・時計ずれ）, `tests/room.test.ts`
   - 実装: 作成（コード確保）・参加（スロット transaction・互換チェック）・READY・START（seed / startAt）・results・終了判定・再戦・ロビーへ・退出・onDisconnect の付け替え・ホスト引継ぎ。`?online=mock&mockbots=N` のボット参加者（別 RaceSim＋Autopilot）。
   - 完了条件: SPEC 16.14 の room のケース（複数クライアントを 1 プロセスで）。
 
-- [ ] **6-24 ONLINE メニューとロビー**（SPEC 16.2, 1.2, 9.6 `?room`）
+- [x] **6-24 ONLINE メニューとロビー**（SPEC 16.2, 1.2, 9.6 `?room`）
   - 対象: `src/states/OnlineMenuState.ts` `LobbyState.ts`（新規）, `src/ui/OnlineMenu.ts` `LobbyScreen.ts`（新規）, `src/ui/TitleScreen.ts`, `src/main.ts`（`?room=`）, `src/ui/styles.css`
   - 実装: メニュー 3 項目（クイックマッチ・部屋を作る（公開／非公開、既定 非公開）・コードで参加（テンキー））、参加エラーの各表示、ロビー（公開／非公開バッジ・コード・共有・参加者・ホスト設定・READY・START）、背景デモ。クイックマッチの中身は 6-29（この時点ではボタンのみ・無効表示）。
   - 完了条件: `?online=mock&mockbots=3` で作成 → ボット 3 人が入る → 設定変更が反映 → START。`?room=1234` で参加画面が開く。キーボード・タッチの両方で操作できる。
 
-- [ ] **6-25 同期スタートと MP クロック**（SPEC 16.4, 16.5, 1.3）
+- [x] **6-25 同期スタートと MP クロック**（SPEC 16.4, 16.5, 1.3）
   - 対象: `src/core/Game.ts`（MP の固定ステップ数・timeScale 固定・pause / retry 無効・hidden で棄権）, `src/states/ReadyState.ts` `PlayingState.ts`, `src/gameplay/RaceSim.ts`（指定シードでの初期化を外から呼べるようにするだけ）, `tests/e2e.multiplayer.test.ts`
   - 完了条件: SPEC 16.14 の e2e.multiplayer（4 台が同じ交通で全員 goal）。mock で 2 タブ相当の時計ずれ ±60 ms でもカウントダウンが揃い、タブを 3 s 隠して戻ると追いつく・6 s で棄権。ソロのループと既存の決定論テストは不変。
 
-- [ ] **6-26 状態送受信とリモート車の描画**（SPEC 16.6, 16.7）
+- [x] **6-26 状態送受信とリモート車の描画**（SPEC 16.6, 16.7）
   - 対象: `src/online/mp/MpSession.ts`（送信 15 Hz・受信バッファ）, `src/render/RemoteCarView.ts` `NameTags.ts`（新規）, `src/render/car/proceduralCar.ts`（色・透過オプションの流用）, `src/core/Game.ts`
   - 完了条件: mock（遅延 80 ms・ジッタ 40 ms・ロス 2%）でボット 3 台がカクつかずに走り、ジャンプ・ギャップも滑らかに飛ぶ。自車と重なっても衝突せず半透明になる。ネームタグに順位と名前。draw calls +6 以内・60 fps。
+  - 実装メモ（2026-12-13）: 6-22〜6-26 を実装。**純粋ロジック** `src/online/mp/`: `RoomCode`・`StateCodec`・`RemoteInterpolator`・`RaceClock`（`mpSteps`/`mpAlpha`/`countdownAt`/`HiddenRetire`）・`Standings`（順位＋終了判定 `raceOver`/`finalResults`）・`FrameSender`（送信周期・フレーム化、プレイヤーとボットで共用）、`config/mp.ts`。**ルーム** `Room.ts`（作成＝コード確保 transaction＋旧ルームの残骸を消すルート update、参加＝互換チェック＋スロット transaction、READY・START・racing/results・結果 1 回・ロビーへ・退出（最後の 1 人は closed）、onDisconnect は 3 パス（players/slots/state）を局面ごとに同じパスで付け替え、再接続で付け直し＋connected=true、ホスト引継ぎ transaction）。Backend に `cancelDisconnect` を追加（退出時に取消）。RTDB の整数キー配列化に備え `keyed()` で正規化。**MemoryBackend**: 同じ MemoryDb の全クライアントへ購読通知（従来は書いた本人のみ）、オフライン中は通知しない、遅延＋ジッタ（クライアント内の順序は保つ）、`state/` への書込ロス、`clockSkew` は serverNow() だけに効く（サーバ時刻・ルールは真の時刻）。`?online=mock` の遅延は 250 ms → 16.13 の 80±40 ms・ロス 2%・時計ずれ ±60 ms。**ボット** `MockBots.ts`（`&mockbots=N`、別クライアント＋RaceSim＋Autopilot、共有時計で走行・送信・結果、ロビー／結果では常に READY）。**セッション** `MpSession.ts`（Game の `MpRace`：共有時計・送信・受信バッファ・順位・結果送信・終了判定・非表示 5 s で棄権）、`MpViews.ts`＋`render/RemoteCarView.ts`（車体＋ホイールを頂点色で 1 メッシュに結合、テールランプ 1 メッシュ＝1 台 2 draw calls、ドリフト／ブースト光・クラッシュ煙はスプライトで必要時のみ）・`render/NameTags.ts`（DOM）。proceduralCar は改修せずジオメトリ関数を流用。**Game**: `MpRace`/`MpPlan` フック、PLAYING（MP）は `mpSteps` で壁時計追従・timeScale 1、R/G・ポーズ・ゴースト無効、Esc は 2 回押しで棄権（`hud.setNote` で確認表示）、hidden は MpSession へ、`startMpRace`/`endMpRace`/`mpLateStart`/`mpRetire`、`showCourse`（状態遷移なしでロビーのデモを切替）、`driveInput`。READY（MP）は `countdownAt` で startAt に GO、0.25 s（`MP_LATE_START`）超の遅れは `RaceSim.startClockAt` で時計を飛ばす（車はグリッド）。RaceSim は `setTrafficPlan(seed, bosozoku)`（暴走族モードも変更可に）と `startClockAt` を追加、ソロの resetRun もこれ経由（挙動同じ）。FINISH/WRECKED（MP）はリザルトへ行かず観戦（Esc 退出）、棄権は WRECKED に RETIRED 表示。**UI**: `OnlineMenu`（クイックマッチは無効表示、公開／非公開、テンキー）・`LobbyScreen`・`OnlineMenuState`/`LobbyState`（online チャンクから `fsm.add` で登録＝オフライン版の初回バンドルに入らない）・タイトルの「ONLINE 対戦 [N]」・`?room=NNNN`（初回 TITLE で ONLINE_MENU を開き参加）。共有は Web Share API／無ければ URL をコピー。**暫定**: 6-27 までは「全員終了（またはタイムアウト）＋自分の終了演出 2.5 s 後」にロビーへ直行（ホストが results → lobby）。PB・ゴースト保存はソロと同じ、オンラインランキング送信（mp: true）と対戦 HUD・リザルトは 6-27。SPEC にない補助値（`config/mp.ts`）: `MP_SMOOTH`（遅れて届いたフレームの位置ずれを 0.1 s で吸収）・`MP_EXTRAP_ACCEL_MAX`（外挿は直近 2 フレームの加速度で 2 次）・`MP_LATE_START`・`MP_END_SHOW_DELAY`・`MP_RETIRE_CONFIRM`・フェード系・`MOCK_BOT_JOIN_GAP`。送信フレームの `h` は「斜路・段差の見た目高さからの高さ」（受信側で surface(s) を足す）。テスト: `roomCode` `stateCodec` `remoteInterp` `raceClock` `standings` `room` `e2e.multiplayer`（計 43 件、全体 586 件グリーン）。16.13 の debug 表示（RTT 等）は未実装。ブラウザ確認はユーザー側で実施。
 
-- [ ] **6-27 対戦 HUD・リザルト・再戦**（SPEC 16.8, 16.9）
+- [x] **6-27 対戦 HUD・リザルト・再戦**（SPEC 16.8, 16.9）
   - 対象: `src/ui/MpHud.ts` `MpResultScreen.ts`（新規）, `src/states/MpResultState.ts`（新規）, `src/ui/Hud.ts`（ゴースト差の位置を対戦時に差し替え）, 進行度バー
   - 完了条件: mock で順位表示が入れ替わり、他人のゴール・クラッシュのトースト、全員終了でリザルト（タイム差・状態）、再戦で新シードの 2 戦目、ロビーへ戻ってコース変更。自分の PB 保存・ランキング送信がソロと同じ規則で行われる。
 
-- [ ] **6-28 切断・ホスト離脱・異常系**（SPEC 16.10, 16.3 互換チェック, 14.6）
+- [x] **6-28 切断・ホスト離脱・異常系**（SPEC 16.10, 16.3 互換チェック, 14.6）
   - 対象: `src/online/mp/Room.ts` `MpSession.ts`, `src/ui/LobbyScreen.ts` `MpHud.ts` `MpResultScreen.ts`, `tests/room.test.ts`（追加）
   - 完了条件: mock で「ゲストの切断（ロビー／レース中）」「ホストの切断（ロビー／レース中／リザルト）」「自分の回線断 15 s」「protocol 不一致での参加」「満員・レース中への参加」がそれぞれ SPEC どおりに表示・遷移する。
 
-- [ ] **6-29 クイックマッチ（公開ルーム）**（SPEC 16.15, 16.2, 16.3, 16.13）
+- [x] **6-29 クイックマッチ（公開ルーム）**（SPEC 16.15, 16.2, 16.3, 16.13）
   - 対象: `src/online/mp/QuickMatch.ts` `LobbyIndex.ts`（新規）, `src/online/mp/Room.ts`（visibility・索引の登録／更新／削除をマルチパス更新で・ホストの onDisconnect・heartbeat・自動開始）, `src/online/backend/MemoryBackend.ts`（`mockrooms` / `mockjoin`）, `src/ui/OnlineMenu.ts` `LobbyScreen.ts`（クイックマッチ・公開／非公開の切替・探索中表示・自動開始タイマー）, `src/config/mp.ts`（`LOBBY_*` `QM_*` `PUBLIC_AUTOSTART*`）, `tests/quickMatch.test.ts` `lobbyIndex.test.ts`
   - 実装: 候補の取得と絞り込み（放置・満員・レース中・非公開・版違い・期限切れの除外、人数降順）、順に参加・失敗時は次へ、ジッタ後の再探索、公開ルームの作成と待機、待機中の再探索で 2 人以上の部屋へ移動、索引の不変条件（公開・待機中・1〜3 人）を崩すすべてのきっかけで削除、公開ルームの自動開始。
   - 完了条件: SPEC 16.14 の quickMatch / lobbyIndex のケース。`?online=mock&mockrooms=6` で正しい 1 部屋に自動参加、`mockrooms=0` で公開ルームを作って待機、`mockjoin=2` でボットが入って自動開始 → レース。満員・開始・非公開切替・ボットホスト切断・全員退出で `?debug=1` の索引ビューから消える。非公開ルームは索引に載らない。
 
-- [ ] **6-30 （ユーザー作業あり：投入）ルーム・公開索引のセキュリティルール**（SPEC 16.11）— 対象: `database.rules.json`、任意で `tests-rules/`。完了条件: 開発用プロジェクトで、5 人目のスロット確保・他人の state / results への書込・レース中の参加・範囲外の startAt・ホスト在席中の hostUid 変更が拒否され、正規の流れ（作成〜再戦〜退出・引継ぎ）は通る。`lobbies` は非公開・レース中・count 4 の登録が拒否され、参加者以外は「放置（60 s 超）または公開待機中でない」索引だけ削除できる。
+- [x] **6-30 （ユーザー作業あり：投入）ルーム・公開索引のセキュリティルール**（SPEC 16.11）— 対象: `database.rules.json`、任意で `tests-rules/`。完了条件: 開発用プロジェクトで、5 人目のスロット確保・他人の state / results への書込・レース中の参加・範囲外の startAt・ホスト在席中の hostUid 変更が拒否され、正規の流れ（作成〜再戦〜退出・引継ぎ）は通る。`lobbies` は非公開・レース中・count 4 の登録が拒否され、参加者以外は「放置（60 s 超）または公開待機中でない」索引だけ削除できる。
 
+  - 実装メモ（2026-12-13）: 6-27〜6-30 を実装（6-30 のルール **投入**（`firebase deploy --only database` または コンソールへの貼り付け）と開発用プロジェクトでの確認はユーザー作業）。**6-27**: `ui/MpHud.ts`（右上に `2nd / 4`＋ミニリスト（色・名前・`+42m`／ゴール済み `−1.77` or タイム・🏁💥⬇🏳⏱📶）、進行度バーに他人のマーカー、他人の終了トースト 1.5 s。`Hud.mpLayer` / `setProgressMarkers` を追加）、`MpSession` が HUD 行・トースト（`MpHudSink`）とリザルト集計 `summary()` を作る（純粋 TS）。`ui/MpResultScreen.ts`＋`states/MpResultState.ts`（`mpResult`、online チャンクで登録）: 順位・タイム・1 位差／到達距離・状態・NEW RECORD!・ONLINE 行。Enter で再戦 READY（ゲストはトグル、ホストは全員 READY なら即開始）、全員 READY で 3 s 後にホストが自動 START（`Room.autoStartLeft` / `hostTick`）、L でロビーへ（ホスト、ゲストは自動追従）、Esc 退出。PB・ゴースト保存は従来どおり `finishRun`、ランキングは自分のゴール時に `mp: true` で送信（`FinishedRun.mp`）。暫定の「ロビー直行」は廃止。**6-28**: ホスト引継ぎ後の新ホストが results 化・再戦・索引を担当、他人の切断は HUD 📶・トースト「切断」・リザルト「📶 切断」、自分の回線断は `Room.offlineSince` → ロビー／リザルトに「通信が切断されています」、自分の終了後 15 s 切れたままなら暫定リザルト（自分の行だけ、Enter / Esc で TITLE）。ルーム消失・席喪失は ONLINE_MENU に理由を表示（従来はログのみ）。`version` エラー時は SW の更新確認を起動（14.6 のトーストへ）。results の `timeMs: null` が RTDB で欠落して `undefined` になる不具合を読み込み時に正規化。**6-29**: `online/mp/LobbyIndex.ts`（索引の型・不変条件・候補選択 `pickLobbies`・削除可否）、`QuickMatch.ts`（`quickMatch`・`searchLobbies`・`joinBusierRoom`）、`Room`: 索引の購読・`syncLobby`（参加者が人数変化時、ホストは席数変化に追従）・START / 公開切替 / 設定 / ロビーへ をマルチパス更新で索引と同時に・ホストの索引 onDisconnect・heartbeat 20 s・公開ルームの自動開始（2 人以上全員 READY で 10 s、4 人で 5 s）・`requirePublic`（'notPublic'）。Backend の `QueryOpts` に `startAt` / `limitLast`、MemoryBackend にマルチパス update（キーにスラッシュ）とルールの `newRoot`。ONLINE_MENU のクイックマッチ有効化（探索中表示・キャンセル [Esc]）、ロビーに「対戦相手を探しています… n/4」「まもなく開始します… n」。ひとりで待つホストは 15 s ごとに 2 人以上の部屋を探して移動。mock: `MockBots` をホスト対応（heartbeat・自動開始・GO で racing・終了で results・再戦）、`&mockrooms=N`（`seedMockRooms`、SPEC 16.13 の補足）、`&mockjoin=N`（自分の公開ルームに 10 s 後から 3 s 間隔）、`?debug=1` の MP DEBUG パネル（索引ビュー・ボットを切断・自分の回線）。mock 系はプロダクションの online チャンクに入らないよう動的 import。**6-30**: `database.rules.json` に `rooms` / `lobbies` を追加。SPEC 16.11 からの変更（SPEC に反映済み）: ① `rooms/$code` の `.write`（空きコードへのルーム作成を 1 回の transaction で許可、旧ルームの残骸ごと置換）② players の `.validate` を newData 側のスロットで判定 ③ `slots/$i` に `isString`、players に name の長さ。クライアント側も合わせて、作成＝`rooms/{code}` 全体の transaction、レース中の onDisconnect は席の op を cancel（使用中スロットへの set はルールで拒否されるため）。`online/backend/roomRules.ts` の `ROOM_RULES` / `ONLINE_RULES` がルールの TS 版で、テストと `?online=mock` の仮想サーバが使う（`tests-rules/`（エミュレータ）は未作成）。テスト: `lobbyIndex` `quickMatch` `mpSession`（新規）・`room`（ルール付きで実行、再戦の自動開始・リザルト中のホスト離脱・回線断・notPublic を追加）。
 - [ ] **6-31 （ユーザー作業あり：実機）実機対戦テストと調整**（SPEC 16.12, 16.14 手動）
   - 対象: `src/config/mp.ts`（`MP_INTERP_DELAY` `MP_EXTRAP_MAX` `MP_SEND_EVERY` など）
   - 完了条件: PC＋スマホ 2〜4 台・実 Firebase で 5 レース以上（うち 2 レース以上はクイックマッチで、2 台同時に押して同じ部屋に入る。Firebase コンソールで `/v1/lobbies` が開始・満員・切断で消えることを確認）。Fast 3G 相当でも相手の車が破綻しない（ワープ・逆走表示なし）、全員の画面で同じ一般車配置、切断・引継ぎが動作。調整した値を SPEC の表へ反映。1 レースあたりの通信量を Firebase コンソールで確認し 16.12 と比べる。

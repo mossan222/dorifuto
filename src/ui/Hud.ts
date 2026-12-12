@@ -65,6 +65,13 @@ export class Hud {
   private gapAhead: HTMLDivElement;
   private gapAheadLeft = 0;
   private gapState = '';
+  /** v1.3 room race (SPEC 16.2): small line under the timer (観戦中 …). */
+  private note: HTMLDivElement;
+  /** v1.3 room race (SPEC 16.8): the order panel (top right, where the ghost difference is in solo) and the
+   * other racers' markers on the progress bar. */
+  readonly mpLayer: HTMLDivElement;
+  private readonly progressMarks: HTMLDivElement;
+  private marks: HTMLDivElement[] = [];
   private last = new Map<HTMLElement, string>();
   private styles = new WeakMap<HTMLElement, Record<string, string>>();
   private mtLevel = 0;
@@ -81,13 +88,16 @@ export class Hud {
     this.progressFill = el(this.progress, 'hud-progress-fill');
     this.progressTicks = el(this.progress, 'hud-progress-ticks');
     this.progressGhost = el(this.progress, 'hud-progress-ghost hidden');
+    this.progressMarks = el(this.progress, 'hud-progress-marks');
     this.progressCar = el(this.progress, 'hud-progress-car');
 
     const top = el(this.root, 'hud-top');
     this.timer = el(top, 'hud-timer mono');
     this.pb = el(top, 'hud-pb mono hidden');
+    this.note = el(top, 'hud-note hidden');
     this.split = el(this.root, 'hud-split mono hidden');
     this.ghost = el(this.root, 'hud-ghost mono hidden');
+    this.mpLayer = el(this.root, 'hud-mp hidden');
     this.popups = new Popups(this.root);
 
     this.speedBox = el(this.root, 'hud-speed');
@@ -171,6 +181,19 @@ export class Hud {
   setGhostProgress(frac: number | null): void {
     this.progressGhost.classList.toggle('hidden', frac === null);
     if (frac !== null) this.style(this.progressGhost, 'left', `${(Math.min(1, Math.max(0, frac)) * 100).toFixed(1)}%`);
+  }
+
+  /** Room race markers on the progress bar (SPEC 16.8: slot colours), null clears them. */
+  setProgressMarkers(list: ReadonlyArray<{ frac: number; color: string }> | null): void {
+    const n = list?.length ?? 0;
+    while (this.marks.length < n) this.marks.push(el(this.progressMarks, 'hud-progress-mark'));
+    this.marks.forEach((m, i) => {
+      const it = list?.[i];
+      m.classList.toggle('hidden', !it);
+      if (!it) return;
+      this.style(m, 'left', `${(Math.min(1, Math.max(0, it.frac)) * 100).toFixed(1)}%`);
+      this.style(m, 'background', it.color);
+    });
   }
 
   /** Live difference to the ghost: `GHOST −0.32` coloured like a split (null hides it, SPEC 9.2). */
@@ -391,12 +414,18 @@ export class Hud {
   }
 
   /** WRECKED banner (SPEC 9.2): CRASH! (red) / COURSE OUT! (orange) + the retry hint. null hides it. */
-  showWrecked(kind: 'crash' | 'courseOut' | null): void {
+  showWrecked(kind: 'crash' | 'courseOut' | 'retired' | null, hint = '[R] / タップでリトライ'): void {
     this.wreck.classList.toggle('hidden', kind === null);
     if (kind === null) return;
-    const title = kind === 'crash' ? 'CRASH!' : 'COURSE OUT!';
+    const title = kind === 'crash' ? 'CRASH!' : kind === 'courseOut' ? 'COURSE OUT!' : 'RETIRED';
     this.wreck.className = `hud-wreck ${kind}`;
-    this.wreck.innerHTML = `<div class="hud-wreck-title">${title}</div><div class="hud-wreck-hint">[R] / タップでリトライ</div>`;
+    this.wreck.innerHTML = `<div class="hud-wreck-title">${title}</div><div class="hud-wreck-hint">${hint}</div>`;
+  }
+
+  /** Small note under the timer (room race: 観戦中 / 棄権の確認), null to hide. */
+  setNote(text: string | null): void {
+    this.note.classList.toggle('hidden', text === null);
+    if (text !== null) this.set(this.note, text);
   }
 
   setDebug(text: string | null): void {

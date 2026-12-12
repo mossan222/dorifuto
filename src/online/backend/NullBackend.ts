@@ -37,6 +37,9 @@ export class NullBackend implements Backend {
   onDisconnect(_path: string, _op: 'remove' | { set: unknown }): Promise<Result<void>> {
     return disabled();
   }
+  cancelDisconnect(_path: string): Promise<Result<void>> {
+    return disabled();
+  }
   goOffline(): void {}
   goOnline(): void {}
 }

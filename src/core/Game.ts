@@ -1,6 +1,8 @@
 // Main loop: rAF + fixed timestep + interpolation (SPEC 1.1), instant retry (SPEC 1.3),
 // course loading and the TITLE → COURSE_SELECT → READY → PLAYING (⇄ PAUSED) → FINISH → RESULT flow
 // (SPEC 1.2), PLAYING → WRECKED on a crash / course-out (v1.1, SPEC 11.6), settings (SPEC 5.6).
+// v1.3 room races (SPEC 16): the online layer hands in an MpRace; READY / PLAYING / FINISH / WRECKED are
+// reused with the fixed steps of PLAYING following the shared clock (16.5), no pause / retry / ghost.
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { bosoHornGap } from '../audio/Sfx';
 import { LOOPS, SFX_V11 } from '../config/audio';
@@ -14,6 +16,7 @@ import { GHOST } from '../config/ghost';
 import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
+import { MP } from '../config/mp';
 import { DISPLAY, TOUCH } from '../config/touch';
 import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
 import { COURSES } from '../courses';
@@ -26,6 +29,7 @@ import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import type { RunStats } from '../gameplay/RunSession';
 import { createGhostSample, GhostPlayer, GhostRecorder, ghostFlags, type GhostSample } from '../gameplay/Ghost';
 import { medalFor, splitDelta, toMs } from '../gameplay/Timing';
+import { mpAlpha, mpSteps } from '../online/mp/RaceClock';
 import { carSpeed, forwardSpeed, type DriveInput } from '../physics/CarPhysics';
 import { segLength } from '../physics/track/PathBuilder';
 import { clamp, DEG, lerp, lerpAngle, wrapPi } from '../physics/math2d';
@@ -67,7 +71,19 @@ export interface DebugFlags {
   noCourseOut: boolean;
 }
 
-export type StateName = 'title' | 'courseSelect' | 'ready' | 'playing' | 'paused' | 'finish' | 'result' | 'wrecked';
+export type StateName =
+  | 'title'
+  | 'courseSelect'
+  | 'ready'
+  | 'playing'
+  | 'paused'
+  | 'finish'
+  | 'result'
+  | 'wrecked'
+  // v1.3 (SPEC 16.2): registered by the online layer
+  | 'onlineMenu'
+  | 'lobby'
+  | 'mpResult';
 
 export interface GameOptions {
   /** 1-based course number. */
@@ -130,6 +146,35 @@ export interface OnlineHooks {
   openRanking(courseIndex: number, mode: GameMode): void;
   /** RESULT entered (the ONLINE line, SPEC 15.6). */
   resultShown(): void;
+  /** TITLE → ONLINE_MENU (SPEC 16.2); absent while room races are not available. */
+  openOnlineMenu?(): void;
+}
+
+/** How a room race is run (SPEC 16.4: everyone uses the host's values). */
+export interface MpPlan {
+  courseIndex: number;
+  mode: GameMode;
+  trafficSeed: number;
+  bosozoku: 'auto' | 'off';
+}
+
+/** Own outcome of a room race. */
+export type MpLocalOutcome = 'goal' | 'dnf' | 'crash' | 'courseOut' | 'retired';
+
+/** A room race in progress (SPEC 16; provided by the online layer, null in solo play). */
+export interface MpRace {
+  /** Shared race clock: s since GO by server time (negative before GO). */
+  raceTime(): number;
+  /** After every fixed step of the race (state frames, SPEC 16.6). */
+  afterStep(): void;
+  /** Every rendered frame, after the camera moved (remote cars, name tags, the end of the race). */
+  frame(realDt: number): void;
+  /** The own run ended. */
+  localEnd(outcome: MpLocalOutcome): void;
+  /** The tab was hidden / shown (SPEC 16.5: hidden too long → retired). */
+  visibility(hidden: boolean): void;
+  /** Esc while spectating (FINISH / WRECKED): leave the room. */
+  leave(): void;
 }
 
 /** The last finished run (goal / DNF), for the online ranking (SPEC 15.6). */
@@ -187,6 +232,11 @@ export class Game {
   readonly overlays: Overlay[] = [];
   online: OnlineHooks | null = null;
   lastRun: LastRun | null = null;
+  /** v1.3 room race (SPEC 16): null in solo play. */
+  mpRace: MpRace | null = null;
+  private mpPlan: MpPlan | null = null;
+  /** The own room race was given up (Esc confirm / hidden tab). */
+  mpRetired = false;
   /** SPEC 15.6: a lil-gui value was changed / a debug tool was used this session (runs unranked). */
   tuningDirty = false;
   debugToolsUsed = false;
@@ -340,8 +390,12 @@ export class Game {
       .add(ResultState)
       .add(WreckedState);
     this.applySettings(this.save.getSettings());
-    // leaving the tab pauses a run (SPEC 1.2)
+    // leaving the tab pauses a run (SPEC 1.2); a room race goes on and may retire (SPEC 16.5)
     document.addEventListener('visibilitychange', () => {
+      if (this.mpRace) {
+        this.mpRace.visibility(document.hidden);
+        return;
+      }
       const st = this.fsm.current;
       if (document.hidden && (st === 'ready' || st === 'playing')) this.fsm.suspend('paused');
     });
@@ -356,7 +410,28 @@ export class Game {
     return this.sim.track;
   }
 
+  /** The input that drives the car this step (keyboard / touch or the autopilot). */
+  get driveInput(): DriveInput {
+    return this.lastDrive ?? this.input.drive;
+  }
+
   loadCourse(index: number, next: StateName = 'ready'): void {
+    this.setCourse(index);
+    this.retry(next);
+  }
+
+  /**
+   * Show course `index` behind a menu without a state change (the LOBBY demo follows the host's choice,
+   * SPEC 16.2). `restart`: also when it is already the current course (back to the start).
+   */
+  showCourse(index: number, restart = false): void {
+    if (index === this.courseIndex && !restart) return;
+    if (index !== this.courseIndex) this.setCourse(index);
+    this.resetRun();
+    this.events.emit('retry', {});
+  }
+
+  private setCourse(index: number): void {
     this.courseIndex = ((index % COURSES.length) + COURSES.length) % COURSES.length;
     this.course = COURSES[this.courseIndex];
     const sim = this.simFor(this.course);
@@ -374,7 +449,6 @@ export class Game {
       this.course.name,
       this.course.checkpoints.map((s) => (s - this.course.startS) / span),
     );
-    this.retry(next);
   }
 
   /** The course's RaceSim (built once, cached). */
@@ -399,7 +473,7 @@ export class Game {
    */
   private prewarm(realDt: number): void {
     const st = this.fsm.current;
-    if (st !== 'title' && st !== 'courseSelect' && st !== 'result') {
+    if (st !== 'title' && st !== 'courseSelect' && st !== 'result' && st !== 'onlineMenu' && st !== 'lobby') {
       this.warmTimer = 0;
       return;
     }
@@ -520,6 +594,7 @@ export class Game {
     this.hud.setWrongWay(false);
     if (outcome === 'crash') this.timeFx.slowMo(RACE.CRASH_SLOW_SCALE, RACE.CRASH_SLOW_TIME, RACE.WRECK_SLOW_EASE);
     else this.timeFx.slowMo(RACE.COURSE_OUT_SLOW_SCALE, RACE.COURSE_OUT_SLOW_TIME, RACE.WRECK_SLOW_EASE);
+    this.mpRace?.localEnd(outcome);
     this.fsm.change('wrecked');
   }
 
@@ -610,9 +685,16 @@ export class Game {
   /** SPEC 1.3 items 1–10 without the state change (retry, title demo restart). */
   private resetRun(): void {
     const sim = this.sim;
-    // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
     sim.restoreTraffic(); // a debug gang (暴走族を今すぐ出す) lasts one run
-    if (this.trafficOn && this.fixedTrafficSeed === null) sim.reseedTraffic(randomTrafficSeed());
+    const plan = this.mpPlan;
+    if (plan) {
+      // room race (SPEC 16.4): the host's seed and bosozoku setting, the same on every screen
+      sim.setTrafficPlan(plan.trafficSeed, plan.bosozoku);
+    } else {
+      // normal play: a new random traffic layout per run (?seed=N keeps one fixed layout)
+      const seed = this.fixedTrafficSeed ?? (this.trafficOn ? randomTrafficSeed() : sim.trafficSeed);
+      sim.setTrafficPlan(seed, this.bosoMode, this.bosoPattern);
+    }
     this.trafficView.setSim(sim.traffic);
     sim.mode = this.mode;
     this.runBest = this.save.getBest(this.course.id, this.course.version, this.mode);
@@ -692,6 +774,7 @@ export class Game {
     if (timed) this.ghostRec.step(this.captureGhost());
     if (this.sim.wrongWayChanged) this.hud.setWrongWay(this.sim.run.wrongWay);
     this.emitStepEvents();
+    this.mpRace?.afterStep();
   }
 
   /** Turn the per-step results of RaceSim into EventBus events (SPEC 1.5). */
@@ -902,7 +985,55 @@ export class Game {
       this.timeFx.slowMo(RACE.NEW_RECORD_SLOW_SCALE, RACE.NEW_RECORD_SLOW_TIME, RACE.NEW_RECORD_SLOW_EASE);
     }
     this.hud.setWrongWay(false);
+    this.mpRace?.localEnd(dnf ? 'dnf' : 'goal');
     this.fsm.change('finish');
+  }
+
+  // ---------------------------------------------------------------- room races (SPEC 16)
+
+  /**
+   * Start a room race (SPEC 16.4): the 1.3 initialization with the room's course, mode, seed and
+   * bosozoku, then READY (its countdown follows the shared clock). The mode is the room's for this race
+   * only (records go to that mode, the saved last mode is kept).
+   */
+  startMpRace(race: MpRace, plan: MpPlan): void {
+    this.mpRace = race;
+    this.mpPlan = plan;
+    this.mpRetired = false;
+    this.mode = plan.mode;
+    this.hud.setMode(plan.mode);
+    this.settingsMenu.close();
+    if (plan.courseIndex !== this.courseIndex) this.loadCourse(plan.courseIndex, 'ready');
+    else this.retry('ready');
+  }
+
+  /** The room race is over for this client (back to the lobby / leaving): solo rules again. */
+  endMpRace(): void {
+    this.mpRace = null;
+    this.mpPlan = null;
+    this.mpRetired = false;
+    this.mode = this.save.getMode();
+    this.sim.mode = this.mode;
+    this.hud.setMode(this.mode);
+    this.hud.setNote(null);
+    this.timeFx.reset();
+  }
+
+  /** GO came late (SPEC 16.4): the clock jumps to the race time, the car stays on the grid. */
+  mpLateStart(t: number): void {
+    if (t <= MP.MP_LATE_START) return;
+    this.sim.startClockAt(t);
+  }
+
+  /** Give the room race up (Esc confirmed / tab hidden too long, SPEC 16.5): retired, spectate. */
+  mpRetire(): void {
+    const st = this.fsm.current;
+    if (!this.mpRace || this.mpRetired || (st !== 'ready' && st !== 'playing')) return;
+    this.mpRetired = true;
+    this.mpRace.localEnd('retired');
+    this.hideGhost();
+    this.hud.setWrongWay(false);
+    this.fsm.change('wrecked');
   }
 
   /** Brake / reverse lamp state from the input that drives the car. */
@@ -998,31 +1129,40 @@ export class Game {
       this.input.clearPressed();
     }
     const st = this.fsm.current;
-    if (st !== 'title' && st !== 'courseSelect') {
+    // R / G: solo runs only (a room race has no retry / ghost, SPEC 16.2)
+    if (st !== 'title' && st !== 'courseSelect' && st !== 'onlineMenu' && st !== 'lobby' && st !== 'mpResult' && !this.mpRace) {
       if (this.input.wasPressed('KeyR')) this.retry();
       if (this.input.wasPressed('KeyG')) this.toggleGhost();
     }
     this.syncTouch();
 
     this.timeFx.update(realDt);
-    const simDt = realDt * this.timeFx.timeScale;
-    this.acc += simDt;
+    // room race PLAYING (SPEC 16.5): as many fixed steps as the shared clock asks for, timeScale 1
+    const mp = this.mpRace;
+    const mpClock = mp !== null && st === 'playing';
+    const simDt = mpClock ? realDt : realDt * this.timeFx.timeScale;
     let steps = 0;
-    while (this.acc >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      const c = this.car;
-      const tr = this.sim.tracker;
-      this.prev.x = c.x;
-      this.prev.z = c.z;
-      this.prev.heading = c.heading;
-      this.prev.s = tr.s;
-      this.prev.d = tr.d;
-      this.prev.lift = this.lift();
-      this.fsm.fixedUpdate(FIXED_DT);
-      this.acc -= FIXED_DT;
-      steps++;
+    let alpha: number;
+    if (mpClock) {
+      const target = mp.raceTime();
+      const n = mpSteps(this.sim.tw, target, FIXED_DT);
+      for (; steps < n; steps++) {
+        this.savePrev();
+        this.fsm.fixedUpdate(FIXED_DT);
+      }
+      this.acc = 0;
+      alpha = mpAlpha(this.sim.tw, target, FIXED_DT);
+    } else {
+      this.acc += simDt;
+      while (this.acc >= FIXED_DT && steps < MAX_SUBSTEPS) {
+        this.savePrev();
+        this.fsm.fixedUpdate(FIXED_DT);
+        this.acc -= FIXED_DT;
+        steps++;
+      }
+      if (steps >= MAX_SUBSTEPS) this.acc = Math.min(this.acc, FIXED_DT);
+      alpha = this.acc / FIXED_DT;
     }
-    if (steps >= MAX_SUBSTEPS) this.acc = Math.min(this.acc, FIXED_DT);
-    const alpha = this.acc / FIXED_DT;
 
     this.fsm.update(realDt, simDt);
     this.prewarm(realDt);
@@ -1053,6 +1193,7 @@ export class Game {
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
+    this.mpRace?.frame(realDt);
     this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
     this.updateAudio();
     this.visualTime += realDt;
@@ -1062,6 +1203,18 @@ export class Game {
 
     if (this.debug) this.updateDebug(realDt, steps);
     this.input.endFrame();
+  }
+
+  /** The previous step's pose (draw interpolation). */
+  private savePrev(): void {
+    const c = this.car;
+    const tr = this.sim.tracker;
+    this.prev.x = c.x;
+    this.prev.z = c.z;
+    this.prev.heading = c.heading;
+    this.prev.s = tr.s;
+    this.prev.d = tr.d;
+    this.prev.lift = this.lift();
   }
 
   /** G: ghost ON / OFF (saved setting, SPEC 5.5 / 9.4). */
@@ -1077,7 +1230,7 @@ export class Game {
     const g = this.runGhost;
     const sim = this.sim;
     const racing = this.fsm.current === 'playing' || this.fsm.underneath === 'playing';
-    if (!g || !this.showGhost || !this.ghostAllowed || !racing) {
+    if (!g || !this.showGhost || !this.ghostAllowed || !racing || this.mpRace) {
       this.ghostView.hide();
       return;
     }
