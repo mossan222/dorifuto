@@ -9,9 +9,11 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "icons": "node scripts/gen-icons.mjs"
+    "icons": "node scripts/gen-icons.mjs",
+    "online-config": "node scripts/gen-online-config.mjs"
   },
   "dependencies": {
+    "firebase": "^13.5.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

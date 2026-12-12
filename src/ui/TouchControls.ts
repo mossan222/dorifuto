@@ -102,7 +102,15 @@ export class TouchControls {
       { capture: true },
     );
     // no scroll / pinch / double-tap zoom / long-press menus while playing
-    document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+    // (SPEC 15.7: the ranking list scrolls — .allow-scroll)
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (e.target instanceof Element && e.target.closest('.allow-scroll')) return;
+        e.preventDefault();
+      },
+      { passive: false },
+    );
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault());
     // never leave a button held down

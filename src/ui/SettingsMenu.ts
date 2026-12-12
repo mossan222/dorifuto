@@ -58,13 +58,28 @@ export class SettingsMenu {
     el(box, 'select-help', '↑ ↓ で項目　← → で変更');
     // SPEC 14.7 / 14.8: install button (when installable) and the version
     const foot = el(box, 'settings-foot');
+    // SPEC 15.4: player name (online on only)
+    this.nameRow = el(foot, 'settings-name hidden');
+    this.nameEl = el(this.nameRow, 'settings-name-val', '', 'span');
+    actionButton(this.nameRow, '変更 <small>[N]</small>', () => this.onName(), 'settings-btn settings-name-btn');
+    el(this.nameRow, 'settings-name-note', '端末のデータを消すと別のプレイヤー扱いになり、記録は引き継がれません');
     this.installBtn = actionButton(foot, '', () => this.onInstall(), 'install-btn hidden');
     this.versionEl = el(foot, 'app-version mono');
   }
 
   private installBtn: HTMLDivElement;
+  private nameRow: HTMLDivElement;
+  private nameEl: HTMLSpanElement;
+  private onName: () => void = () => {};
   private versionEl: HTMLDivElement;
   private onInstall: () => void = () => {};
+
+  /** Player name row: the name (null = not registered), or hide the row (onChange null = online off). */
+  setPlayerName(name: string | null, onChange: (() => void) | null): void {
+    this.nameRow.classList.toggle('hidden', onChange === null);
+    if (onChange) this.onName = onChange;
+    this.nameEl.textContent = `プレイヤー名: ${name ?? '未登録'}`;
+  }
 
   setVersion(text: string): void {
     this.versionEl.textContent = text;
@@ -94,6 +109,10 @@ export class SettingsMenu {
   handle(input: Input): void {
     if (input.wasPressed('Escape') || input.wasPressed('KeyO')) {
       this.close();
+      return;
+    }
+    if (input.wasPressed('KeyN') && !this.nameRow.classList.contains('hidden')) {
+      this.onName();
       return;
     }
     if (input.wasPressed('ArrowUp') || input.wasPressed('KeyW')) this.focus(this.cur - 1);

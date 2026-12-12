@@ -1,0 +1,352 @@
+// In-memory Backend (SPEC 15.1 / 16.13): Vitest and `?online=mock` (ranking UI without Firebase; the data
+// lives in the tab). Several clients can share one MemoryDb (two players in a test). Rules are a plain
+// function (`LB_RULES` mirrors database.rules.json for /v1/players and /v1/lb).
+import { fail, ok, splitPath, type Backend, type FailReason, type OnlineStatus, type QueryOpts, type Result } from './Backend';
+
+type Json = unknown;
+type Tree = Record<string, Json>;
+
+/** The shared data of all MemoryBackend clients. */
+export class MemoryDb {
+  root: Tree = {};
+}
+
+export interface RuleCtx {
+  path: string;
+  /** Value at `path` after the write (server timestamps resolved), null = delete. */
+  newValue: Json;
+  oldValue: Json;
+  uid: string;
+  now: number;
+  root: Tree;
+}
+
+/** true = allowed. */
+export type MemoryRule = (c: RuleCtx) => boolean;
+
+export interface MemoryBackendOptions {
+  uid?: string;
+  db?: MemoryDb;
+  /** `.info/connected` after init (false = never connects: the service times out → offline). */
+  connected?: boolean;
+  /** Consumed one per init() call: a failure reason, or 'hang' (never resolves). */
+  initFail?: Array<FailReason | 'hang'>;
+  latencyMs?: number;
+  /** Server clock − client clock (ms). */
+  clockSkew?: number;
+  now?: () => number;
+  rules?: MemoryRule;
+}
+
+const isTs = (v: Json): boolean =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 1 && (v as Tree)['.sv'] === 'timestamp';
+
+function resolveTs(v: Json, now: number): Json {
+  if (isTs(v)) return now;
+  if (typeof v !== 'object' || v === null) return v;
+  const out: Tree = {};
+  for (const [k, x] of Object.entries(v as Tree)) {
+    const r = resolveTs(x, now);
+    if (r !== null && r !== undefined) out[k] = r;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+const clone = <T>(v: T): T => (v === undefined || v === null ? v : (JSON.parse(JSON.stringify(v)) as T));
+
+function readAt(root: Tree, parts: string[]): Json {
+  let cur: Json = root;
+  for (const p of parts) {
+    if (typeof cur !== 'object' || cur === null) return null;
+    cur = (cur as Tree)[p];
+    if (cur === undefined) return null;
+  }
+  return cur ?? null;
+}
+
+function writeAt(root: Tree, parts: string[], v: Json): void {
+  if (parts.length === 0) return;
+  const chain: Tree[] = [root];
+  let cur = root;
+  for (const p of parts.slice(0, -1)) {
+    let next = cur[p];
+    if (typeof next !== 'object' || next === null) {
+      if (v === null) return; // deleting below a missing node
+      next = {};
+      cur[p] = next;
+    }
+    cur = next as Tree;
+    chain.push(cur);
+  }
+  const last = parts[parts.length - 1];
+  if (v === null || v === undefined) delete cur[last];
+  else cur[last] = v;
+  // prune empty parents (RTDB has no empty objects)
+  for (let i = chain.length - 1; i > 0; i--) {
+    if (Object.keys(chain[i]).length === 0) delete chain[i - 1][parts[i - 1]];
+    else break;
+  }
+}
+
+export class MemoryBackend implements Backend {
+  readonly db: MemoryDb;
+  uid: string;
+  private connected: boolean;
+  private initialized = false;
+  private manualOffline = false;
+  private readonly opts: MemoryBackendOptions;
+  private readonly statusCbs = new Set<(s: OnlineStatus) => void>();
+  private readonly subs = new Set<{ path: string; cb: (v: Json) => void; last: string }>();
+  private readonly disconnectOps = new Map<string, 'remove' | { set: unknown }>();
+  /** Calls per method (tests). */
+  readonly calls: Record<string, number> = {};
+
+  constructor(opts: MemoryBackendOptions = {}) {
+    this.opts = opts;
+    this.db = opts.db ?? new MemoryDb();
+    this.uid = opts.uid ?? 'mock-' + Math.random().toString(36).slice(2, 10);
+    this.connected = opts.connected ?? true;
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)() + (this.opts.clockSkew ?? 0);
+  }
+
+  private count(name: string): void {
+    this.calls[name] = (this.calls[name] ?? 0) + 1;
+  }
+
+  private delay(): Promise<void> {
+    const ms = this.opts.latencyMs ?? 0;
+    return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
+  }
+
+  private get live(): boolean {
+    return this.initialized && this.connected && !this.manualOffline;
+  }
+
+  private emitStatus(): void {
+    const s: OnlineStatus = this.live ? 'online' : 'offline';
+    for (const cb of [...this.statusCbs]) cb(s);
+  }
+
+  /** Test / mock hook: the network goes away or comes back (`.info/connected`). */
+  setConnected(on: boolean): void {
+    if (this.connected === on) return;
+    const wasLive = this.live;
+    this.connected = on;
+    if (wasLive && !this.live) this.runDisconnectOps();
+    this.emitStatus();
+  }
+
+  async init(): Promise<Result<{ uid: string }>> {
+    this.count('init');
+    const f = this.opts.initFail?.shift();
+    if (f === 'hang') return new Promise(() => {});
+    await this.delay();
+    if (f) return fail(f);
+    this.initialized = true;
+    this.emitStatus();
+    return ok({ uid: this.uid });
+  }
+
+  onStatus(cb: (s: OnlineStatus) => void): () => void {
+    this.statusCbs.add(cb);
+    queueMicrotask(() => {
+      if (this.statusCbs.has(cb)) cb(this.live ? 'online' : 'offline'); // like .info/connected: the current value first
+    });
+    return () => this.statusCbs.delete(cb);
+  }
+
+  serverNow(): number {
+    return this.now();
+  }
+
+  private allowed(path: string, newValue: Json, now: number): boolean {
+    const rules = this.opts.rules;
+    if (!rules) return true;
+    return rules({ path, newValue, oldValue: readAt(this.db.root, splitPath(path)), uid: this.uid, now, root: this.db.root });
+  }
+
+  private commit(path: string, v: Json): void {
+    writeAt(this.db.root, splitPath(path), clone(v));
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const s of [...this.subs]) {
+      const v = readAt(this.db.root, splitPath(s.path));
+      const j = JSON.stringify(v ?? null);
+      if (j !== s.last) {
+        s.last = j;
+        s.cb(clone(v));
+      }
+    }
+  }
+
+  async get<T>(path: string): Promise<Result<T | null>> {
+    this.count('get');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    return ok(clone(readAt(this.db.root, splitPath(path))) as T | null);
+  }
+
+  async set(path: string, v: unknown): Promise<Result<void>> {
+    this.count('set');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    const now = this.now();
+    const value = resolveTs(clone(v), now);
+    if (!this.allowed(path, value, now)) return fail('denied');
+    this.commit(path, value);
+    return ok(undefined);
+  }
+
+  async update(path: string, v: Record<string, unknown>): Promise<Result<void>> {
+    this.count('update');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    const parts = splitPath(path);
+    const cur = readAt(this.db.root, parts);
+    const merged: Tree = typeof cur === 'object' && cur !== null ? clone(cur as Tree) : {};
+    const now = this.now();
+    for (const [k, x] of Object.entries(v)) {
+      const r = resolveTs(clone(x), now);
+      if (r === null || r === undefined) delete merged[k];
+      else merged[k] = r;
+    }
+    const value = Object.keys(merged).length ? merged : null;
+    if (!this.allowed(path, value, now)) return fail('denied');
+    this.commit(path, value);
+    return ok(undefined);
+  }
+
+  async remove(path: string): Promise<Result<void>> {
+    this.count('remove');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    if (!this.allowed(path, null, this.now())) return fail('denied');
+    this.commit(path, null);
+    return ok(undefined);
+  }
+
+  async transaction<T>(path: string, fn: (cur: T | null) => T | undefined): Promise<Result<{ committed: boolean; value: T | null }>> {
+    this.count('transaction');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    const cur = clone(readAt(this.db.root, splitPath(path))) as T | null;
+    const next = fn(cur);
+    if (next === undefined) return ok({ committed: false, value: cur });
+    const now = this.now();
+    const value = resolveTs(clone(next), now);
+    if (!this.allowed(path, value, now)) return fail('denied');
+    this.commit(path, value);
+    return ok({ committed: true, value: clone(value) as T | null });
+  }
+
+  async queryOrdered<T>(path: string, child: string, opt: QueryOpts): Promise<Result<Array<[string, T]>>> {
+    this.count('queryOrdered');
+    await this.delay();
+    if (!this.live) return fail('offline');
+    const node = readAt(this.db.root, splitPath(path));
+    if (typeof node !== 'object' || node === null) return ok([]);
+    const key = (v: Json): number => {
+      const x = typeof v === 'object' && v !== null ? (v as Tree)[child] : undefined;
+      return typeof x === 'number' ? x : Number.NEGATIVE_INFINITY; // RTDB: missing child sorts first
+    };
+    let rows = Object.entries(node as Tree).sort((a, b) => key(a[1]) - key(b[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    if (opt.endBefore !== undefined) rows = rows.filter(([, v]) => key(v) < opt.endBefore!);
+    if (opt.limitFirst !== undefined) rows = rows.slice(0, opt.limitFirst);
+    return ok(rows.map(([k, v]) => [k, clone(v) as T]));
+  }
+
+  subscribe<T>(path: string, cb: (v: T | null) => void): () => void {
+    const v = readAt(this.db.root, splitPath(path));
+    const s = { path, cb: cb as (v: Json) => void, last: JSON.stringify(v ?? null) };
+    this.subs.add(s);
+    queueMicrotask(() => {
+      if (this.subs.has(s)) cb(clone(v) as T | null);
+    });
+    return () => this.subs.delete(s);
+  }
+
+  async onDisconnect(path: string, op: 'remove' | { set: unknown }): Promise<Result<void>> {
+    this.count('onDisconnect');
+    if (!this.live) return fail('offline');
+    this.disconnectOps.set(path, op);
+    return ok(undefined);
+  }
+
+  private runDisconnectOps(): void {
+    for (const [path, op] of this.disconnectOps) {
+      writeAt(this.db.root, splitPath(path), op === 'remove' ? null : resolveTs(clone(op.set), this.now()));
+    }
+    this.disconnectOps.clear();
+    this.notify();
+  }
+
+  goOffline(): void {
+    this.count('goOffline');
+    if (this.manualOffline) return;
+    const wasLive = this.live;
+    this.manualOffline = true;
+    if (wasLive) this.runDisconnectOps();
+    this.emitStatus();
+  }
+
+  goOnline(): void {
+    this.count('goOnline');
+    if (!this.manualOffline) return;
+    this.manualOffline = false;
+    this.emitStatus();
+  }
+}
+
+const isObj = (v: Json): v is Tree => typeof v === 'object' && v !== null && !Array.isArray(v);
+const nameOk = (v: Json): boolean => typeof v === 'string' && v.length >= 1 && v.length <= 24;
+
+/**
+ * database.rules.json (SPEC 15.8) for /v1/config, /v1/players and /v1/lb, as a MemoryRule. Other paths
+ * (rooms, 16 章) are allowed.
+ */
+export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root }) => {
+  const p = splitPath(path);
+  if (p[0] !== 'v1') return false;
+  if (p[1] === 'config') return false;
+  if (p[1] === 'players') {
+    if (p.length !== 3 || p[2] !== uid) return false;
+    if (newValue === null) return true;
+    if (!isObj(newValue)) return false;
+    return Object.keys(newValue).every((k) => k === 'name' || k === 'updatedAt') && nameOk(newValue.name) && newValue.updatedAt === now;
+  }
+  if (p[1] === 'lb') {
+    if (p.length !== 5) return false;
+    const [, , board, mode, id] = p;
+    if (id !== uid || !isObj(newValue)) return false;
+    const cfg = (root.v1 as Tree | undefined)?.config as Tree | undefined;
+    const b = (cfg?.boards as Tree | undefined)?.[board] as Tree | undefined;
+    if (!b || b.enabled !== true) return false;
+    if (mode !== 'timeattack' && mode !== 'survival') return false;
+    const e = newValue;
+    const allowed = ['name', 'timeMs', 'splitsMs', 'at', 'appVersion', 'input', 'mp'];
+    if (!Object.keys(e).every((k) => allowed.includes(k))) return false;
+    if (!('name' in e && 'timeMs' in e && 'at' in e && 'appVersion' in e)) return false;
+    if (!nameOk(e.name)) return false;
+    const t = e.timeMs;
+    if (typeof t !== 'number' || t % 1 !== 0 || t < (b.minMs as number) || t > (b.maxMs as number)) return false;
+    if (e.splitsMs !== undefined) {
+      if (!isObj(e.splitsMs) && !Array.isArray(e.splitsMs)) return false;
+      for (const v of Object.values(e.splitsMs as Tree)) if (typeof v !== 'number' || v <= 0 || v > t) return false;
+    }
+    const old = isObj(oldValue) ? oldValue : null;
+    if (!(e.at === now || (old !== null && e.at === old.at))) return false;
+    if (typeof e.appVersion !== 'string' || e.appVersion.length > 24) return false;
+    if (e.input !== undefined && e.input !== 'kb' && e.input !== 'touch' && e.input !== 'pad') return false;
+    if (e.mp !== undefined && typeof e.mp !== 'boolean') return false;
+    if (!old) return true;
+    const ot = old.timeMs as number;
+    if (t < ot && now - (old.at as number) >= 15_000) return true;
+    return t === ot && e.at === old.at;
+  }
+  return true;
+};

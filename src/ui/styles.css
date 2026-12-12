@@ -1703,3 +1703,258 @@ body.touch-ui .hud-ghost {
   font-weight: 900;
   touch-action: manipulation;
 }
+
+/* ---- Online ranking (SPEC 15.7), name dialog (SPEC 15.4), RESULT ONLINE line ---- */
+.ranking-screen {
+  z-index: 20;
+}
+.ranking-box {
+  width: min(640px, calc(100% - 24px - var(--sal) - var(--sar)));
+  max-height: calc(100% - 16px - var(--sat) - var(--sab));
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 12px;
+}
+.ranking-title {
+  margin-bottom: 8px;
+  font-size: 20px;
+}
+.ranking-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.ranking-arrow {
+  pointer-events: auto;
+  cursor: pointer;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 16px;
+  touch-action: manipulation;
+}
+.ranking-course {
+  min-width: 190px;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.ranking-modes {
+  display: flex;
+  gap: 6px;
+}
+.ranking-modes .select-mode {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.ranking-name-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  margin: 8px auto 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(51, 230, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(51, 230, 255, 0.6);
+  font-size: 13px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.ranking-state {
+  min-height: 20px;
+  margin: 6px 0 2px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+.ranking-retry {
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 800;
+}
+.ranking-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: ranking-spin 0.8s linear infinite;
+}
+@keyframes ranking-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ranking-list {
+  flex: 1 1 auto;
+  min-height: 80px;
+  max-height: 46vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  pointer-events: auto;
+  text-align: left;
+}
+.ranking-row {
+  display: grid;
+  grid-template-columns: 4.2em 1fr 6em 3.6em;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 15px;
+}
+.ranking-row:nth-child(odd) {
+  background: rgba(255, 255, 255, 0.04);
+}
+.ranking-row .rk {
+  text-align: right;
+  opacity: 0.85;
+}
+.ranking-row .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ranking-row .nm small {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.ranking-row .tm {
+  text-align: right;
+}
+.ranking-row .dt {
+  text-align: right;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.ranking-row.me {
+  background: rgba(220, 50, 50, 0.55) !important;
+  font-weight: 800;
+}
+.ranking-sep {
+  margin: 4px 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.3);
+}
+.ranking-me {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 14px;
+}
+.ranking-box .result-actions {
+  margin-top: 8px;
+}
+.select-trophy {
+  pointer-events: auto;
+  cursor: pointer;
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 212, 0, 0.14);
+  font-size: 17px;
+  touch-action: manipulation;
+}
+.select-trophy:hover {
+  background: rgba(255, 212, 0, 0.3);
+}
+.result-online {
+  margin-top: 8px;
+  font-size: 15px;
+}
+.result-online-tag {
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(51, 230, 255, 0.25);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+.result-online-new {
+  color: var(--gold);
+}
+.result-online.is-ineligible,
+.result-online.is-offline {
+  font-size: 13px;
+  opacity: 0.75;
+}
+.name-dialog {
+  z-index: 35;
+}
+.name-box {
+  width: min(400px, calc(100% - 24px));
+}
+.name-note {
+  font-size: 13px;
+  opacity: 0.85;
+  margin-bottom: 10px;
+}
+.name-input {
+  pointer-events: auto;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b1220;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+.name-error {
+  min-height: 18px;
+  margin-top: 6px;
+  color: var(--bad);
+  font-size: 13px;
+}
+.name-help {
+  margin-top: 8px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+.result-btn.busy {
+  opacity: 0.5;
+}
+.settings-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.settings-name-btn {
+  width: auto;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.settings-name-note {
+  flex-basis: 100%;
+  font-size: 11px;
+  opacity: 0.6;
+}

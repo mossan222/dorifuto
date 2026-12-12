@@ -1,0 +1,39 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "v1": {
+      "config": { ".read": true, ".write": false },
+      "players": {
+        "$uid": {
+          ".read": true,
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['name', 'updatedAt'])",
+          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+          "updatedAt": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        }
+      },
+      "lb": {
+        "$board": {
+          "$mode": {
+            ".read": true,
+            ".indexOn": ["timeMs"],
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('v1/config/boards/' + $board + '/enabled').val() === true && ($mode === 'timeattack' || $mode === 'survival')",
+              ".validate": "newData.hasChildren(['name', 'timeMs', 'at', 'appVersion']) && (!data.exists() || (newData.child('timeMs').val() < data.child('timeMs').val() && now - data.child('at').val() >= 15000) || (newData.child('timeMs').val() === data.child('timeMs').val() && newData.child('at').val() === data.child('at').val()))",
+              "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+              "timeMs": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= root.child('v1/config/boards/' + $board + '/minMs').val() && newData.val() <= root.child('v1/config/boards/' + $board + '/maxMs').val()" },
+              "splitsMs": { "$i": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= newData.parent().parent().child('timeMs').val()" } },
+              "at": { ".validate": "newData.val() === now || newData.val() === data.val()" },
+              "appVersion": { ".validate": "newData.isString() && newData.val().length <= 24" },
+              "input": { ".validate": "newData.val() === 'kb' || newData.val() === 'touch' || newData.val() === 'pad'" },
+              "mp": { ".validate": "newData.isBoolean()" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
+    }
+  }
+}

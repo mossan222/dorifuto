@@ -3,6 +3,7 @@
 // GHOST [G] / TITLE [Esc] buttons (also tappable, SPEC 3.8).
 import type { GameMode } from '../gameplay/GameMode';
 import type { RunStats } from '../gameplay/RunSession';
+import type { ResultOnlineView } from '../online/ranking/Ranking';
 import { actionButton, medalBadge, modeBadge } from './dom';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
 
@@ -66,23 +67,68 @@ export function statsLines(s: RunStats): string[] {
   return lines;
 }
 
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The RESULT ONLINE line (SPEC 15.7), as markup (the reason text is escaped). */
+export function onlineLineHtml(v: ResultOnlineView): string {
+  switch (v.kind) {
+    case 'sending':
+      return '送信中…';
+    case 'ranked': {
+      const rank = v.rank === null ? '' : `#${v.rank}`;
+      if (v.improved) return `${rank}${rank ? ' / ' : ''}<b class="result-online-new">自己ベスト更新!</b>`;
+      const best = v.bestMs === null ? '' : `ベスト ${fmtTime(v.bestMs / 1000)}`;
+      return rank ? `${rank}${best ? `（${best}）` : ''}` : best || '—';
+    }
+    case 'offline':
+      return v.queued ? 'オフライン — 接続時に送信します' : 'オフライン';
+    case 'ineligible':
+      return `ランキング対象外（${esc(v.reason)}）`;
+    case 'noName':
+      return '名前未登録 <b>[L]</b> で登録';
+    case 'error':
+      return 'オンラインに接続できません';
+  }
+}
+
 export class ResultScreen {
   private root: HTMLDivElement;
   private body: HTMLDivElement;
+  /** ONLINE line (SPEC 15.7 / 9.4), outside the body so it survives show(). */
+  private onlineEl: HTMLDivElement;
+  private rankBtn: HTMLDivElement;
+  private onRanking: (() => void) | null = null;
 
   constructor(ui: HTMLElement, actions: ResultActions) {
     this.root = document.createElement('div');
     this.root.className = 'result hidden';
     this.body = document.createElement('div');
     this.root.appendChild(this.body);
+    this.onlineEl = document.createElement('div');
+    this.onlineEl.className = 'result-online hidden';
+    this.root.appendChild(this.onlineEl);
     const bar = document.createElement('div');
     bar.className = 'result-actions';
     actionButton(bar, '↺ リトライ <small>[R]</small>', actions.retry);
     actionButton(bar, '次のコース ▶ <small>[Enter]</small>', actions.next);
     actionButton(bar, 'ゴースト <small>[G]</small>', actions.ghost);
     actionButton(bar, 'タイトル <small>[Esc]</small>', actions.title);
+    this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(), 'result-btn hidden');
     this.root.appendChild(bar);
     ui.appendChild(this.root);
+  }
+
+  /** The [L] ランキング button (online on) or none (null). */
+  setRanking(onTap: (() => void) | null): void {
+    this.onRanking = onTap;
+    this.rankBtn.classList.toggle('hidden', onTap === null);
+  }
+
+  /** ONLINE line: `ONLINE  #23 / 自己ベスト更新!` (html: trusted markup only), or null to hide it. */
+  setOnline(html: string | null, cls = ''): void {
+    this.onlineEl.className = `result-online ${cls}`;
+    this.onlineEl.classList.toggle('hidden', html === null);
+    this.onlineEl.innerHTML = html === null ? '' : `<span class="result-online-tag">ONLINE</span> ${html}`;
   }
 
   show(r: ResultView): void {

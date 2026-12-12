@@ -33,6 +33,9 @@ export class CourseSelect {
   private cards: HTMLDivElement;
   private cardEls: HTMLDivElement[] = [];
   private tabs = new Map<GameMode, HTMLDivElement>();
+  private rankBtn: HTMLDivElement;
+  /** Online ranking (SPEC 15.7): 🏆 on each card / [L]; null = online off (no buttons). */
+  private onRanking: ((index: number) => void) | null = null;
   selected = 0;
 
   constructor(
@@ -49,7 +52,14 @@ export class CourseSelect {
     const bar = el(this.root, 'result-actions');
     actionButton(bar, '◀ タイトル <small>[Esc]</small>', () => this.actions.back());
     actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
+    this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(this.selected), 'result-btn hidden');
     el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　Enter / Space でスタート');
+  }
+
+  /** Show the ranking buttons (online on) or hide them (null). */
+  setRanking(onTap: ((index: number) => void) | null): void {
+    this.onRanking = onTap;
+    this.rankBtn.classList.toggle('hidden', onTap === null);
   }
 
   show(cards: readonly CourseCard[], selected: number, mode: GameMode): void {
@@ -69,6 +79,11 @@ export class CourseSelect {
         <div class="select-pb"><span class="dim">PB</span> <b class="mono">${pb}</b> ${medalBadge(c.medal, false)}</div>
         <div class="select-medals mono"><span class="medal-gold">●</span>${fmtTime(m.gold)} <span class="medal-silver">●</span>${fmtTime(m.silver)} <span class="medal-bronze">●</span>${fmtTime(m.bronze)}</div>
         <div class="select-plays dim">PLAYS ${c.plays}</div>`;
+      if (this.onRanking) {
+        const trophy = actionButton(card, '🏆', () => this.onRanking?.(i), 'select-trophy');
+        trophy.title = 'ランキング [L]';
+        trophy.addEventListener('click', (e) => e.stopPropagation()); // not a card pick
+      }
       card.addEventListener('click', (e) => {
         e.preventDefault();
         this.actions.pick(i);

@@ -2057,10 +2057,10 @@ type Result<T> = { ok: true; value: T } | { ok: false; reason: 'disabled' | 'off
 | board | 計測距離 | minMs | maxMs |
 |---|---|---|---|
 | `bayside_v2` | 2480 m | 38153 | 120000 |
-| `midtown_v2` | 1862.8 m | 28658 | 90000 |
+| `midtown_v2` | 1862.76 m | 28657 | 90000 |
 | `skyline_v2` | 2755 m | 42384 | 120000 |
 
-（13.8 採用後の version。コースデータから `scripts/gen-online-config.mjs` で生成し、テストでコースデータとの一致を確認。値はプレイテスト後に見直し可）
+（13.8 採用後の version。コースデータから `scripts/gen-online-config.mjs` で生成し、テストでコースデータとの一致を確認。距離はパス区間長の合計（midtown は 1862.76 m のため 28657、TASKS 6-19 で確認）。値はプレイテスト後に見直し可）
 
 **フロー**
 ```

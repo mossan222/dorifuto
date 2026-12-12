@@ -1,0 +1,177 @@
+// Wires the online ranking to the game (SPEC 15): the service (FirebaseBackend / ?online=mock), the start-up
+// connection (TITLE + ONLINE_PRELOAD_DELAY at an idle moment), the RESULT ONLINE line, the ranking overlay
+// (COURSE_SELECT 🏆 / L, RESULT L), the name dialog and the settings name row. Loaded by main.ts with a
+// dynamic import only when online is on, so an offline build carries none of this.
+import { ONLINE } from '../config/online';
+import type { Game } from '../core/Game';
+import { COURSES } from '../courses';
+import { NameDialog } from '../ui/NameDialog';
+import { RankingPanel } from '../ui/RankingPanel';
+import { onlineLineHtml } from '../ui/ResultScreen';
+import { VERSION_LABEL } from '../pwa/version';
+import type { Backend } from './backend/Backend';
+import type { MemoryBackend } from './backend/MemoryBackend';
+import { readFirebaseEnv, type OnlineMode } from './env';
+import { OnlineService } from './OnlineService';
+import { OnlineStore } from './OnlineStore';
+import { defaultName, NAME_ERROR_TEXT, nameCooldownLeft, normalizeName, saveName } from './PlayerName';
+import { courseBoardKey } from './ranking/boardKey';
+import { rankFlagsFromParams, type RankFlags } from './ranking/eligibility';
+import { RankingService, type ResultOnlineView } from './ranking/Ranking';
+import { SERVER_TIMESTAMP } from './backend/Backend';
+
+export interface OnlineSetupOptions {
+  mode: Exclude<OnlineMode, 'off'>;
+  params: URLSearchParams;
+  debug: boolean;
+}
+
+export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOptions): void {
+  const log = opts.debug || import.meta.env.DEV ? (msg: string, e?: unknown) => console.debug(`[online] ${msg}`, e ?? '') : () => {};
+  let mock: MemoryBackend | null = null;
+  const load = async (): Promise<Backend> => {
+    if (opts.mode === 'mock') {
+      const m = await import('./mock');
+      mock = m.createMockBackend(COURSES);
+      return mock;
+    }
+    const cfg = readFirebaseEnv(import.meta.env);
+    if (!cfg) throw new Error('firebase env missing');
+    const m = await import('./backend/FirebaseBackend');
+    return new m.FirebaseBackend(cfg);
+  };
+  const online = new OnlineService({ load, isNetworkOnline: () => navigator.onLine !== false, log });
+  const store = new OnlineStore();
+  const ranking = new RankingService(online, store, COURSES, VERSION_LABEL, log);
+  const urlFlags = rankFlagsFromParams(opts.params);
+  const flags = (): RankFlags => ({ ...urlFlags, tuningDirty: game.tuningDirty, debugTools: game.debugToolsUsed });
+
+  // ---- connection ----
+  window.addEventListener('online', () => {
+    mock?.setConnected(true);
+    online.networkChanged(true);
+  });
+  window.addEventListener('offline', () => {
+    mock?.setConnected(false);
+    online.networkChanged(false);
+  });
+  let playerSynced = false;
+  online.onStatus((s) => {
+    log(`status ${s}`);
+    if (s !== 'online' || playerSynced || !store.get().name) return;
+    playerSynced = true; // /v1/players once per session (the name may have been set offline)
+    void online.run((b) => b.set(`/v1/players/${online.uid}`, { name: store.get().name, updatedAt: SERVER_TIMESTAMP }));
+  });
+  let preloaded = false;
+  const preload = () => {
+    if (preloaded) return;
+    preloaded = true;
+    setTimeout(() => {
+      const go = () => void online.connect();
+      if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2000 });
+      else go();
+    }, ONLINE.ONLINE_PRELOAD_DELAY);
+  };
+
+  // ---- UI ----
+  const nameDialog = new NameDialog(ui);
+  const panel = new RankingPanel(ui, {
+    courseNames: COURSES.map((c) => c.name),
+    load: (i, mode, force) => ranking.client.board(courseBoardKey(COURSES[i]), mode, force),
+    hasName: () => store.get().name !== null,
+    myName: () => store.get().name,
+    registerName: () => askName(store.get().name !== null),
+    retry: async () => {
+      await online.retryNow();
+    },
+  });
+  game.overlays.push(nameDialog, panel); // the dialog first: it opens over the ranking
+
+  let lastView: ResultOnlineView | null = null;
+  const showLine = (v: ResultOnlineView | null) => {
+    lastView = v;
+    if (game.fsm.current !== 'result') return;
+    if (!v) game.resultScreen.setOnline(null);
+    else game.resultScreen.setOnline(onlineLineHtml(v), `is-${v.kind}`);
+  };
+
+  const refreshName = () => game.settingsMenu.setPlayerName(store.get().name, () => askName(store.get().name !== null));
+
+  function askName(change: boolean): void {
+    if (nameDialog.open) return;
+    store.mutate((d) => (d.namePrompted = true));
+    const cur = store.get().name;
+    nameDialog.show(
+      cur ?? defaultName(),
+      {
+        submit: async (raw) => {
+          const c = normalizeName(raw);
+          if (!c.ok) return NAME_ERROR_TEXT[c.error];
+          if (c.name === store.get().name) return null;
+          const d = store.get();
+          const left = nameCooldownLeft(d.name !== null, d.nameChangedAt, Date.now());
+          if (left > 0) return `あと ${Math.ceil(left / 1000)} 秒で変更できます`;
+          const r = await saveName(online, store, c.name, ranking.boardKeys);
+          playerSynced = r.ok;
+          log(`name saved (${r.ok ? 'online' : r.reason})`);
+          refreshName();
+          panel.refresh(true);
+          if (game.fsm.current === 'result') resultShown(); // the ONLINE line with the name
+          else void ranking.queue.flush();
+          return null;
+        },
+        dismiss: () => panel.refresh(),
+      },
+      change,
+    );
+  }
+
+  function openRanking(courseIndex: number, mode: typeof game.mode): void {
+    if (panel.open) return;
+    panel.show(courseIndex, mode);
+    const askFromResult = game.fsm.current === 'result' && lastView?.kind === 'noName';
+    if (!store.get().name && (!store.get().namePrompted || askFromResult)) askName(false);
+  }
+
+  function resultShown(): void {
+    const run = game.lastRun;
+    showLine(null);
+    if (!run || run.outcome !== 'goal') return;
+    const course = COURSES[run.courseIndex];
+    void ranking.onRunFinished(
+      { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input },
+      flags(),
+      (v) => {
+        showLine(v);
+        // the first ranked goal asks for the name once (SPEC 15.4)
+        if (v.kind === 'noName' && !store.get().namePrompted && game.fsm.current === 'result') askName(false);
+      },
+    );
+  }
+
+  game.online = { openRanking, resultShown };
+  game.courseSelect.setRanking((i) => openRanking(i, game.mode));
+  game.resultScreen.setRanking(() => openRanking(game.courseIndex, game.result.mode));
+  refreshName();
+
+  // TITLE + ONLINE_PRELOAD_DELAY → connect (SPEC 15.1); menus close the overlays when a run starts
+  const prev = game.fsm.onEnter;
+  const onState = (st: string) => {
+    if (st === 'title') preload();
+    if (st === 'ready' || st === 'playing') {
+      panel.close();
+      nameDialog.close();
+    }
+  };
+  game.fsm.onEnter = (st) => {
+    prev?.(st);
+    onState(st);
+  };
+  if (game.fsm.current) onState(game.fsm.current);
+  if (game.fsm.current === 'result') resultShown();
+
+  if (opts.debug || opts.mode === 'mock') {
+    // console checks (TASKS 6-21: rule rejections, offline queue)
+    (window as unknown as { __online: unknown }).__online = { online, store, ranking, get backend() { return mock; } };
+  }
+}

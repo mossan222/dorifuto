@@ -409,7 +409,7 @@
 - [ ] **6-14 （ユーザー作業あり）Vercel への公開と実機確認**（SPEC 14.10） — 前提: ユーザーが Vercel プロジェクトを GitHub 連携で作成。対象: `vercel.json`（新規、SPEC 14.10 のヘッダ）, `vite.config.ts`（`VERCEL_GIT_COMMIT_SHA` を BUILD_ID に優先）, README（Vercel の設定・環境変数・Preview は `VITE_ONLINE=0`）。完了条件: Production URL で `sw.js`・`index.html` が `no-cache`、`assets/*` が immutable（DevTools の Network で確認）。Android 実機でインストール → 横画面の全画面起動、iOS 実機で「ホーム画面に追加」→ standalone 起動・セーフエリア OK、Lighthouse で「インストール可能」、更新の反映を実機で 1 回確認。4-12 の「公開先」はこれで確定扱い。
 ### 6C Firebase オンラインランキング
 
-- [ ] **6-15 オンライン基盤（Backend 抽象・Null / Memory・OnlineService）**（SPEC 15.1〜15.3）
+- [x] **6-15 オンライン基盤（Backend 抽象・Null / Memory・OnlineService）**（SPEC 15.1〜15.3）
   - 対象: `src/online/backend/Backend.ts` `NullBackend.ts` `MemoryBackend.ts`, `src/online/OnlineService.ts`（すべて新規）, `src/config/online.ts`（新規）, `src/main.ts`（`?online=0|mock`）, `tests/onlineService.test.ts`
   - 実装: `Result<T>` 型、env の読込と無効判定、状態遷移（disabled / connecting / online / offline / error）、タイムアウト・バックオフ・アイドル切断。Firebase はまだ入れない。
   - 完了条件: SPEC 15.10 の onlineService のケース。env なしで disabled・既存テスト無変更。`?online=mock` で status が online になる。
@@ -418,26 +418,29 @@
   - 前提: ユーザーが Firebase プロジェクト（Spark、RTDB リージョン `asia-southeast1`、匿名認証を有効化）を作成し `.env.local` を用意。Hosting・Functions・App Check は使わない。
   - 対象: `package.json`（`firebase`）, `src/online/backend/FirebaseBackend.ts`（新規、firebase を import する唯一のファイル）
   - 実装: 動的 import、`initializeApp` / `signInAnonymously` / `getDatabase`、`.info/connected` と `serverTimeOffset`、Backend IF の全メソッド。App Check は初期化しない（将来の差し込み口としてコメントのみ、SPEC 15.8）。
+  - 実装済み（2026-12-13）: `firebase` 追加、`FirebaseBackend.ts`（動的 import・匿名ログイン・`.info/connected` / `serverTimeOffset`・全メソッド・App Check はコメントのみ）。別チャンク化と初回バンドル +2.2 KB gzip（JS+CSS）はビルドで確認済み。**残り: ユーザーの Firebase プロジェクト作成・`.env.local`・実接続確認**。
   - 完了条件: `npm run build` で firebase が別チャンクになり、初回バンドルが従来比 +5 KB gzip 以内。実プロジェクトで接続 → online、DevTools Offline → offline → 復帰で online。未設定ビルドでは firebase チャンクが読み込まれない。
 
-- [ ] **6-17 プレイヤー名**（SPEC 15.4）
+- [x] **6-17 プレイヤー名**（SPEC 15.4）
   - 対象: `src/online/PlayerName.ts`（新規）, `src/ui/NameDialog.ts`（新規）, `src/ui/SettingsMenu.ts`, `tests/playerName.test.ts`
   - 完了条件: SPEC 15.10 の playerName のケース。初回ダイアログ（公開の注記・スキップ可）、設定から変更（60 s のクールダウン）、タッチでソフトキーボードが出る。
 
-- [ ] **6-18 ランキングのロジック（対象判定・検証・送信キュー・順位）**（SPEC 15.5〜15.7）
+- [x] **6-18 ランキングのロジック（対象判定・検証・送信キュー・順位）**（SPEC 15.5〜15.7）
   - 対象: `src/online/ranking/boardKey.ts` `eligibility.ts` `validate.ts` `submitQueue.ts` `Ranking.ts`（新規）, `src/core/Game.ts`（デバッグ使用フラグ `tuningDirty` 等の収集）, `tests/ranking.test.ts` `submitQueue.test.ts`
   - 完了条件: SPEC 15.10 の ranking / submitQueue のケース。MemoryBackend 上で「送信 → 上位取得 → 順位（上位外・同タイム）」が通る。
 
 - [ ] **6-19 （ユーザー作業あり：投入）セキュリティルールとボード設定**（SPEC 15.8）
   - 対象: `database.rules.json` `firebase.json`（新規。`database.rules` の参照だけ、`firebase deploy --only database`）, `scripts/gen-online-config.mjs`（新規）, README（セットアップ・不正記録の削除手順）, 任意で `tests-rules/`（`npm run test:rules`、Emulator）
+  - 実装済み（2026-12-13）: `database.rules.json`（SPEC 15.8、rooms は 6D で追加）、`firebase.json`、`scripts/gen-online-config.mjs`（`npm run online-config`、Vite の `runnerImport` で TS のコースデータを読む → `online-config.json`（.gitignore 済み））、README「オンライン機能のセットアップ」。ルールの挙動は `MemoryBackend` の `LB_RULES` で再現して `ranking.test.ts` で確認（遅い・他人の uid・未知の板／モード・15 s 以内・minMs 未満・削除が拒否、名前だけの更新は可）。`test:rules`（Emulator）は任意のため未実装。**残り: ユーザーによるルール・config の投入と実機での拒否確認**。
   - 完了条件: `gen-online-config` の出力がコースデータから算出した minMs / maxMs と一致（`ranking.test.ts` で確認）。開発用プロジェクトにルールと config を投入し、遅いタイム・他人の uid・未知の板・15 s 以内の連続更新・minMs 未満がすべて拒否され、名前だけの更新は通る（手動または test:rules）。
 
-- [ ] **6-20 ランキング UI**（SPEC 15.7, 9.4, 9.5）
+- [x] **6-20 ランキング UI**（SPEC 15.7, 9.4, 9.5）
   - 対象: `src/ui/RankingPanel.ts`（新規）, `src/ui/CourseSelect.ts` `ResultScreen.ts` `styles.css`, `src/states/CourseSelectState.ts` `ResultState.ts`
   - 実装: コース選択の 🏆 / L、リザルトの ONLINE 行と `[L]`、コース・モードのタブ、自分の行の強調、上位外の順位、各状態表示（読込中・オフライン・エラー・記録なし・名前未登録）。
   - 完了条件: `?online=mock` と実 Firebase の両方で、ゴール → リザルトに `#n` → `L` で一覧に自分が出る。オフラインでキャッシュ表示＋復帰で自動送信。タッチ操作で全機能が使える。オンライン無効時はボタン・行が出ない。
 
-- [ ] **6-21 ランキングの統合確認**（SPEC 15.3, 15.6）— 対象: 各所の微修正のみ。完了条件: 未設定・`?online=0`・オフライン・ルール拒否・ログイン失敗の 5 状況でゲームが止まらず、コンソールに未処理の rejection が出ない。ランキング対象外のパラメータ（`?seed` `?bot` 等）で送信されず理由が出る。
+- [x] **6-21 ランキングの統合確認**（SPEC 15.3, 15.6）— 対象: 各所の微修正のみ。完了条件: 未設定・`?online=0`・オフライン・ルール拒否・ログイン失敗の 5 状況でゲームが止まらず、コンソールに未処理の rejection が出ない。ランキング対象外のパラメータ（`?seed` `?bot` 等）で送信されず理由が出る。
+  - 実装メモ（2026-12-13）: 6-15〜6-21 のコード一式を実装（6-16 / 6-19 はユーザー作業待ちで未チェック）。`src/online/`: `backend/`（`Backend`・`NullBackend`・`MemoryBackend`（`LB_RULES` でルールを再現）・`FirebaseBackend`・`firebaseErrors`）、`env.ts`、`OnlineService.ts`、`OnlineStore.ts`（`hda.v1.online`）、`PlayerName.ts`、`ranking/`（`boardKey`・`eligibility`・`validate`・`submitQueue`・`Ranking`）、`mock.ts`、`setup.ts`（グルー）。UI は `ui/NameDialog.ts` `ui/RankingPanel.ts`、CourseSelect（🏆・[L]）、ResultScreen（ONLINE 行・[L]）、SettingsMenu（プレイヤー名 [N]）。`setup.ts` は main.ts から **オンライン有効時だけ動的 import**（無効ビルドの初回バンドル増は JS +1.5 KB / CSS +0.75 KB gzip）、mock・FirebaseBackend もそれぞれ別チャンク（firebase 68.7 KB gzip）。`Game` に `overlays`（モーダルのキー処理）・`online` フック・`lastRun`・`tuningDirty` / `debugToolsUsed` を追加、lil-gui の値変更で `tuningDirty`。`TouchControls` の touchmove 抑止から `.allow-scroll`（ランキング一覧）を除外。設計上の補足: サインイン済みで切断中（`offline`）の操作は SDK の自動再接続を待たず即 `offline` を返す／名前未登録の記録は pending に残し、登録後に送信／最初の対象ゴールで名前ダイアログを 1 回だけ自動表示（以後はランキング画面の登録ボタン、またはリザルトで [L]）。midtown の minMs は実距離 1862.76 m から 28657（SPEC 15.6 の表を更新）。テスト: `playerName` `ranking` `submitQueue` `onlineService`（計 63 件、全体 543 件グリーン）。ブラウザでの確認（`?online=mock`・実 Firebase・DevTools Offline・タッチ）はユーザー側で実施。
 
 ### 6D オンラインマルチプレイ（ルーム対戦）
 

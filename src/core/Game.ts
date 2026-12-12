@@ -37,7 +37,7 @@ import { GhostView } from '../render/GhostView';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
-import { SaveStore, type CourseBest, type Medal, type Settings } from '../save/SaveStore';
+import { SaveStore, type CourseBest, type Medal, type RunOutcome, type Settings } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
 import { CourseSelectState } from '../states/CourseSelectState';
 import { FinishState } from '../states/FinishState';
@@ -118,6 +118,31 @@ export interface RunResult {
   mode: GameMode;
 }
 
+/** A modal that takes the keyboard while open (online ranking, name dialog; SPEC 15). */
+export interface Overlay {
+  readonly open: boolean;
+  handle(input: Input): void;
+}
+
+/** Online hooks (set by online/setup.ts; null = online off, SPEC 15.3). */
+export interface OnlineHooks {
+  /** COURSE_SELECT 🏆 / L, RESULT L. */
+  openRanking(courseIndex: number, mode: GameMode): void;
+  /** RESULT entered (the ONLINE line, SPEC 15.6). */
+  resultShown(): void;
+}
+
+/** The last finished run (goal / DNF), for the online ranking (SPEC 15.6). */
+export interface LastRun {
+  courseIndex: number;
+  mode: GameMode;
+  outcome: RunOutcome;
+  timeMs: number;
+  /** CP splits and the goal (ms). */
+  splitsMs: number[];
+  input: 'kb' | 'touch';
+}
+
 interface PrevPose {
   x: number;
   z: number;
@@ -158,6 +183,13 @@ export class Game {
   readonly noCity: boolean;
   readonly trafficOn: boolean;
   readonly fixedTrafficSeed: number | null;
+  /** Modals checked before the settings each frame (first open one takes the keys). */
+  readonly overlays: Overlay[] = [];
+  online: OnlineHooks | null = null;
+  lastRun: LastRun | null = null;
+  /** SPEC 15.6: a lil-gui value was changed / a debug tool was used this session (runs unranked). */
+  tuningDirty = false;
+  debugToolsUsed = false;
   private readonly bosoMode: BosozokuMode;
   private readonly bosoPattern: BosozokuPattern | undefined;
 
@@ -453,6 +485,7 @@ export class Game {
 
   /** Debug: traffic stop / player ↔ traffic contacts off / no damage / no course-out (SPEC 9.6). */
   setDebugFlags(f: DebugFlags): void {
+    if (f.trafficFrozen || f.contactsOff || f.noDamage || f.noCourseOut) this.debugToolsUsed = true;
     this.debugFlags.trafficFrozen = f.trafficFrozen;
     this.debugFlags.contactsOff = f.contactsOff;
     this.debugFlags.noDamage = f.noDamage;
@@ -499,6 +532,7 @@ export class Game {
     if (st !== 'playing' && st !== 'ready') return;
     const plan = this.sim.spawnBosozokuNow();
     if (!plan) return;
+    this.debugToolsUsed = true;
     this.trafficView.setSim(this.sim.traffic);
     this.bosoHornN = 0;
     this.bosoHornNext = 0;
@@ -507,6 +541,7 @@ export class Game {
 
   /** Debug: move the car to s (clamped / wrapped to the course) and snap the camera (SPEC 9.6). */
   debugTeleport(s: number): void {
+    this.debugToolsUsed = true;
     const sim = this.sim;
     sim.teleport(s);
     const c = sim.car;
@@ -831,6 +866,14 @@ export class Game {
       this.save.setGhost(c.id, this.mode, data);
       this.ghosts.set(`${this.mode}.${c.id}`, GhostPlayer.decode(data, meta));
     }
+    this.lastRun = {
+      courseIndex: this.courseIndex,
+      mode: this.mode,
+      outcome: run.outcome,
+      timeMs: ms,
+      splitsMs: dnf ? [] : splitsS.map(toMs),
+      input: this.touchUi.enabled ? 'touch' : 'kb',
+    };
     const n = this.course.checkpoints.length;
     this.result = {
       timeS,
@@ -945,8 +988,12 @@ export class Game {
     const realDt = Math.max(0, Math.min((now - this.lastNow) / 1000, MAX_FRAME_DT));
     this.lastNow = now;
 
-    // the settings modal takes the keys of this frame
-    if (this.settingsMenu.open) {
+    // a modal (name dialog / ranking, then the settings) takes the keys of this frame
+    const overlay = this.overlays.find((o) => o.open);
+    if (overlay) {
+      overlay.handle(this.input);
+      this.input.clearPressed();
+    } else if (this.settingsMenu.open) {
       this.settingsMenu.handle(this.input);
       this.input.clearPressed();
     }

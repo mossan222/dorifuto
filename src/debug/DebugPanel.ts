@@ -272,4 +272,8 @@ export async function createDebugPanel(game: Game): Promise<void> {
     }
     f.close();
   }
+  // SPEC 15.6: a changed value makes the rest of the session unranked (the tools mark themselves in Game)
+  gui.onChange((e) => {
+    if (!tools.controllers.includes(e.controller)) game.tuningDirty = true;
+  });
 }

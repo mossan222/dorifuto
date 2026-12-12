@@ -1,6 +1,7 @@
 import { Game } from './core/Game';
 import { COURSES } from './courses';
 import { parseGameMode } from './gameplay/GameMode';
+import { onlineMode } from './online/env';
 import { InstallController } from './pwa/install';
 import { setupPwa } from './pwa/setup';
 import { preloadCityAssets } from './render/builders/CityModels';
@@ -19,9 +20,12 @@ import './ui/styles.css';
 // course's natural chance (SPEC 11.4).
 // ?hazard=S adds a temporary 80 m hazard section from s = S (TASKS 5-8 / 5-9; ?hazardside=left, default right).
 // PWA (SPEC 14): ?sw=0 unregisters the Service Worker; ?source=pwa marks a start from the installed app.
+// Online (SPEC 15.2): ?online=0 off, ?online=mock in-tab mock backend (no Firebase needed); otherwise on
+// when every VITE_FIREBASE_* is set (and VITE_ONLINE is not 0).
 // The install controller starts first so that an early beforeinstallprompt is kept.
 const install = new InstallController();
 const params = new URLSearchParams(location.search);
+const online = onlineMode(import.meta.env, params);
 const courseRaw = params.get('course') ?? params.get('stage');
 const courseParam = Number(courseRaw);
 const directCourse = courseRaw !== null && Number.isFinite(courseParam) && courseParam >= 1;
@@ -73,6 +77,12 @@ preloadCityAssets((loaded, total) => {
   loading.remove();
   const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone });
   setupPwa(game, ui, install);
+  // online ranking (SPEC 15): only when enabled, as its own chunk (Firebase is a further chunk inside)
+  if (online !== 'off') {
+    void import('./online/setup')
+      .then((m) => m.setupOnline(game, ui, { mode: online, params, debug }))
+      .catch((e: unknown) => console.warn('[online] setup failed', e));
+  }
   if (debug) {
     (window as unknown as { __game: Game }).__game = game; // console / automated checks
     void import('./debug/DebugPanel').then((m) => m.createDebugPanel(game));
