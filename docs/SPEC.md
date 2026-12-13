@@ -115,7 +115,7 @@
 ## 1. ゲームループと状態遷移
 
 ### 1.1 ループ構造（流用）
-- `requestAnimationFrame` → `realDt = min(now - last, 0.1)` → `simDt = realDt × timeScale` → アキュムレータで **固定 dt = 1/120 s** の `fixedUpdate` を最大 8 回 → `alpha = acc / dt` で描画補間。
+- `requestAnimationFrame` → `realDt = min(now - last, 0.1)` → `simDt = realDt × timeScale` → アキュムレータ（`core/FixedStep`）で **固定 dt = 1/120 s** の `fixedUpdate` を最大 12 回（= 0.1 s 分。10 fps 以上ならシム時間を落とさない）→ `alpha = acc / dt` で描画補間。物理・ゲームプレイはすべて固定 dt で進むため、フレームレート（30/60/120/144 Hz 等）によらず同一入力列なら同一結果（`tests/frameRate.test.ts`）。
 - 補間対象: 車の `x, z, heading` と追跡中の `sU`（`deltaS` でラップ考慮）。描画用 y・ピッチ・バンクは補間後の `sU, d` からトラックを引いて求める。
 - 一般車・ゴーストは「ゲーム時間 `t` の関数」なので、描画時は `t_render = t_prev + alpha·dt` で直接評価する（補間バッファ不要）。
 
@@ -402,6 +402,7 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 | ポーズ（P4） | Esc | Start |
 - アナログ化（ランプ時間・ステア戻り速度）は旧 `INPUT_RATES` を流用。`DriveInput = { throttle, brake, steer, drift: boolean }`。
 - タッチ操作は 3.8。キーボードとタッチは OR で合成される（両方同時に使える）。
+- **ブレーキ優先**: ブレーキ（キーボード／タッチ）押下中は throttle 目標を 0 とする（W+S 同時押しでもアクセルは入らない）。オートアクセルと手動アクセルで挙動を揃えるため。
 
 ### 3.2 パラメータ（`config/tuning.ts`）
 
@@ -610,7 +611,7 @@ mods: capBonus·env, accel·env
 
 - **マルチタッチ**: Pointer Events を `pointerId` ごとに `TouchRouter` で追跡（左手ステア＋右手 DRIFT の同時押し・DRIFT だけ離す、が独立に成立）。押下時に `setPointerCapture` し、ボタン外へ指がずれても離すまで押下扱い。
 - **押しっぱなし防止**: `pointerup` / `pointercancel` / `lostpointercapture`、window `blur`、`visibilitychange`（hidden）、リトライ、FINISH / RESULT への遷移で全タッチボタンを解放。
-- **オートアクセル**: タッチ UI 有効かつ設定 ON（既定 ON）のとき、**PLAYING 中のみ** throttle 目標を 1 とする。ブレーキ（タッチ／キーボード）押下中は解除。READY / FINISH / RESULT では無効。
+- **オートアクセル**: タッチ UI 有効かつ設定 ON（既定 ON）のとき、**READY / PLAYING 中** throttle 目標を 1 とする（カウントダウン中にアクセルキーを押しておくのと同じく、GO の時点で全開）。ブレーキ（タッチ／キーボード）押下中は解除。FINISH / RESULT では無効。
 - **WRECKED（v1.1）**: ドライブ用パッドを隠し、**画面のどこをタップ／クリックしても即リトライ**（WRECKED に入った **後に** `pointerdown` した指の `pointerup` で発火。走行中から押しっぱなしの指を離しただけでは発火しない。さらに入ってから `WRECK_TAP_GUARD` = 0.25 s 以内の押下は無視）。↺ ボタンも有効。
 - **ドライブ用パッド**（ステア・DRIFT・BRAKE）は READY / PLAYING のみ表示。リザルトの「↺ リトライ [R]」「次のコース ▶ [Enter]」はタップ／クリック可能（キー操作も維持）。
 - **誤操作防止**: viewport `maximum-scale=1.0, user-scalable=no, viewport-fit=cover`。全体に `touch-action: none` / `user-select: none` / `-webkit-touch-callout: none`、`touchmove`・`gesturestart`・`dblclick`・ボタン上の `contextmenu` を preventDefault。

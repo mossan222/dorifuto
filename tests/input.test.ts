@@ -130,6 +130,20 @@ describe('Input touch + auto-accel (SPEC 3.8)', () => {
     expect(inp.drive.throttle).toBe(0);
   });
 
+  it('brake wins over a held throttle key too (W+S = AUTO+BRAKE, SPEC 3.1)', () => {
+    const { t, inp } = setup();
+    key(t, 'keydown', 'KeyW');
+    run(inp, 0.3);
+    expect(inp.drive.throttle).toBe(1);
+    key(t, 'keydown', 'KeyS');
+    run(inp, 0.3);
+    expect(inp.drive.throttle).toBe(0);
+    expect(inp.drive.brake).toBe(1);
+    key(t, 'keyup', 'KeyS');
+    run(inp, 0.3);
+    expect(inp.drive.throttle).toBe(1);
+  });
+
   it('blur and releaseTouch drop every held touch button', () => {
     const { t, inp } = setup();
     inp.touch.down(1, 'steer', 0.9);

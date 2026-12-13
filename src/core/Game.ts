@@ -20,7 +20,7 @@ import { RACE } from '../config/race';
 import { MP } from '../config/mp';
 import { TOP_GHOST } from '../config/online';
 import { DISPLAY, TOUCH } from '../config/touch';
-import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
+import { FIXED_DT, MAX_FRAME_DT, TUNING } from '../config/tuning';
 import { COURSES } from '../courses';
 import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
@@ -62,6 +62,7 @@ import { SettingsMenu, type SettingsPatch } from '../ui/SettingsMenu';
 import { TitleScreen } from '../ui/TitleScreen';
 import { TouchControls } from '../ui/TouchControls';
 import { EventBus, type BoostEventSource } from './EventBus';
+import { FixedStep } from './FixedStep';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
 import { applySettings } from './settingsApply';
@@ -332,7 +333,7 @@ export class Game {
     pinSide: 1,
   };
   private lastDrive: DriveInput | null = null;
-  private acc = 0;
+  private readonly clock = new FixedStep();
   private lastNow = 0;
   private visualTime = 0;
   private readonly surface: SurfaceFn;
@@ -779,7 +780,7 @@ export class Game {
     this.input.resetAnalog();
     this.touchUi.release();
     this.timeFx.reset();
-    this.acc = 0;
+    this.clock.reset();
     this.lastDrive = null;
     this.computePose(0);
     this.cameraRig.snap(this.pose, this.surface);
@@ -1224,18 +1225,17 @@ export class Game {
         this.savePrev();
         this.fsm.fixedUpdate(FIXED_DT);
       }
-      this.acc = 0;
+      this.clock.reset();
       alpha = mpAlpha(this.sim.tw, target, FIXED_DT);
     } else {
-      this.acc += simDt;
-      while (this.acc >= FIXED_DT && steps < MAX_SUBSTEPS) {
+      const clock = this.clock;
+      clock.begin(simDt);
+      while (clock.next()) {
         this.savePrev();
         this.fsm.fixedUpdate(FIXED_DT);
-        this.acc -= FIXED_DT;
-        steps++;
       }
-      if (steps >= MAX_SUBSTEPS) this.acc = Math.min(this.acc, FIXED_DT);
-      alpha = this.acc / FIXED_DT;
+      steps = clock.steps;
+      alpha = clock.alpha;
     }
 
     this.fsm.update(realDt, simDt);
@@ -1407,7 +1407,8 @@ export class Game {
   private syncTouch(): void {
     const st = this.fsm.current;
     this.touchUi.setDriving(st === 'ready' || st === 'playing');
-    this.input.autoAccel = st === 'playing' && this.touchUi.autoAccelActive;
+    // READY too: the throttle is already up at GO, like a key held through the countdown (SPEC 3.8)
+    this.input.autoAccel = (st === 'ready' || st === 'playing') && this.touchUi.autoAccelActive;
   }
 
   private updateHud(): void {

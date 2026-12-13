@@ -134,5 +134,7 @@ export const TUNING: Tuning = {
 
 /** Fixed physics timestep (SPEC 1.1). */
 export const FIXED_DT = 1 / 120;
-export const MAX_SUBSTEPS = 8;
+/** Longest frame (s) the loop accepts; a longer one (tab switch, hitch) loses the excess. */
 export const MAX_FRAME_DT = 0.1;
+/** Steps per frame: a whole MAX_FRAME_DT, so frame rates ≥ 10 fps never lose sim time. */
+export const MAX_SUBSTEPS = Math.round(MAX_FRAME_DT / FIXED_DT);

@@ -43,7 +43,7 @@ export class Input {
   /** On-screen touch buttons (fed by ui/TouchControls, tracked per pointerId). */
   readonly touch = new TouchRouter();
   /**
-   * Auto-accel (SPEC 3.8): throttle target 1 unless braking. The game turns it on only while PLAYING
+   * Auto-accel (SPEC 3.8): throttle target 1 unless braking. The game turns it on in READY / PLAYING
    * with the touch UI active and the setting on.
    */
   autoAccel = false;
@@ -102,7 +102,8 @@ export class Input {
     const d = this.drive;
     const t = this.touch;
     const braking = this.any(KEYS.brake) || t.brake;
-    const accel = this.any(KEYS.throttle) || (this.autoAccel && !braking);
+    // brake wins over every throttle source (key or auto-accel), so W+S and AUTO+BRAKE behave alike
+    const accel = (this.any(KEYS.throttle) || this.autoAccel) && !braking;
     d.throttle = ramp(d.throttle, accel ? 1 : 0, r.throttleUp, r.throttleDown, dt);
     d.brake = ramp(d.brake, braking ? 1 : 0, r.brakeUp, r.brakeDown, dt);
     d.drift = this.any(KEYS.drift) || t.drift;
