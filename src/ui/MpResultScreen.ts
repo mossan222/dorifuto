@@ -122,7 +122,7 @@ export class MpResultScreen {
     }
     this.rematchBtn.classList.remove('hidden');
     const label = l.myReady ? '✓ 再戦' : '再戦';
-    this.rematchBtn.innerHTML = `${label} <small>[Enter]（${l.ready}/${l.total} 準備OK）</small>`;
+    this.rematchBtn.innerHTML = `${label} <small>[Enter]</small><small class="keep">（${l.ready}/${l.total} 準備OK）</small>`;
     this.rematchBtn.classList.toggle('on', l.myReady);
     this.lobbyBtn.classList.toggle('hidden', !l.isHost);
     const auto = l.autoLeft !== null ? `${Math.ceil(l.autoLeft)} 秒後に再戦が始まります` : null;

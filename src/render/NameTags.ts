@@ -13,6 +13,17 @@ export interface TagInfo {
   name: string;
   color: string;
   waiting: boolean;
+  /** Extra size factor (1 = room race tag) and opacity (1 = opaque); the online #1 ghost uses less. */
+  scale?: number;
+  opacity?: number;
+  /** Extra class on the tag (e.g. `is-top`). */
+  cls?: string;
+}
+
+/** 0 at `near` or closer, 1 at `far` or farther, linear between (the #1 ghost tag fades out up close). */
+export function nearFade(dist: number, near: number, far: number): number {
+  if (far <= near) return dist >= far ? 1 : 0;
+  return Math.min(1, Math.max(0, (dist - near) / (far - near)));
 }
 
 function esc(s: string): string {
@@ -61,11 +72,18 @@ export class NameTags {
       t.el.style.borderColor = info.color;
       t.el.style.setProperty('--slot', info.color);
     }
+    const opacity = info.opacity ?? 1;
+    if (opacity <= 0.01) {
+      t.el.style.display = 'none';
+      return;
+    }
+    if (info.cls && !t.el.classList.contains(info.cls)) t.el.classList.add(info.cls);
     const k = Math.min(1, dist / MP.MP_TAG_MAX_DIST);
-    const scale = 1 - (1 - MP.MP_TAG_MIN_SCALE) * k;
+    const scale = (1 - (1 - MP.MP_TAG_MIN_SCALE) * k) * (info.scale ?? 1);
     const sx = ((v.x + 1) / 2) * 100;
     const sy = ((1 - v.y) / 2) * 100;
     t.el.style.display = '';
+    t.el.style.opacity = opacity < 1 ? opacity.toFixed(2) : '';
     t.el.style.left = `${sx}%`;
     t.el.style.top = `${sy}%`;
     t.el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(3)})`;

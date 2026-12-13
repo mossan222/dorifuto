@@ -219,6 +219,10 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   game.refreshTopGhost(); // the run already on screen (?course=N starts before the online layer loads)
   game.courseSelect.setRanking((i) => openRanking(i, game.mode));
   game.resultScreen.setRanking(() => openRanking(game.courseIndex, game.result.mode));
+  // RESULT `名前を登録して送信`: the dialog's submit re-runs resultShown(), which sends this run
+  game.resultScreen.setRegister(() => {
+    if (game.fsm.current === 'result' && !store.get().name) askName(false);
+  });
   refreshName();
 
   // TITLE + ONLINE_PRELOAD_DELAY → connect (SPEC 15.1); menus close the overlays when a run starts

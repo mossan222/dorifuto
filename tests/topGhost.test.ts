@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TOP_GHOST } from '../src/config/online';
+import { nearFade } from '../src/render/NameTags';
 import { COURSES } from '../src/courses';
 import { bayside } from '../src/courses/bayside';
 import { GAME_MODES } from '../src/gameplay/GameMode';
@@ -210,5 +211,21 @@ describe('?online=mock: a #1 ghost on every board × mode (SPEC 15.11)', () => {
         expect(Math.abs(g!.player.duration - best.timeMs / 1000)).toBeLessThanOrEqual(1 / TOP_GHOST.RATE);
       }
     }
+  });
+});
+
+describe('#1 ghost name tag (subdued)', () => {
+  it('is small and faint, and fades out as the own car closes in', () => {
+    expect(TOP_GHOST.TAG_SCALE).toBeGreaterThanOrEqual(0.55);
+    expect(TOP_GHOST.TAG_SCALE).toBeLessThanOrEqual(0.6);
+    expect(TOP_GHOST.TAG_OPACITY).toBeGreaterThanOrEqual(0.4);
+    expect(TOP_GHOST.TAG_OPACITY).toBeLessThanOrEqual(0.45);
+    const { TAG_FADE_NEAR: n, TAG_FADE_FAR: f } = TOP_GHOST;
+    expect(f).toBe(25);
+    expect(nearFade(100, n, f)).toBe(1);
+    expect(nearFade(f, n, f)).toBe(1);
+    expect(nearFade((n + f) / 2, n, f)).toBeCloseTo(0.5);
+    expect(nearFade(n, n, f)).toBe(0);
+    expect(nearFade(0, n, f)).toBe(0);
   });
 });

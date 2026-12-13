@@ -6,6 +6,9 @@
 import type { Input } from '../core/Input';
 import { WreckTap, type TouchZone } from '../core/TouchRouter';
 
+/** Overlays that scroll by touch when they do not fit (phones in landscape); everything else blocks scrolling. */
+const SCROLLABLE = '.allow-scroll, .menu-box, .lobby-box, .result, .select-screen';
+
 export interface TouchControlsOptions {
   /** true / false = forced by ?touch=1 / ?touch=0; null = auto (coarse pointer or the first touch). */
   forced: boolean | null;
@@ -106,7 +109,7 @@ export class TouchControls {
     document.addEventListener(
       'touchmove',
       (e) => {
-        if (e.target instanceof Element && e.target.closest('.allow-scroll')) return;
+        if (e.target instanceof Element && e.target.closest(SCROLLABLE)) return;
         e.preventDefault();
       },
       { passive: false },

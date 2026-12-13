@@ -44,6 +44,13 @@ export const TOP_GHOST = {
   TIME_TOLERANCE: 0.15,
   /** Name tag over the ghost. */
   TAG_PREFIX: '👑 1ST',
+  /** Tag size relative to a room race tag (keeps the road ahead visible). */
+  TAG_SCALE: 0.58,
+  /** Tag opacity (the plate background is also lighter: `.mp-tag.is-top`). */
+  TAG_OPACITY: 0.42,
+  /** Own car ↔ ghost distance (m): full TAG_OPACITY from FADE_FAR, linear fade to 0 at FADE_NEAR. */
+  TAG_FADE_FAR: 25,
+  TAG_FADE_NEAR: 6,
 };
 
 export const NAME = {

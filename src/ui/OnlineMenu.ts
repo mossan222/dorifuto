@@ -36,6 +36,7 @@ export class OnlineMenu {
   private readonly visEl: HTMLDivElement;
   private readonly codeCells: HTMLDivElement[] = [];
   private readonly nameEl: HTMLDivElement;
+  private readonly nameBtn: HTMLDivElement;
   private readonly statusEl: HTMLDivElement;
   private readonly cancelBtn: HTMLDivElement;
 
@@ -45,9 +46,9 @@ export class OnlineMenu {
     el(box, 'menu-title', 'ONLINE');
     const nameRow = el(box, 'om-name');
     this.nameEl = el(nameRow, 'om-name-text');
-    actionButton(nameRow, '変更', () => h.changeName(), 'result-btn om-name-btn');
+    this.nameBtn = actionButton(nameRow, '変更', () => h.changeName(), 'result-btn om-name-btn');
     const list = el(box, 'menu-list om-list');
-    this.items.set('quick', actionButton(list, '⚡ クイックマッチ <small>公開ルームに自動で参加</small>', () => h.pick('quick'), 'result-btn om-item om-quick'));
+    this.items.set('quick', actionButton(list, '⚡ クイックマッチ <small class="keep">公開ルームに自動で参加</small>', () => h.pick('quick'), 'result-btn om-item om-quick'));
     const create = actionButton(list, '', () => h.pick('create'), 'result-btn om-item om-create');
     el(create, 'om-label', '＋ 部屋を作る');
     this.visEl = el(create, 'om-vis');
@@ -95,6 +96,7 @@ export class OnlineMenu {
       c.classList.toggle('cur', i === v.code.length && v.selected === 'join');
     });
     this.nameEl.textContent = v.name ? `プレイヤー: ${v.name}` : '名前が未登録です（対戦には名前が必要です）';
+    this.nameBtn.textContent = v.name ? '変更' : '✎ 名前を登録';
     this.statusEl.textContent = v.status ?? '';
     this.statusEl.classList.toggle('error', v.error);
     this.root.classList.toggle('busy', v.busy);

@@ -85,7 +85,8 @@ export function onlineLineHtml(v: ResultOnlineView): string {
     case 'ineligible':
       return `ランキング対象外（${esc(v.reason)}）`;
     case 'noName':
-      return '名前未登録 <b>[L]</b> で登録';
+      // a tappable button (no [L] key on phones): opens the name dialog; the run is sent after it
+      return '<span class="result-btn result-online-reg" role="button">✎ 名前を登録して送信</span>';
     case 'error':
       return 'オンラインに接続できません';
   }
@@ -98,6 +99,7 @@ export class ResultScreen {
   private onlineEl: HTMLDivElement;
   private rankBtn: HTMLDivElement;
   private onRanking: (() => void) | null = null;
+  private onRegister: (() => void) | null = null;
 
   constructor(ui: HTMLElement, actions: ResultActions) {
     this.root = document.createElement('div');
@@ -107,6 +109,11 @@ export class ResultScreen {
     this.onlineEl = document.createElement('div');
     this.onlineEl.className = 'result-online hidden';
     this.root.appendChild(this.onlineEl);
+    this.onlineEl.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('.result-online-reg')) return;
+      e.preventDefault();
+      this.onRegister?.();
+    });
     const bar = document.createElement('div');
     bar.className = 'result-actions';
     actionButton(bar, '↺ リトライ <small>[R]</small>', actions.retry);
@@ -122,6 +129,11 @@ export class ResultScreen {
   setRanking(onTap: (() => void) | null): void {
     this.onRanking = onTap;
     this.rankBtn.classList.toggle('hidden', onTap === null);
+  }
+
+  /** Tap on the `名前を登録して送信` button of the noName ONLINE line. */
+  setRegister(onTap: (() => void) | null): void {
+    this.onRegister = onTap;
   }
 
   /** ONLINE line: `ONLINE  #23 / 自己ベスト更新!` (html: trusted markup only), or null to hide it. */

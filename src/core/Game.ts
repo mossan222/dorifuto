@@ -40,7 +40,7 @@ import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
 import { GhostView } from '../render/GhostView';
-import { NameTags } from '../render/NameTags';
+import { NameTags, nearFade } from '../render/NameTags';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
@@ -1288,7 +1288,17 @@ export class Game {
       return;
     }
     const p = this.topGhostView.position;
-    this.topTags.show('top', p.x, p.y, p.z, this.renderer.camera, { rank: TOP_GHOST.TAG_PREFIX, name: top.name, color: GHOST.TOP_COLOR, waiting: false });
+    // small and faint; fades out as the own car closes in (never hides the road / gaps / traffic ahead)
+    const near = nearFade(Math.hypot(p.x - this.pose.x, p.z - this.pose.z), TOP_GHOST.TAG_FADE_NEAR, TOP_GHOST.TAG_FADE_FAR);
+    this.topTags.show('top', p.x, p.y, p.z, this.renderer.camera, {
+      rank: TOP_GHOST.TAG_PREFIX,
+      name: top.name,
+      color: GHOST.TOP_COLOR,
+      waiting: false,
+      scale: TOP_GHOST.TAG_SCALE,
+      opacity: TOP_GHOST.TAG_OPACITY * near,
+      cls: 'is-top',
+    });
   }
 
   /** G: ghost ON / OFF (saved setting, SPEC 5.5 / 9.4). */
