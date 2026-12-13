@@ -808,8 +808,8 @@ ignore_j > 0 または impact < CONTACT_SPEED:
                    "medal": null, "plays": 0 } },
     "survival": { } },
   "mode": "survival",
-  "settings": { "volume": 0.8, "showGhost": true, "shake": 1.0, "fovFx": true, "speedLines": true,
-                "autoAccel": true } }
+  "settings": { "volume": 0.8, "showGhost": true, "topGhost": true, "shake": 1.0, "fovFx": true,
+                "speedLines": true, "autoAccel": true } }
 ```
 - `mode`: コース選択で最後に選んだモード（未保存・不正値は `survival`）。`?mode=` 指定時はその起動中だけ上書きし、保存しない。
 - ゴースト: キー `hda.v1.ghost.<mode>.<courseId>`（5.5）。
@@ -817,6 +817,8 @@ ignore_j > 0 または impact < CONTACT_SPEED:
 - **v1 からの移行**: `version: 1` のデータ（`courses.<id>`、HP 制で走った記録）は読み込み時に `records.survival` へ移し、`timeattack` は空で開始。旧ゴースト `hda.v1.ghost.<courseId>` は `hda.v1.ghost.survival.<courseId>` へ移して旧キーを削除し、その場で v2 として書き戻す。未知フィールドは保持。version 1/2 以外・JSON 破損は空データ。
 - localStorage 例外（容量・プライベートモード）・JSON 破損は握りつぶしてメモリ保持へフォールバック。テストではストレージをスタブ注入。
 - Phase 2 では `bestMs` と `bestSplitsMs` のみ実装し、残りは Phase 4。`settings.autoAccel`（3.8）は実装済み（他の settings フィールドは保持）。
+- v1.4: `settings.topGhost`（ランキング 1 位ゴーストの表示、既定 ON、15.11）を追加。欠落・不正値は既定値。
+- **設定の適用経路（v1.4 総点検）**: 起動時の読み込み・設定メニューの変更・G キーはすべて `Game.applySettings` → `core/settingsApply.ts` の `applySettings(settings, targets)` を通り、毎回全項目を適用する（冪等）。適用先: `volume` → `AudioEngine.setVolume`、`shake` → `CameraRig.shakeScale`（0〜1 にクランプ。0 ならカメラは一切揺れない）、`fovFx` → `CameraRig.fovFx`（OFF で FOV を base に固定し、ブーストのドリー・ギャップ飛行の引き／上昇・空中 FOV・キックも無効。OFF にした瞬間に base へ戻す）、`speedLines` → `SpeedLines.enabled`（OFF で即非表示、パルスも破棄）、`showGhost` / `topGhost` → PB ゴースト／1 位ゴーストの表示。`tests/settings.test.ts` で各項目の ON/OFF（最小/最大）による実挙動の差を検証する。
 
 ### 5.7 DNF
 - `elapsed ≥ timeLimit` で `FINISH`（dnf=true）。リザルトは `DNF` 表示、保存しない。
@@ -920,7 +922,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - 発動時ポップ: 0 / 70 / 140 ms に閃光スプライト（0.6 m、40 ms）＋破裂音（7章）。ニアミスは 1 発のみ。
 
 ### 6.6 火花
-- 共通: `render/fx/Particles.ts`（InstancedMesh プール、加算合成、細長い箱 0.04×0.04×0.25 m を速度方向へ向ける、**ゲーム時間で更新**、retry で全消去）。プール 768。
+- 共通: `render/fx/Particles.ts`（InstancedMesh プール、加算合成、細長い箱 0.04×0.04×0.25 m を速度方向へ向ける、**ゲーム時間で更新**、retry で全消去）。プール 1024（v1.4: 着地バースト用に 768 → 1024）。
 - **ドリフト火花**（後輪2輪の接地点: 車ローカル x=±(W/2 − 0.15), z=−WHEELBASE/2）:
 
   | 段階 | 色 | 発生率（1輪） |
@@ -960,6 +962,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 ### 7.1 構成（`src/audio/`）
 - `masterGain(volume)` → `DynamicsCompressor(threshold −18 dB, ratio 4)` → destination。バス: `engineBus 0.9`、`sfxBus 1.0`、`uiBus 0.8`。
 - AudioContext は BOOT で生成（suspended）、最初のキー入力で `resume()`。
+- **バックグラウンド（v1.4、`audio/AudioFocus.ts`）**: タブ切替・最小化（`visibilitychange` で `document.hidden`）、スマホのホーム画面／アプリ切替（`pagehide` と `visibilitychange`）、ウィンドウのフォーカス喪失（`blur`）で、TITLE・走行・対戦・RESULT など **状態に関係なく** マスターを即 0（フェードなし）にして `AudioContext.suspend()`。前面に戻ったら（`visible` / `pageshow` / `focus`。理由がすべて解消したとき）マスターを戻して `resume()`。ただし **PAUSED 中は suspend のまま**（ポーズ解除で resume。走行中にタブを隠すと従来どおり自動ポーズ）。`resume()` がユーザー操作なしで拒否されるブラウザ向けに、前面での次の `pointerdown` / `keydown` で再試行する。
 - すべて EventBus 駆動（ループ音は毎フレーム `update(state)` でパラメータを `setTargetAtTime(τ=0.03)`）。
 - ワンショットは同時発音 24 まで（超えたら最古を停止）。同種 SE が 0.08 s 以内に重なったら 1 つにまとめる。
 
@@ -1001,7 +1004,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 |---|---|---|---|---|---|---|---|---|
 | 1 | `bayside` | ベイサイド・ハイウェイ（入門） | sprint | 3 | 2734 m | 2480 m（30→2510） | 50〜62 s | Phase 1 |
 | 2 | `midtown` | ミッドタウン・ループ（中級・ヘアピン＆シケイン＆ギャップ） | lap | 3 | 1863 m | 1863 m | 44〜52 s（暫定） | Phase 4 |
-| 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆360° ループ＆ギャップ） | sprint | 4 | 2999 m | 2755 m（30→2785） | 60〜72 s（暫定） | Phase 4 |
+| 3 | `skyline` | スカイライン・ジャンクション（上級・JCT ヘアピン＆360° ループ＆ギャップ） | sprint | 4 | 2999 m | 2760 m（30→2790、v3） | 60〜72 s（暫定） | Phase 4 |
 - 全長・境界 s は検証スクリプトでタートル積分した値（スプライン化で ±0.1%）。弧長差 550 m 以上の区間同士の最小水平距離は bayside v2 ≈ 298 m、midtown v2 ≈ 132 m（2 つのヘアピンの往復路）、skyline v3 ≈ 102 m（ループと後続シケイン）で、いずれも 2.8-5a（≥ 100 m）を満たす。立体交差は skyline のループ終盤が自分の進入路（s ≈ 1500）の上を中心線の y 差 ≈ 13 m で越える 1 か所（2.8-5b）。
 - v1.1 の新要素の配置: midtown = ヘアピン ×2・シケイン・高欄付きジャンプ ×1・危険区間 ×1、skyline = JCT ヘアピン ×1・360° JCT ループ（2.8-9 上はヘアピン扱い）・シケイン・段差ジャンプ（高欄なし、ゲート直後）×1・危険区間 ×1。bayside は形状を変えず（PB 維持）、耐久・突破・ニアピン・暴走族のみ適用（任意の v3 調整案は 8.2 末尾）。
 - **v1.3（13.8、TASKS 6-8 で実装済み）**: midtown を course version 2（半周の #9 を 40→90 m、L 1862.8 m、高欄付きキッカー → ギャップ 40 m）、skyline を course version 2（パス不変、段差ジャンプ → ギャップ 50 m）に改版した（旧 version の PB・ゴーストは破棄、5.6）。上の「v1.1 の新要素の配置」のジャンプはギャップに置き換わっている。下の 8.3 / 8.4 は v2 の現行データ。
@@ -1248,7 +1251,7 @@ fov  += (min(fovT, FOV_MAX) − fov)·(1 − exp(−FOV_RATE·dt))
 - コース選択: カード 3 枚（名称・難易度・種別と距離・PB・獲得メダル・メダル目標タイム・プレイ回数）、←→ / Enter・Space、カードのタップ（選択中を再タップで開始）。Esc でタイトル、O で設定。
 - モード切替（12 章）: 上部のタブ `TIME ATTACK` / `SURVIVAL (HP)`。↑↓・W/S・M キー、クリック・タップで切替。切替えると即保存し、各カードの PB・メダル・プレイ回数をそのモードの記録で再描画する。
 - `?course=N` なしで起動するとタイトルから。デモはタイトル時点のコースを自動走行（未計測・一般車あり）、sprint は終端の `DEMO_RESTART_MARGIN (80 m)` 手前でスタートに戻す。
-- 設定（5.6、`ui/SettingsMenu.ts`）: 音量（10% 刻み）・カメラシェイク（25% 刻み）・FOV 演出・スピードライン・ゴースト表示。コース選択とポーズから開き、変更は即保存・即反映（`AudioEngine.setVolume` / `CameraRig.shakeScale` / `CameraRig.fovFx` / `SpeedLines.enabled`）。↑↓ 項目、←→ 変更、Esc / O で閉じる。
+- 設定（5.6、`ui/SettingsMenu.ts`）: 音量（10% 刻み）・カメラシェイク（25% 刻み）・FOV 演出・スピードライン・ゴースト表示・ランキング1位ゴースト（v1.4、15.11）。コース選択とポーズから開き、変更は即保存・即反映（5.6 の適用経路）。↑↓ 項目、←→ 変更、Esc / O で閉じる。ON/OFF 項目は行のどこをタップしても切り替わる（v1.4。以前は小さな ON/OFF 表示のみが当たり判定）。
 
 ### 9.6 URL パラメータ・デバッグ
 
@@ -1519,7 +1522,7 @@ airborne = false; h = 0; vy = 0; land(landSev, clean) 発行
 **演出**
 - 車体: 描画 y に `rampHeight + deckOffset + h`。ピッチは踏切で `−angle`、空中は `−atan2(vy, v)·JUMP_PITCH_GAIN` へ追従（ノーズ上げ→下げ）。着地でサスを `landSev` に比例して沈める（0.15 s）。
 - カメラ: 空中のみ y 追従を `JUMP_CAM_Y_RATE` に下げて浮遊感を出し、FOV +3。着地でシェイク（6.3）、clean なら FOV キック `land`。
-- 火花: 着地で 4 輪接地点から `20 + 40·landSev` 粒（衝突火花色、6.6）。clean は足元に青いリング（ドリフト段階アップと同型）。
+- 火花（v1.4 強化、`config/fx.ts` の `LAND_SPARKS`）: 着地で 4 輪接地点から計 `48 + 96·landSev` 粒（太さ ×2.2・長さ ×2.6、水平 7 m/s・上 1.5〜6 m/s、寿命 0.3〜0.75 s、色 `#fff1b8`→`#ff8a1a` を ×2.6 で過輝度＝加算・トーンマップなしで白熱して見える）。clean（`NICE LANDING!`）は車体中心から放射状のリングバースト 110 粒（12 m/s）を追加し、足元に青いリング（ドリフト段階アップと同型）。ギャップ着地（`gap(phase:'clear')`）は最大のバースト 170 粒（16 m/s・上 9 m/s、半数をシアン白 `#d8f6ff`）。パーティクルプールは 1024（6.6）。
 - 一般車: 斜路区間では y に `rampHeight` を加え、リップ後は各車の速度で同じ放物線式を見た目だけ適用（判定は平面のまま）。
 - コース表示（`JumpRampView`）: 斜路は黄黒シェブロン、リップ縁に白ライン、踏切の 200 m / 100 m 手前に路面ペイント `JUMP` と頭上看板（`fence: false` は赤地 `NO FENCE`）。着地帯（V_REF での着地点 ±25 m）に緑の帯。段差は着地側デッキ側面に黄黒縞。
 
@@ -1769,8 +1772,8 @@ courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTi
 | パラメータ | 値 |
 |---|---|
 | `GAP_RAMP_LENGTH` / `GAP_LIP_HEIGHT` / `GAP_ANGLE` / `GAP_DROP` | 40 m / 1.5 m / 14° / 2.0 m |
-| `GAP_MIN` / `GAP_MAX` | 25 m / 60 m |
-| `GAP_DESIGN_SPEED` / `GAP_LAND_MARGIN` | 44 m/s / 10 m（2.8-10） |
+| `GAP_MIN` / `GAP_MAX` | 25 m / 70 m（v1.4: 60 → 70） |
+| `GAP_DESIGN_SPEED` / `GAP_LAND_MARGIN` | 47 m/s / 5 m（2.8-10。v1.4: 44 / 10 → 47 / 5＝全開巡航でギリギリ。vRec も gap + 5 m 着地の速度） |
 | `GAP_LAND_FLAT` | 120 m（着地デッキの平坦部、gapEnd から） |
 | `GAP_CLEAR_AFTER` | 150 m（リップから。64 m/s の着地 123 m ＋余裕） |
 | `GAP_EDGE_CATCH` / `GAP_CATCH_LOSS` | 0.6 m / 0.25 |
@@ -1778,7 +1781,7 @@ courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTi
 | `GAP_TRAFFIC_BEFORE` / `GAP_TRAFFIC_AFTER` | 200 m / 150 m（13.5） |
 | `GAP_WARN_AT` | [400, 200] m（看板・HUD 予告） |
 | `GAP_CAM_PULLBACK` / `GAP_CAM_RISE` / `GAP_CAM_FOV` | 2.5 m / 1.2 m / +5° |
-| `GAP_BOT_MARGIN` | 10 m（13.6） |
+| `GAP_BOT_MARGIN` / `GAP_BOT_MARGIN_MAX` | 3 m / 12 m（13.6 / 13.10。v1.4: ボットの着地余裕はこの範囲＝ギリギリ） |
 
 ### 13.5 一般車・暴走族の閉鎖区間
 - 意味づけ: 「高架の一部が未完成で本線は通行止め。一般車は手前の出口で降り、先の入口から合流する」。
@@ -1791,8 +1794,8 @@ courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTi
 - `AP_GAP_RUNUP (250 m)`: リップの手前 250 m からは `vT = AP_CRUISE`（非計測の 18 m/s 巡航も上書き）。曲率先読みは有効のまま（2.8-10 (b) で踏切前後は直線）。
 - `AP_GAP_ALIGN_DIST (120 m)`: 手前 120 m から車線変更・危険車線／暴走族の帯からの退避を禁止し `ψdes = 0`（キッカーの `AP_JUMP_ALIGN_DIST` 60 m をギャップでは延長）。
 - 閉鎖窓に一般車はいないので、窓の入口で 18 m/s まで追従減速していても、窓に入れば全開で踏切までに ≥ 45 m/s へ届く（ENGINE_ACCEL 20 m/s²）。
-- **E2E の合格条件**（10.5 に追加）: ギャップのある全コースで、既定シード＋ランダム 10 シード × 暴走族 off / on の全走で `outcome === 'goal'`・ダメージ 0・コースアウト 0、**各ギャップの着地余裕 `landS − gapEnd ≥ GAP_BOT_MARGIN (10 m)`**、踏切時の `abs(τ) ≤ 1°`。lap（midtown）は RESULT 背景走行（18 m/s 巡航）で 2 周、リスポーンなしで越えること。
-- **データ作成ルール**: ボットの踏切速度の実測値 `v_bot`（≈ AP_CRUISE 48 m/s → 74 m）に対し `flight(v_bot).distance ≥ gap + GAP_BOT_MARGIN + 5 m`。満たさなければ gap を縮める（見せ場よりボット完走を優先）。
+- **E2E の合格条件**（10.5 に追加）: ギャップのある全コースで、既定シード＋ランダム 10 シード × 暴走族 off / on の全走で `outcome === 'goal'`・ダメージ 0・コースアウト 0、**各ギャップの着地余裕 `GAP_BOT_MARGIN (3 m) ≤ landS − gapEnd ≤ GAP_BOT_MARGIN_MAX (12 m)`**（v1.4。旧: ≥ 10 m）、踏切時の `abs(τ) ≤ 1°`。lap（midtown）は RESULT 背景走行（18 m/s 巡航）で 2 周、リスポーンなしで越えること。
+- **データ作成ルール**（v1.4 改訂、13.10）: ボットの踏切速度の実測値 `v_bot` に対し、着地余裕が **5〜10 m 程度**（全シードで 3〜12 m）になるよう gap を決める。ボットの踏切が 5 m/s 遅いと落ちること（`gapJump.test.ts`）。
 
 ### 13.7 描画・演出（`JumpRampView` 拡張、`HighwayDeck`、`HighwayProps`）
 - **デッキ**: `HighwayDeck` は `(lip, gapEnd)` のリングを生成しない（路面・区画線・パラペット・レール・デッキ側面なし。帯 ringRuns はリップと gapEnd で分割）。両端に **断面キャップ**（デッキ厚 1.4 m のコンクリート断面、端面に鉄筋の暗い点列テクスチャ）。ギャップ内には橋脚・街灯・矢印板を置かず、両端の直下に幅 = デッキ幅の太い橋台を立てる（`StackedLayout` の橋脚スキップと同じ仕組み）。
@@ -1821,6 +1824,8 @@ courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTi
 - `version 2`。medals は据え置き（パス不変）→ 6-8 の実測で確認。
 **ベイサイド**: 変更なし（TASKS 5-17 の判断どおり、入門コースにはジャンプを入れない）。
 
+> v1.4（13.10）で midtown / skyline は **version 3**（gap 62 m / 65 m、skyline のゴール 2790）に改版した。上の数値は v2 当時のもの。
+
 ### 13.9 テスト（Vitest）
 
 | テスト | 主な確認内容 |
@@ -1831,6 +1836,16 @@ courseOut('gap') 成立: 11.3 と同じく run.outcome = 'courseOut'、run.endTi
 | `courses.test.ts` 追加（2.8-10） | 違反データ（gap 長すぎ・短すぎ、曲線上、fence:true、CP / ゲートがギャップ近傍、暴走族 sRange が窓と重なる）で落ちる |
 | `autopilot.test.ts` 追加 | 250 m 手前から AP_CRUISE（非計測でも）、120 m 手前から車線変更なし |
 | E2E（midtown / skyline）・決定論 | 13.6 の合格条件、ギャップ・暴走族 on で同一入力 2 回が完全一致 |
+| `gapJump.test.ts` 追加（v1.4） | gap 62 / 65 m を全開巡航速度（47 / 48.9 m/s）で 3〜12 m 余して越え、5 m/s 遅いと `courseOut('gap')` |
+| `landSparks.test.ts`（v1.4） | 着地火花の粒数（landSev・NICE・ギャップ）、ギャップのリングが NICE より速く広がる、過輝度色、retry で破棄 |
+
+### 13.10 ギャップのギリギリ調整と着地火花（v1.4。**採用決定**（2026-12-13）: midtown / skyline を version 3 に上げ、PB・ゴースト・ランキングをリセット）
+- 目的: v2 のギャップはボットでも着地余裕 25〜30 m あり、減速しても余裕で越えられた。**しっかり加速・ブーストして踏み切らないと届かない**バランスにする（ボットの通常走行で余裕 5〜10 m、減速やミスで普通に落ちる）。飛距離（物理）は変えず、ギャップ長を延ばす（2 コースで踏切速度が違うため、物理パラメータだけでは両方を揃えられない）。
+- **midtown v3**: `jumps: [{ s: 940, kind: 'gap', gap: 62 }]`（ギャップ 940〜1002、`s + GAP_CLEAR_AFTER = 1090` は不変）。閉鎖窓 740〜1152。ボット踏切 47.0 m/s → 着地余裕 8.1〜8.5 m（既定＋10 シード × 暴走族 off/on）。
+- **skyline v3**: `jumps: [{ s: 2700, kind: 'gap', gap: 65 }]`（ギャップ 2700〜2765）、`goalS 2785 → 2790`（2.8-10 (d): 対岸 +20 m 以内にゴールを置かない）、計測距離 2760 m、閉鎖窓 2500〜2915。ボット踏切 48.9 m/s（G6 ブースト残り）→ 余裕 10.1〜10.4 m、47.0 m/s（ブースト無し）→ 5.1〜5.4 m。
+- 検証値: `GAP_DESIGN_SPEED 47 m/s`・`GAP_LAND_MARGIN 5 m`・`GAP_MAX 70 m`（2.8-10 (a)）、`GAP_BOT_MARGIN 3 m`・`GAP_BOT_MARGIN_MAX 12 m`（13.6）。
+- ランキング板は `midtown_v3` / `skyline_v3`（15.5）。**公開前に `npm run online-config` で `/v1/config/boards` を再投入する**（未知の板への書込は拒否される）。
+- 着地火花の強化は 11.2（`LAND_SPARKS`）。
 
 ---
 
@@ -2039,6 +2054,7 @@ type Result<T> = { ok: true; value: T } | { ok: false; reason: 'disabled' | 'off
   /lb/{boardKey}/{mode}/{uid}: {                                  // 1 人 1 ボード 1 件（自己ベストのみ）
       name: string, timeMs: int, splitsMs: { "0": int, ... },     // splits はゴールを含む（5.2）
       at: サーバ時刻, appVersion: string, input: 'kb' | 'touch' | 'pad', mp: boolean }
+  /ghosts/{boardKey}/{mode}: { uid, name, timeMs, at, data }     // v1.4: 1 位のゴースト（15.11）
   /rooms/{code}: …                                                // 16 章
 ```
 - `boardKey = "<courseId>_v<courseVersion>"`（例 `midtown_v2`）。**コースの version が上がると自動的に別ボード**になる（旧ボードは残るが UI には出さない）。`mode` は `timeattack` / `survival`。→ コース 3 × モード 2 = **6 ボード**。
@@ -2057,10 +2073,10 @@ type Result<T> = { ok: true; value: T } | { ok: false; reason: 'disabled' | 'off
 | board | 計測距離 | minMs | maxMs |
 |---|---|---|---|
 | `bayside_v2` | 2480 m | 38153 | 120000 |
-| `midtown_v2` | 1862.76 m | 28657 | 90000 |
-| `skyline_v2` | 2755 m | 42384 | 120000 |
+| `midtown_v3` | 1862.76 m | 28657 | 90000 |
+| `skyline_v3` | 2760 m | 42461 | 120000 |
 
-（13.8 採用後の version。コースデータから `scripts/gen-online-config.mjs` で生成し、テストでコースデータとの一致を確認。距離はパス区間長の合計（midtown は 1862.76 m のため 28657、TASKS 6-19 で確認）。値はプレイテスト後に見直し可）
+（13.10 採用後の version（v1.4）。コースデータから `scripts/gen-online-config.mjs` で生成し、テストでコースデータとの一致を確認。距離はパス区間長の合計（midtown は 1862.76 m のため 28657、TASKS 6-19 で確認）。値はプレイテスト後に見直し可）
 
 **フロー**
 ```
@@ -2135,6 +2151,7 @@ flush()（status が online のときだけ。online になったら自動で再
           }
         }
       },
+      "ghosts": "（v1.4、15.11）",
       "rooms": "（16.11）"
     }
   }
@@ -2149,7 +2166,7 @@ flush()（status が online のときだけ。online になったら自動で再
 - ルールのテスト（任意）: `npm run test:rules`（Firebase Emulator ＋ `@firebase/rules-unit-testing`。Java が必要なので `npm test` には含めない）。
 
 ### 15.9 容量・コストの目安（Spark 無料枠）
-- 同時接続 100・ダウンロード 10 GB/月・保存 1 GB。ランキング 1 板 50 件の取得 ≈ 6 KB、自分の順位（1000 件上限）≈ 最大 120 KB。アイドル切断（15.3）で同時接続を抑える。対戦は 16.12。
+- 同時接続 100・ダウンロード 10 GB/月・保存 1 GB。ランキング 1 板 50 件の取得 ≈ 6 KB、自分の順位（1000 件上限）≈ 最大 120 KB。1 位ゴースト（15.11）は 1 件 ≈ 13〜20 KB（上限 32 KB）× 6 板、ソロの走り出しごとに最大 1 回読む（メモリキャッシュ 120 s）。アイドル切断（15.3）で同時接続を抑える。対戦は 16.12。
 - 超えたら Blaze（従量課金）へ移行する。超過時も書き込み・読み取りが失敗するだけで、ゲームは 15.3 の `error` として継続する。
 
 ### 15.10 テスト
@@ -2160,7 +2177,19 @@ flush()（status が online のときだけ。online になったら自動で再
 | `submitQueue.test.ts` | 板ごとに最速 1 件、オフライン → オンラインで flush、PERMISSION_DENIED で破棄と同期、courseVersion 変更で破棄、ストレージ例外 |
 | `onlineService.test.ts` | env 欠落で disabled、MemoryBackend で接続・タイムアウト・再試行バックオフ、例外が外へ漏れない、アイドル切断 |
 | 既存 | `VITE_FIREBASE_*` 無しで既存 423 件が無変更でグリーン |
+| `topGhost.test.ts`（v1.4） | 圧縮コーデックの往復誤差・サイズ・破損／他コース／int16 溢れ、`/v1/ghosts` ルール（本人のランキング記録と一致・既存より速いか本人のみ・容量上限）、`TopGhostService` の offer（1 位のみ・PB ゴーストの時間一致）と fetch（自分のは除外・キャッシュ・オフラインで null）、mock の全板 × モードに 1 位ゴースト |
+| `settings.test.ts` / `audioFocus.test.ts`（v1.4） | 5.6 の適用経路と各設定の実挙動差、7.1 のバックグラウンド suspend / resume |
 - 手動: `?online=mock` で UI 一式、開発用 Firebase プロジェクトで 2 ブラウザから送信・閲覧・順位、DevTools の Offline でキュー → 復帰で送信、ルール拒否（遅いタイムを手動送信）で UI が壊れない。
+
+### 15.11 ランキング 1 位のゴースト（v1.4、`online/ranking/topGhost.ts`）
+- **保存先**: `/v1/ghosts/{boardKey}/{mode}` = `{ uid, name, timeMs, at: サーバ時刻, data }`。各板 × モードに 1 件（その時点の 1 位）。
+- **data（軽量圧縮）**: 自己ベストのゴースト（5.5、30 Hz・21 B/サンプル）を `TOP_GHOST.RATE = 15 Hz` に再サンプルし、先頭サンプルだけ f32、以降は前サンプル（量子化後の復元値）からの差分を int16 で格納（x / y / z / sU は 1 cm、θ は 0.0001 rad。量子化誤差は累積しない）＋ flags 1 B。`'HDAZ' | u16 format | u16 courseVersion | u16 rate | u16 idLength | u32 count | courseId | f32×5 | i16 Δ×5 列 | u8 flags` を base64。60 s ≈ 13 000 文字（元の約 1/4）、上限 `MAX_CHARS 32000`（≈ 190 s）。差分が int16 を超える（瞬間移動）ものは送らない。
+- **アップロード**: RESULT の ONLINE 行が `ranked` で **自分の順位が 1 位** のとき、保存済みの自己ベストゴースト（その記録の走り、終了時刻が記録と `TIME_TOLERANCE 0.15 s` 以内）を送る。送る前に「サーバ上の自分の記録 = この時間」「板の先頭が自分」「保存済みゴーストより速い」を確認。対戦（16.9）の記録では送らない。
+- **ルール**（`database.rules.json`、MemoryBackend の `LB_RULES` にも同じ条件）: `.read: true`。書込は認証済み・`uid` が本人・板が `enabled`・**`timeMs` がサーバ上の本人のランキング記録と一致**・既存が無いか **既存より速い**（または既存も本人）。子は `uid / name(1〜24) / timeMs / at(=now) / data(16〜32000 文字)` のみ。
+- **表示**: ソロ走行（PLAYING）で、PB ゴースト（水色）に加えて 1 位ゴーストを **金色**（`GHOST.TOP_COLOR #ffc93d`）で再生し、車体の上に対戦のネームタグ（16.7 の `NameTags`）を流用して `👑 1ST <名前>` を出す。走行開始（READY）ごとに取得（`CACHE_TTL 120 s`、失敗は `FAIL_TTL 15 s`）。自分が 1 位ならその板では出さない（PB ゴーストと同じ走りのため）。ゴースト差の HUD は PB ゴーストのまま。
+- **切替**: 設定「ランキング1位ゴースト」（`settings.topGhost`、既定 ON）。G キーは PB ゴーストのみ。`?ghost=0`・ルーム対戦中は出さない。
+- **安全なスキップ**: オンライン off・Firebase 未設定・オフライン・取得失敗・データ破損・別コース／version のデータは `null` として何も表示しない（例外はゲームへ漏らさない、15.3）。
+- **`?online=mock`**: mock の各板 × モードの 1 位エントリに、コースの中心線を一定速度で走り、1 位のタイムでゴールする合成ゴーストを入れる（`mockTopGhostData`）。mock では常に金色のゴーストと `👑 1ST <名前>` が見える。
 
 ---
 

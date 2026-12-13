@@ -184,13 +184,13 @@ describe('JumpProfile gap (SPEC 13)', () => {
     expect(g.gapSpec(0)).toBeNull();
     expect(flight(g.jumps[1], s40.vMin).distance).toBeCloseTo(40, 6);
     expect(flight(g.jumps[1], s40.vRec).distance).toBeCloseTo(40 + GAP.GAP_LAND_MARGIN, 6);
-    expect(s40.vRec).toBeCloseTo(38.0, 1);
-    expect(s40.vRecKmh).toBe(140);
+    expect(s40.vRec).toBeCloseTo(35.6, 1); // 13.10: GAP_LAND_MARGIN 5 m
+    expect(s40.vRecKmh).toBe(130);
     expect(Math.abs(s40.vMin * 3.6 - 121)).toBeLessThan(3); // SPEC 13.8 "≈ 121 km/h" (exact: 119)
     expect([s40.lip, s40.gapEnd, s40.closeFrom, s40.closeTo]).toEqual([800, 840, 800 - GAP.GAP_TRAFFIC_BEFORE, 840 + GAP.GAP_TRAFFIC_AFTER]);
     const s50 = new JumpProfile([{ s: 800, kind: 'gap', gap: 50 }], straight).gapSpec(0)!;
-    expect(s50.vRec).toBeCloseTo(42.4, 1);
-    expect(s50.vRecKmh).toBe(155);
+    expect(s50.vRec).toBeCloseTo(40.2, 1);
+    expect(s50.vRecKmh).toBe(145);
     expect(Math.abs(s50.vMin * 3.6 - 137)).toBeLessThan(3);
     expect(kmhRoundedUp(10)).toBe(40); // 36 km/h → 40
     expect(kmhRoundedUp(100 / 3.6)).toBe(100);

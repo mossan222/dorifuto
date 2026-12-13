@@ -48,8 +48,40 @@ export class CameraRig {
   private gapEnv = 0;
   readonly shake = new Shake();
   /** User settings (SPEC 5.6): shake amount 0..1 and the speed / boost / drift FOV effects. */
-  shakeScale = 1;
-  fovFx = true;
+  private shakeK = 1;
+  private fovOn = true;
+
+  /** Shake amount 0..1 (0 = the camera never shakes; trauma is still tracked for the debug view). */
+  get shakeScale(): number {
+    return this.shakeK;
+  }
+
+  set shakeScale(v: number) {
+    this.shakeK = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  }
+
+  /**
+   * FOV effects on / off (SPEC 5.6 / 13.10): off = FOV fixed at base and no camera pull either (boost
+   * dolly, gap-flight pull-back / rise). Turning it off takes effect at once (no ease back).
+   */
+  get fovFx(): boolean {
+    return this.fovOn;
+  }
+
+  set fovFx(on: boolean) {
+    if (on === this.fovOn) return;
+    this.fovOn = on;
+    if (!on) {
+      this.fov = CAMERA.fov.base;
+      this.kickFov = 0;
+      this.dolly = 0;
+      this.gapEnv = 0;
+      if (Math.abs(this.camera.fov - this.fov) > 1e-3) {
+        this.camera.fov = this.fov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+  }
   /** v1.1 course-out (SPEC 11.3): the camera stops where it is and watches the car. */
   private frozen = false;
   private frozenTime = 0;
@@ -206,8 +238,9 @@ export class CameraRig {
     // FOV: speed, boost, drift, kick (SPEC 6.2); the dolly follows the boost envelope
     const f = CAMERA.fov;
     this.kickFov *= Math.exp(-realDt / f.kickTau);
-    this.gapEnv = fx.gap ? Math.min(1, this.gapEnv + realDt / GAP.GAP_CAM_IN) : Math.max(0, this.gapEnv - realDt / GAP.GAP_CAM_OUT);
-    const fovT = !this.fovFx
+    this.gapEnv = fx.gap && this.fovOn ? Math.min(1, this.gapEnv + realDt / GAP.GAP_CAM_IN) : Math.max(0, this.gapEnv - realDt / GAP.GAP_CAM_OUT);
+    if (!this.fovOn) this.kickFov = 0;
+    const fovT = !this.fovOn
       ? f.base
       : f.base +
       f.speed * clamp01((speed - f.speedFrom) / (f.speedTo - f.speedFrom)) +
@@ -216,7 +249,7 @@ export class CameraRig {
       (fx.airborne ? JUMP_VIEW.CAM_FOV : 0) +
       GAP.GAP_CAM_FOV * this.gapEnv +
       this.kickFov;
-    this.dolly = fx.boostEnv;
+    this.dolly = this.fovOn ? fx.boostEnv : 0;
     this.fov += (Math.min(fovT, f.max) - this.fov) * (1 - Math.exp(-f.rate * realDt));
     this.lookAhead = ch.lookAheadBase + ch.lookAheadPerSpeed * speed;
 

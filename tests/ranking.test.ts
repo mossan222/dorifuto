@@ -38,8 +38,8 @@ describe('board config from the course data (SPEC 15.6)', () => {
   it('matches the SPEC table', () => {
     expect(boardConfigs(COURSES)).toEqual({
       bayside_v2: { minMs: 38153, maxMs: 120000, enabled: true },
-      midtown_v2: { minMs: 28657, maxMs: 90000, enabled: true },
-      skyline_v2: { minMs: 42384, maxMs: 120000, enabled: true },
+      midtown_v3: { minMs: 28657, maxMs: 90000, enabled: true },
+      skyline_v3: { minMs: 42461, maxMs: 120000, enabled: true },
     });
   });
 
@@ -56,7 +56,7 @@ describe('board config from the course data (SPEC 15.6)', () => {
       expect(sec.reduce((a, b) => a + b, 0)).toBeCloseTo(d, 6);
     }
     expect(measuredDistance(bayside)).toBe(2480);
-    expect(measuredDistance(skyline)).toBe(2755);
+    expect(measuredDistance(skyline)).toBe(2760); // v3: goal 2790
     expect(measuredDistance(midtown)).toBeCloseTo(1862.8, 0);
   });
 });

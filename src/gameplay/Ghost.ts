@@ -228,6 +228,22 @@ export class GhostPlayer {
     return (this.count - 1) / this.sampleRate;
   }
 
+  /**
+   * Playback from sample columns (the compact online #1 ghost, SPEC 15.11). Null when there are fewer than
+   * 2 samples, the columns differ in length, the rate is not positive or a value is not finite.
+   */
+  static fromArrays(
+    meta: GhostMeta,
+    rate: number,
+    cols: { x: Float32Array; y: Float32Array; z: Float32Array; heading: Float32Array; sU: Float32Array; flags: Uint8Array },
+  ): GhostPlayer | null {
+    const n = cols.sU.length;
+    if (!(rate > 0) || n < 2) return null;
+    const f = [cols.x, cols.y, cols.z, cols.heading, cols.sU];
+    if (f.some((a) => a.length !== n || a.some((v) => !Number.isFinite(v))) || cols.flags.length !== n) return null;
+    return new GhostPlayer({ ...meta }, rate, cols.x, cols.y, cols.z, cols.heading, cols.sU, cols.flags);
+  }
+
   /** Decode base64 data; null if broken or (with `expect`) for another course / version. */
   static decode(b64: string, expect?: GhostMeta): GhostPlayer | null {
     const bytes = base64ToBytes(b64);

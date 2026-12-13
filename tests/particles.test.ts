@@ -7,13 +7,14 @@ import { Particles } from '../src/render/fx/Particles';
 const RED = new THREE.Color(1, 0, 0);
 
 describe('Particles', () => {
-  it('pool of 768, extra emits are dropped', () => {
+  it('pool of 1024 (v1.4 landing bursts), extra emits are dropped', () => {
     const p = new Particles();
     expect(p.capacity).toBe(PARTICLES.POOL);
-    for (let i = 0; i < 1000; i++) p.emit(0, 0, 0, 1, 0, 0, 1, 0, RED);
-    expect(p.count).toBe(768);
+    expect(PARTICLES.POOL).toBe(1024);
+    for (let i = 0; i < 1500; i++) p.emit(0, 0, 0, 1, 0, 0, 1, 0, RED);
+    expect(p.count).toBe(1024);
     p.update(1 / 60);
-    expect(p.mesh.count).toBe(768);
+    expect(p.mesh.count).toBe(1024);
   });
 
   it('dies after its life; dt = 0 freezes', () => {

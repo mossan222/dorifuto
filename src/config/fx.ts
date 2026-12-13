@@ -30,7 +30,7 @@ export const SHAKE = {
 
 /** Shared particle pool (SPEC 6.6). */
 export const PARTICLES = {
-  POOL: 768,
+  POOL: 1024, // 13.10: room for the gap landing burst
   SIZE_X: 0.04, // m (box cross-section)
   SIZE_Y: 0.04,
   SIZE_Z: 0.25, // m (along the velocity)
@@ -164,6 +164,38 @@ export const DAMAGE_SMOKE = {
   BONNET_Z: 1.3, // m ahead of the car centre
   BONNET_X: 0.4, // m either side
   BONNET_Y: 0.9, // m above the road
+};
+
+/**
+ * Landing sparks (SPEC 11.2 / 13.10, render/fx/WreckFx.ts): every landing throws sparks from the four wheels
+ * (BASE + SEV·landSev in all); a clean landing (NICE LANDING!) adds a radial ring burst, a gap landing a
+ * bigger, faster one. Colours are multiplied by BRIGHT (additive, not tone-mapped: hot white-yellow).
+ */
+export const LAND_SPARKS = {
+  BASE: 48, // particles over the four wheels
+  SEV: 96, // + this × landSev
+  SPEED: 7, // m/s random horizontal spread per wheel spark
+  UP_MIN: 1.5, // m/s
+  UP_MAX: 6,
+  CAR_VEL: 0.6, // × car velocity
+  LIFE_MIN: 0.3, // s
+  LIFE_MAX: 0.75,
+  WIDTH: 2.2, // × PARTICLES.SIZE_X / SIZE_Y (thicker than drift sparks)
+  LENGTH: 2.6, // × PARTICLES.SIZE_Z
+  BRIGHT: 2.6,
+  COLOR_START: '#fff1b8',
+  COLOR_END: '#ff8a1a',
+  // NICE LANDING! ring burst
+  NICE_BURST: 110,
+  NICE_SPEED: 12, // m/s radial
+  NICE_UP_MAX: 7,
+  // gap landing (13.10): biggest burst, a cyan-white core
+  GAP_BURST: 170,
+  GAP_SPEED: 16,
+  GAP_UP_MAX: 9,
+  GAP_COLOR: '#d8f6ff',
+  BURST_LIFE_MIN: 0.45,
+  BURST_LIFE_MAX: 1.0,
 };
 
 /** Crash and landing effects (SPEC 11.1 / 11.2, render/fx/WreckFx.ts). */

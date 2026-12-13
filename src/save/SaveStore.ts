@@ -1,7 +1,7 @@
 // Save data (SPEC 5.6 / 12). Pure TS (storage is injected). Key `hda.v1.save`, data version 2:
 //   records[mode][courseId]: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
 //   mode: the last selected game mode (SPEC 12)
-//   settings: volume, showGhost, shake, fovFx, speedLines, autoAccel
+//   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel
 // Ghosts live under their own key `hda.v1.ghost.<mode>.<courseId>` (SPEC 5.5). A courseVersion that
 // differs from the course data discards that course × mode's PB, splits, sectors, medal and ghost (plays stay).
 // Data version 1 (one record per course, played with HP) is migrated to records.survival, and its ghosts
@@ -45,6 +45,8 @@ export interface CourseRecord extends CourseBest {
 export interface Settings {
   volume: number; // 0..1
   showGhost: boolean;
+  /** v1.4 (SPEC 15.11): race the online #1's ghost too (online on only). */
+  topGhost: boolean;
   shake: number; // 0..1 camera shake scale
   fovFx: boolean;
   speedLines: boolean;
@@ -54,6 +56,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   volume: 0.8,
   showGhost: true,
+  topGhost: true,
   shake: 1.0,
   fovFx: true,
   speedLines: true,
@@ -352,6 +355,7 @@ export class SaveStore {
     return {
       volume: num('volume', 0, 1),
       showGhost: bool('showGhost'),
+      topGhost: bool('topGhost'),
       shake: num('shake', 0, 1),
       fovFx: bool('fovFx'),
       speedLines: bool('speedLines'),

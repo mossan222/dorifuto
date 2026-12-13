@@ -1160,6 +1160,11 @@ body.touch-ui .hud-ghost {
 .settings-val.off {
   color: rgba(255, 255, 255, 0.45);
 }
+.settings-row.settings-toggle {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
 
 /* ---- v1.1: HP gauge (above the speedometer), vignette, crash flash, WRECKED banner (SPEC 9.2) ---- */
 .hud-hp {

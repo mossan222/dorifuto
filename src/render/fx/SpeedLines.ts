@@ -61,8 +61,21 @@ export class SpeedLines {
   private time = 0;
   /** Current intensity (debug). */
   intensity = 0;
-  /** User setting (4-9): false hides the overlay. */
-  enabled = true;
+  private on = true;
+
+  /** User setting (SPEC 5.6, 4-9): false hides the overlay at once (and keeps it hidden). */
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  set enabled(v: boolean) {
+    this.on = v;
+    if (!v) {
+      this.pulse = 0;
+      this.intensity = 0;
+      this.mesh.visible = false;
+    }
+  }
 
   constructor() {
     const c = SPEED_LINES;
@@ -114,7 +127,7 @@ export class SpeedLines {
     const c = SPEED_LINES;
     this.pulse *= Math.exp(-realDt / c.PULSE_TAU);
     this.time += realDt;
-    const I = this.enabled ? speedLineIntensity(speed, boostEnv, this.pulse) : 0;
+    const I = this.on ? speedLineIntensity(speed, boostEnv, this.pulse) : 0;
     this.intensity = I;
     this.mesh.visible = I > 0.005;
     if (!this.mesh.visible) return;

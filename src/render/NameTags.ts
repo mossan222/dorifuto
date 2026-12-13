@@ -1,13 +1,15 @@
 // Name tags over the remote cars (SPEC 16.7): a DOM overlay `2 KAZE` (current rank + name) in a frame of
 // the slot colour, MP_TAG_HEIGHT over the car, smaller with distance up to MP_TAG_MAX_DIST, always on top
-// (no occlusion test). ⏳ while the car waits for data.
+// (no occlusion test). ⏳ while the car waits for data. v1.4 (SPEC 15.11): also the solo online #1 ghost
+// (`👑 1ST KAZE`, rank given as text).
 import * as THREE from 'three';
 import { MP } from '../config/mp';
 
 const v = new THREE.Vector3();
 
 export interface TagInfo {
-  rank: number;
+  /** Current rank, or a label such as `👑 1ST`. */
+  rank: number | string;
   name: string;
   color: string;
   waiting: boolean;
@@ -49,7 +51,7 @@ export class NameTags {
       t.el.style.display = 'none';
       return;
     }
-    const html = `<b>${info.rank}</b> ${esc(info.name)}${info.waiting ? ' ⏳' : ''}`;
+    const html = `<b>${typeof info.rank === 'number' ? info.rank : esc(info.rank)}</b> ${esc(info.name)}${info.waiting ? ' ⏳' : ''}`;
     if (html !== t.html) {
       t.html = html;
       t.el.innerHTML = html;

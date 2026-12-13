@@ -378,14 +378,35 @@ export class MemoryBackend implements Backend {
 const isObj = (v: Json): v is Tree => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nameOk = (v: Json): boolean => typeof v === 'string' && v.length >= 1 && v.length <= 24;
 
+/** /v1/ghosts/$board/$mode (SPEC 15.11, v1.4): the own ranked time only, faster than the stored one (or own). */
+function ghostRule(p: string[], newValue: Json, oldValue: Json, uid: string, now: number, root: Tree): boolean {
+  if (p.length !== 4) return false;
+  const [, , board, mode] = p;
+  if (mode !== 'timeattack' && mode !== 'survival') return false;
+  if (!isObj(newValue)) return false;
+  const e = newValue;
+  if (e.uid !== uid) return false;
+  const v1 = root.v1 as Tree | undefined;
+  const b = ((v1?.config as Tree | undefined)?.boards as Tree | undefined)?.[board] as Tree | undefined;
+  if (!b || b.enabled !== true) return false;
+  const own = (((v1?.lb as Tree | undefined)?.[board] as Tree | undefined)?.[mode] as Tree | undefined)?.[uid] as Tree | undefined;
+  if (!own || own.timeMs !== e.timeMs) return false;
+  const old = isObj(oldValue) ? oldValue : null;
+  if (old && !((e.timeMs as number) < (old.timeMs as number) || old.uid === uid)) return false;
+  if (!Object.keys(e).every((k) => ['uid', 'name', 'timeMs', 'at', 'data'].includes(k))) return false;
+  if (!nameOk(e.name) || typeof e.timeMs !== 'number' || e.at !== now) return false;
+  return typeof e.data === 'string' && e.data.length >= 16 && e.data.length <= 32000;
+}
+
 /**
- * database.rules.json (SPEC 15.8) for /v1/config, /v1/players and /v1/lb, as a MemoryRule. Other paths
- * (rooms, 16 章) are allowed.
+ * database.rules.json (SPEC 15.8) for /v1/config, /v1/players, /v1/lb and /v1/ghosts (v1.4), as a
+ * MemoryRule. Other paths (rooms, 16 章) are allowed.
  */
 export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root }) => {
   const p = splitPath(path);
   if (p[0] !== 'v1') return false;
   if (p[1] === 'config') return false;
+  if (p[1] === 'ghosts') return ghostRule(p, newValue, oldValue, uid, now, root);
   if (p[1] === 'players') {
     if (p.length !== 3 || p[2] !== uid) return false;
     if (newValue === null) return true;

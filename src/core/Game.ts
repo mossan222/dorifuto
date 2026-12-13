@@ -3,6 +3,7 @@
 // (SPEC 1.2), PLAYING → WRECKED on a crash / course-out (v1.1, SPEC 11.6), settings (SPEC 5.6).
 // v1.3 room races (SPEC 16): the online layer hands in an MpRace; READY / PLAYING / FINISH / WRECKED are
 // reused with the fixed steps of PLAYING following the shared clock (16.5), no pause / retry / ghost.
+import { AudioFocus, bindAudioFocus } from '../audio/AudioFocus';
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { bosoHornGap } from '../audio/Sfx';
 import { LOOPS, SFX_V11 } from '../config/audio';
@@ -17,6 +18,7 @@ import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { MP } from '../config/mp';
+import { TOP_GHOST } from '../config/online';
 import { DISPLAY, TOUCH } from '../config/touch';
 import { FIXED_DT, MAX_FRAME_DT, MAX_SUBSTEPS, TUNING } from '../config/tuning';
 import { COURSES } from '../courses';
@@ -38,6 +40,7 @@ import type { CarLights } from '../render/car/CarMesh';
 import { CarView, type RenderPose } from '../render/CarView';
 import { getCourseView, type CourseView } from '../render/CourseBuilder';
 import { GhostView } from '../render/GhostView';
+import { NameTags } from '../render/NameTags';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { Renderer } from '../render/Renderer';
@@ -61,6 +64,7 @@ import { TouchControls } from '../ui/TouchControls';
 import { EventBus, type BoostEventSource } from './EventBus';
 import { Input } from './Input';
 import { StateMachine } from './StateMachine';
+import { applySettings } from './settingsApply';
 import { TimeFx } from './TimeFx';
 
 /** Debug tools (SPEC 9.6). noCourseOut: lil-gui「コースアウト無効」(SPEC 11.3). */
@@ -148,6 +152,14 @@ export interface OnlineHooks {
   resultShown(): void;
   /** TITLE → ONLINE_MENU (SPEC 16.2); absent while room races are not available. */
   openOnlineMenu?(): void;
+  /** v1.4 (SPEC 15.11): the online #1's ghost of course × mode (null: none, own, offline). Never rejects. */
+  topGhost?(course: CourseDef, mode: GameMode): Promise<TopGhostRun | null>;
+}
+
+/** The online #1's ghost raced in a solo run (SPEC 15.11). */
+export interface TopGhostRun {
+  name: string;
+  player: GhostPlayer;
 }
 
 /** How a room race is run (SPEC 16.4: everyone uses the host's values). */
@@ -211,6 +223,15 @@ export class Game {
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
   readonly ghostView = new GhostView();
+  /** v1.4 (SPEC 15.11): the online #1's ghost (gold) and its `👑 1ST name` tag. */
+  readonly topGhostView = new GhostView(GHOST.TOP_COLOR);
+  private readonly topTags: NameTags;
+  private topGhostOn = true;
+  private runTopGhost: TopGhostRun | null = null;
+  private topGhostSeq = 0;
+  private readonly topDraw: GhostSample = createGhostSample();
+  /** v1.4 (SPEC 7.1): suspends the sound in the background / while paused (null without Web Audio). */
+  readonly audioFocus: AudioFocus | null = null;
   readonly fx: FxLayer;
   /** Procedural sound (null without Web Audio). */
   readonly audio: GameAudio | null;
@@ -336,6 +357,7 @@ export class Game {
     if (opts.mode) this.mode = opts.mode;
     this.ghostAllowed = opts.ghost;
     this.showGhost = this.save.getSettings().showGhost;
+    this.topGhostOn = this.save.getSettings().topGhost;
     this.renderer = new Renderer(container, {
       maxPixelRatio: opts.mobile ? DISPLAY.PIXEL_RATIO_MAX_MOBILE : DISPLAY.PIXEL_RATIO_MAX,
     });
@@ -344,12 +366,20 @@ export class Game {
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
     this.renderer.scene.add(this.ghostView.root);
+    this.renderer.scene.add(this.topGhostView.root);
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
     this.renderer.overlay = this.fx.speedLines;
     this.cameraRig.subscribe(this.events);
     this.audio = GameAudio.tryCreate(this.events);
+    if (this.audio) {
+      // v1.4 (SPEC 7.1): tab switch / home screen / app switch → silent and suspended, in every state
+      const eng = this.audio.engine;
+      this.audioFocus = new AudioFocus({ silence: (on) => eng.setBackground(on), suspend: () => eng.suspend(), resume: () => eng.resume() });
+      bindAudioFocus(this.audioFocus);
+    }
     this.hud = new Hud(ui);
+    this.topTags = new NameTags(ui);
     // on-screen buttons go through Input, so the states see them exactly like R / Enter
     const press = (code: string) => this.input.pressVirtual(code);
     this.resultScreen = new ResultScreen(ui, {
@@ -653,16 +683,47 @@ export class Game {
     this.applySettings(this.save.getSettings());
   }
 
-  /** Apply the saved settings at once (SPEC 5.6, TASKS 4-9). */
+  /** Apply the saved settings at once (SPEC 5.6, TASKS 4-9; the route: core/settingsApply.ts). */
   applySettings(s: Settings): void {
-    this.audio?.engine.setVolume(s.volume);
-    this.cameraRig.shakeScale = s.shake;
-    this.cameraRig.fovFx = s.fovFx;
-    this.fx.speedLines.enabled = s.speedLines;
-    if (this.showGhost !== s.showGhost) {
-      this.showGhost = s.showGhost;
-      if (!s.showGhost) this.hideGhost();
-    }
+    const eng = this.audio?.engine;
+    applySettings(s, {
+      setVolume: eng ? (v) => eng.setVolume(v) : undefined,
+      camera: this.cameraRig,
+      speedLines: this.fx.speedLines,
+      setShowGhost: (on) => {
+        if (this.showGhost === on) return;
+        this.showGhost = on;
+        if (!on) this.hideGhost();
+      },
+      setTopGhost: (on) => {
+        if (this.topGhostOn === on) return;
+        this.topGhostOn = on;
+        this.refreshTopGhost();
+      },
+    });
+  }
+
+  /**
+   * (Re)load the online #1's ghost for the current course × mode (SPEC 15.11): solo runs only, setting on,
+   * online hooked up. A late answer for an older course / mode / run is dropped.
+   */
+  refreshTopGhost(): void {
+    const seq = ++this.topGhostSeq;
+    this.runTopGhost = null;
+    this.topGhostView.hide();
+    this.topTags.hide('top');
+    const hook = this.online?.topGhost;
+    if (!hook || !this.topGhostOn || !this.ghostAllowed || this.mpPlan || this.mpRace) return;
+    hook(this.course, this.mode)
+      .then((g) => {
+        if (seq === this.topGhostSeq) this.runTopGhost = g;
+      })
+      .catch(() => {});
+  }
+
+  /** The saved PB ghost (HDAG base64) of course × mode, for the #1 upload (SPEC 15.11). */
+  pbGhostData(course: CourseDef, mode: GameMode): string | null {
+    return this.save.getGhost(course.id, course.version, mode);
   }
 
   private hideGhost(): void {
@@ -701,6 +762,7 @@ export class Game {
     this.pbMs = this.runBest.bestMs;
     sim.timing.setReference(this.runBest.bestSplitsMs);
     this.runGhost = this.courseGhost();
+    this.refreshTopGhost();
     this.ghostRec.clear();
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
@@ -1193,6 +1255,7 @@ export class Game {
     this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
+    this.placeTopTag();
     this.mpRace?.frame(realDt);
     this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
     this.updateAudio();
@@ -1217,6 +1280,17 @@ export class Game {
     this.prev.lift = this.lift();
   }
 
+  /** `👑 1ST name` over the online #1's ghost (SPEC 15.11; after the camera moved). */
+  private placeTopTag(): void {
+    const top = this.runTopGhost;
+    if (!top || !this.topGhostView.visible) {
+      this.topTags.hide('top');
+      return;
+    }
+    const p = this.topGhostView.position;
+    this.topTags.show('top', p.x, p.y, p.z, this.renderer.camera, { rank: TOP_GHOST.TAG_PREFIX, name: top.name, color: GHOST.TOP_COLOR, waiting: false });
+  }
+
   /** G: ghost ON / OFF (saved setting, SPEC 5.5 / 9.4). */
   toggleGhost(): void {
     this.showGhost = !this.showGhost;
@@ -1225,11 +1299,16 @@ export class Game {
     if (!this.showGhost) this.hideGhost();
   }
 
-  /** Ghost car + live difference (PLAYING only, SPEC 5.5 / 9.2). */
+  /** Ghost car + live difference (PLAYING only, SPEC 5.5 / 9.2); v1.4 the online #1's ghost (SPEC 15.11). */
   private updateGhost(alpha: number, realDt: number): void {
     const g = this.runGhost;
     const sim = this.sim;
     const racing = this.fsm.current === 'playing' || this.fsm.underneath === 'playing';
+    const top = this.runTopGhost;
+    if (top && this.topGhostOn && this.ghostAllowed && racing && !this.mpRace) {
+      const s = top.player.sampleAt(lerp(sim.tPrev, sim.t, alpha), this.topDraw);
+      this.topGhostView.sync(s, sim.track, this.pose.x, this.pose.z, realDt);
+    } else this.topGhostView.hide();
     if (!g || !this.showGhost || !this.ghostAllowed || !racing || this.mpRace) {
       this.ghostView.hide();
       return;

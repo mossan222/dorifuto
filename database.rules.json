@@ -63,6 +63,33 @@
           }
         }
       },
+      "ghosts": {
+        "$board": {
+          "$mode": {
+            ".read": true,
+            ".write": "auth != null && ($mode === 'timeattack' || $mode === 'survival') && newData.child('uid').val() === auth.uid && root.child('v1/config/boards/' + $board + '/enabled').val() === true && root.child('v1/lb/' + $board + '/' + $mode + '/' + auth.uid + '/timeMs').val() === newData.child('timeMs').val() && (!data.exists() || newData.child('timeMs').val() < data.child('timeMs').val() || data.child('uid').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['uid', 'name', 'timeMs', 'at', 'data'])",
+            "uid": {
+              ".validate": "newData.isString()"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24"
+            },
+            "timeMs": {
+              ".validate": "newData.isNumber()"
+            },
+            "at": {
+              ".validate": "newData.val() === now"
+            },
+            "data": {
+              ".validate": "newData.isString() && newData.val().length >= 16 && newData.val().length <= 32000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      },
       "rooms": {
         "$code": {
           ".read": "auth != null",

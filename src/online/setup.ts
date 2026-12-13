@@ -2,7 +2,8 @@
 // connection (TITLE + ONLINE_PRELOAD_DELAY at an idle moment), the RESULT ONLINE line, the ranking overlay
 // (COURSE_SELECT 🏆 / L, RESULT L), the name dialog and the settings name row; room races (SPEC 16): the
 // ONLINE_MENU / LOBBY states, TITLE's ONLINE button and ?room=NNNN. Loaded by main.ts with a dynamic
-// import only when online is on, so an offline build carries none of this.
+// import only when online is on, so an offline build carries none of this. v1.4 (SPEC 15.11): the online
+// #1's ghost for solo runs (Game.refreshTopGhost → TopGhostService.fetch) and its upload after an own #1.
 import { ONLINE } from '../config/online';
 import type { Game } from '../core/Game';
 import { COURSES } from '../courses';
@@ -19,6 +20,7 @@ import { defaultName, NAME_ERROR_TEXT, nameCooldownLeft, normalizeName, saveName
 import { courseBoardKey } from './ranking/boardKey';
 import { rankFlagsFromParams, type RankFlags } from './ranking/eligibility';
 import { RankingService, type ResultOnlineView } from './ranking/Ranking';
+import { TopGhostService } from './ranking/topGhost';
 import { SERVER_TIMESTAMP } from './backend/Backend';
 import { createLobbyState } from '../states/LobbyState';
 import { createMpResultState } from '../states/MpResultState';
@@ -49,6 +51,7 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   const online = new OnlineService({ load, isNetworkOnline: () => navigator.onLine !== false, log });
   const store = new OnlineStore();
   const ranking = new RankingService(online, store, COURSES, VERSION_LABEL, log);
+  const topGhosts = new TopGhostService(online, store, log);
   const urlFlags = rankFlagsFromParams(opts.params);
   const flags = (): RankFlags => ({ ...urlFlags, tuningDirty: game.tuningDirty, debugTools: game.debugToolsUsed });
 
@@ -154,6 +157,12 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
       flags(),
       (v) => {
         showLine(v);
+        // v1.4 (SPEC 15.11): the own record is the #1 → offer the own PB ghost as the board's #1 ghost
+        if (v.kind === 'ranked' && v.rank === '1' && v.bestMs !== null) {
+          const board = courseBoardKey(course);
+          const meta = { courseId: course.id, courseVersion: course.version };
+          void topGhosts.offer(board, run.mode, v.bestMs, game.pbGhostData(course, run.mode), meta).then((r) => log(`top ghost offer: ${r}`));
+        }
         // the first ranked goal asks for the name once (SPEC 15.4)
         if (v.kind === 'noName' && !store.get().namePrompted && game.fsm.current === 'result') askName(false);
       },
@@ -198,7 +207,16 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   const roomParam = opts.params.get('room');
   let roomPending = roomParam !== null && isRoomCode(roomParam) ? roomParam : null;
 
-  game.online = { openRanking, resultShown, openOnlineMenu };
+  game.online = {
+    openRanking,
+    resultShown,
+    openOnlineMenu,
+    topGhost: async (course, mode) => {
+      const g = await topGhosts.fetch(courseBoardKey(course), mode, { courseId: course.id, courseVersion: course.version });
+      return g ? { name: g.name, player: g.player } : null;
+    },
+  };
+  game.refreshTopGhost(); // the run already on screen (?course=N starts before the online layer loads)
   game.courseSelect.setRanking((i) => openRanking(i, game.mode));
   game.resultScreen.setRanking(() => openRanking(game.courseIndex, game.result.mode));
   refreshName();

@@ -246,3 +246,25 @@ describe('gap judgement in RaceSim (SPEC 13.3)', () => {
     expect(hits[0]).toBeLessThan(LIP - GAP.GAP_WARN_AT[0] + 1);
   });
 });
+
+describe('v3 tight gaps (SPEC 13.10): full speed just clears, a mistake falls', () => {
+  // the course gaps (midtown 62 m / skyline 65 m) on the straight test course, coasting from the lip
+  for (const [gap, vFull] of [
+    [62, 47],
+    [65, 48.9],
+  ] as const) {
+    it(`${gap} m: ${vFull} m/s lands only 3 … 12 m past the far edge; 5 m/s less falls into the gap`, () => {
+      const ok = gapSim(gap);
+      place(ok, LIP - 1, 0, 0, vFull);
+      const r = flyThrough(ok);
+      expect(r.events).toEqual(['takeoff', 'clear']);
+      expect(r.clear).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+      expect(r.clear).toBeLessThanOrEqual(GAP.GAP_BOT_MARGIN_MAX);
+      const slow = gapSim(gap, `gap-${gap}-slow`);
+      place(slow, LIP - 1, 0, 0, vFull - 5);
+      flyThrough(slow);
+      expect(slow.run.outcome).toBe('courseOut');
+      expect(slow.courseOutKind).toBe('gap');
+    });
+  }
+});

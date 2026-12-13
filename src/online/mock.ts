@@ -1,12 +1,18 @@
 // ?online=mock (SPEC 15.2 / 16.13): a MemoryBackend with the ranking rules, the board config and some
 // made-up records, so the ranking UI works without Firebase; the room / index rules (ONLINE_RULES); the virtual server's latency / jitter / loss
 // / clock error of SPEC 16.13 (room races, the bots share its database). Data lives in this tab only.
+// v1.4 (SPEC 15.11): each board × mode also gets the #1's ghost — a synthetic run along the lane centre
+// line at the constant speed that ends at the #1 time — so the 👑 1ST ghost and its name tag show.
+import { TOP_GHOST } from '../config/online';
 import type { CourseDef } from '../courses/CourseTypes';
 import { GAME_MODES } from '../gameplay/GameMode';
+import { GhostPlayer } from '../gameplay/Ghost';
+import { createTrackPoint, Track } from '../physics/track/Track';
 import { MemoryBackend } from './backend/MemoryBackend';
 import { ONLINE_RULES } from './backend/roomRules';
 import { mockNetOptions } from './mp/MockBots';
-import { boardConfigs } from './ranking/boardKey';
+import { boardConfigs, courseBoardKey, measuredDistance } from './ranking/boardKey';
+import { encodeTopGhost } from './ranking/topGhost';
 
 const MOCK_NAMES = ['KAZE', 'drift_king', 'ハチロク', 'NightRunner', '湾岸ミッドナイト', 'R-Spec', 'yuki', 'Turbo☆', 'SLIDE', 'ghost_rider', 'AE86', '首都高'];
 const MOCK_ENTRIES = 24;
@@ -18,6 +24,34 @@ function lcg(seed: number): () => number {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
   };
+}
+
+/** A ghost that drives the course at constant speed and reaches the goal after `timeMs` (null if too big). */
+export function mockTopGhostData(course: CourseDef, timeMs: number, track: Track = Track.fromSource(course)): string | null {
+  const rate = TOP_GHOST.RATE;
+  const dur = timeMs / 1000;
+  const n = Math.ceil(dur * rate) + 1;
+  const v = measuredDistance(course) / dur;
+  const cols = {
+    x: new Float32Array(n),
+    y: new Float32Array(n),
+    z: new Float32Array(n),
+    heading: new Float32Array(n),
+    sU: new Float32Array(n),
+    flags: new Uint8Array(n),
+  };
+  const p = createTrackPoint();
+  for (let k = 0; k < n; k++) {
+    const sU = course.startS + v * Math.min(dur, k / rate);
+    track.sampleAt(track.wrapS(sU), p);
+    cols.x[k] = p.x;
+    cols.y[k] = p.y;
+    cols.z[k] = p.z;
+    cols.heading[k] = p.psi;
+    cols.sU[k] = sU;
+  }
+  const g = GhostPlayer.fromArrays({ courseId: course.id, courseVersion: course.version }, rate, cols);
+  return g ? encodeTopGhost(g) : null;
 }
 
 export function createMockBackend(courses: readonly CourseDef[]): MemoryBackend {
@@ -48,6 +82,21 @@ export function createMockBackend(courses: readonly CourseDef[]): MemoryBackend 
       lb[key][mode] = entries;
     }
   }
-  b.db.root = { v1: { config: { boards }, lb } };
+  // the #1 ghost of every board × mode (SPEC 15.11)
+  const ghosts: Record<string, Record<string, unknown>> = {};
+  for (const c of courses) {
+    const key = courseBoardKey(c);
+    if (!lb[key]) continue;
+    const track = Track.fromSource(c);
+    ghosts[key] = {};
+    for (const mode of GAME_MODES) {
+      const top = Object.entries(lb[key][mode]).sort(([, a], [, b]) => (a as { timeMs: number }).timeMs - (b as { timeMs: number }).timeMs)[0];
+      if (!top) continue;
+      const [uid, e] = top as [string, { name: string; timeMs: number; at: number }];
+      const data = mockTopGhostData(c, e.timeMs, track);
+      if (data) ghosts[key][mode] = { uid, name: e.name, timeMs: e.timeMs, at: e.at, data };
+    }
+  }
+  b.db.root = { v1: { config: { boards }, lb, ghosts } };
   return b;
 }

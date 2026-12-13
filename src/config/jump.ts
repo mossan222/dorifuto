@@ -36,9 +36,9 @@ export const GAP = {
   GAP_ANGLE: 14, // deg
   GAP_DROP: 2.0, // m: the far deck sits this much lower
   GAP_MIN: 25, // m (SPEC 2.8-10 (a))
-  GAP_MAX: 60, // m
-  GAP_DESIGN_SPEED: 44, // m/s: must clear gap + GAP_LAND_MARGIN at this take-off speed
-  GAP_LAND_MARGIN: 10, // m
+  GAP_MAX: 70, // m
+  GAP_DESIGN_SPEED: 47, // m/s: full-throttle cruise; must clear gap + GAP_LAND_MARGIN at this take-off speed (13.10: tight)
+  GAP_LAND_MARGIN: 5, // m
   GAP_LAND_FLAT: 120, // m of lowered landing deck from the far edge (then back to 0 at JUMP_DROP_RECOVER_GRADE)
   GAP_CLEAR_AFTER: 150, // m after the lip that stay straight (SPEC 2.8-10 (b))
   GAP_EDGE_CATCH: 0.6, // m below the far deck still caught at the edge
@@ -54,7 +54,8 @@ export const GAP = {
   GAP_CAM_FOV: 5, // deg
   GAP_CAM_IN: 0.3, // s to blend in at the take-off
   GAP_CAM_OUT: 0.4, // s to blend back after the landing
-  GAP_BOT_MARGIN: 10, // m landing margin the bot must keep (SPEC 13.6)
+  GAP_BOT_MARGIN: 3, // m landing margin the bot must keep (SPEC 13.6 / 13.10)
+  GAP_BOT_MARGIN_MAX: 12, // m: 13.10 — the bot's margin stays below this (the gap is tight, not easy)
   GAP_SPEED_ROUND: 5, // km/h: vRec / vMin are shown rounded up to this
 };
 
@@ -63,8 +64,6 @@ export const JUMP_VIEW = {
   PITCH_RATE: 6, // 1/s body pitch follow in the air (and back to 0 after landing)
   LAND_SINK: 0.14, // m body sink at landSev 1
   LAND_SINK_TIME: 0.15, // s
-  LAND_SPARKS_BASE: 20, // particles per landing (+ LAND_SPARKS_SEV·landSev)
-  LAND_SPARKS_SEV: 40,
   CAM_FOV: 3, // deg added to the FOV while airborne
   PAINT_AT: [200, 100], // m before the lip: JUMP road paint + overhead sign
   SIGN_HEIGHT: 6.2, // m: sign panel centre above the road

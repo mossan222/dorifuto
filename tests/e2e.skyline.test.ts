@@ -1,8 +1,9 @@
 // E2E skyline (SPEC 8.4 v3, TASKS 4-5 / 5-14 / 5-15): the bot drives the four-lane junction course — JCT
 // hairpin, the 360° loop over its own approach, two merges — on an empty deck and through traffic.
 // v1.1: the chicane hazard is passed in the lanes, no damage, and the bosozoku 'on' runs finish (overtaking
-// an early trio). v2 (SPEC 13.8 / 13.6, TASKS 6-8): the 50 m road gap after G6 is cleared straight with
-// ≥ GAP_BOT_MARGIN to spare on every seed.
+// an early trio). v2 (SPEC 13.8 / 13.6, TASKS 6-8): the road gap after G6 is cleared straight with
+// ≥ GAP_BOT_MARGIN to spare on every seed. v3 (SPEC 13.10): 65 m gap, goal 2790 — the bot keeps only
+// GAP_BOT_MARGIN … GAP_BOT_MARGIN_MAX.
 import { describe, expect, it } from 'vitest';
 import { AP_CRUISE_FINISH } from '../src/config/autopilot';
 import { GAP, JUMP } from '../src/config/jump';
@@ -84,15 +85,15 @@ describe('E2E skyline bot (TASKS 4-5)', () => {
   }, 60000);
 });
 
-describe('E2E skyline v2: hazard, road gap, bosozoku (TASKS 5-14 / 5-15 / 6-8)', () => {
-  it('the course data (SPEC 13.8): version 2, a 50 m gap at s 2700 (ramp 65 m after G6, goal 35 m past the far edge)', () => {
-    expect(skyline.version).toBe(2);
-    expect(skyline.jumps).toEqual([{ s: 2700, kind: 'gap', gap: 50 }]);
+describe('E2E skyline v3: hazard, road gap, bosozoku (TASKS 5-14 / 5-15 / 6-8)', () => {
+  it('the course data (SPEC 13.8 / 13.10): version 3, a 65 m gap at s 2700 (ramp 65 m after G6, goal 25 m past the far edge)', () => {
+    expect(skyline.version).toBe(3);
+    expect(skyline.jumps).toEqual([{ s: 2700, kind: 'gap', gap: 65 }]);
     expect(skyline.hazards).toEqual([{ sStart: 2250, sEnd: 2330, side: 'right' }]);
     expect(skyline.bosozoku).toEqual({ sRange: [600, 2400] });
     const g6 = skyline.gates[skyline.gates.length - 1];
     expect(2700 - GAP.GAP_RAMP_LENGTH - g6.s).toBe(65);
-    expect(skyline.goalS! - (2700 + 50)).toBe(35);
+    expect(skyline.goalS! - (2700 + 65)).toBe(25);
   });
 
   it('the bot clears the gap straight, lands clean ≥ GAP_BOT_MARGIN past the far edge and before the goal', () => {
@@ -112,13 +113,14 @@ describe('E2E skyline v2: hazard, road gap, bosozoku (TASKS 5-14 / 5-15 / 6-8)',
     expect(sim.run.cleanLandings).toBe(1);
     expect(maxH).toBeGreaterThan(JUMP.PARAPET_CLEAR);
     expect(r.margins[0]).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+    expect(r.margins[0]).toBeLessThanOrEqual(GAP.GAP_BOT_MARGIN_MAX); // 13.10: tight
     expect(r.takeoffTauDeg[0]).toBeLessThanOrEqual(1);
-    expect(landS).toBeGreaterThan(2750 + GAP.GAP_BOT_MARGIN);
+    expect(landS).toBeGreaterThan(2765 + GAP.GAP_BOT_MARGIN);
     expect(landS).toBeLessThan(skyline.goalS!); // at the bot's ≈ 48 m/s it lands before the goal line
     expect(minDHazard).toBeGreaterThan(3); // never in the outermost (right) lane there
   });
 
-  it('SPEC 13.6: default + 10 seeds × bosozoku off / on — goal, no damage, landing margin ≥ 10 m, take-off |τ| ≤ 1°', () => {
+  it('SPEC 13.6 / 13.10: default + 10 seeds × bosozoku off / on — goal, no damage, landing margin 3 … 12 m, take-off |τ| ≤ 1°', () => {
     const runs: [string, RaceSimOptions][] = [['default', {}]];
     for (let seed = 1; seed <= 10; seed++) {
       runs.push([`seed ${seed} off`, { trafficSeed: seed }]);
@@ -127,8 +129,8 @@ describe('E2E skyline v2: hazard, road gap, bosozoku (TASKS 5-14 / 5-15 / 6-8)',
     for (const [name, opts] of runs) {
       const sim = new RaceSim(skyline, undefined, opts);
       const r = runGapBot(sim, 110, () => {
-        // no active traffic inside the closed window 2500–2900 (SPEC 13.5)
-        for (const c of sim.traffic.cars) if (c.active) expect(c.s < 2500 || c.s > 2900, name).toBe(true);
+        // no active traffic inside the closed window 2500–2915 (SPEC 13.5)
+        for (const c of sim.traffic.cars) if (c.active) expect(c.s < 2500 || c.s > 2915, name).toBe(true);
       });
       expect(sim.run.outcome, name).toBe('goal');
       expect(sim.run.damageTaken, name).toBe(0);
@@ -136,6 +138,7 @@ describe('E2E skyline v2: hazard, road gap, bosozoku (TASKS 5-14 / 5-15 / 6-8)',
       expect(sim.run.gapClears, name).toBe(1);
       expect(r.margins.length, name).toBe(1);
       expect(Math.min(...r.margins), `${name} (v ${r.takeoffV[0]?.toFixed(1)})`).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+      expect(Math.max(...r.margins), `${name} (v ${r.takeoffV[0]?.toFixed(1)})`).toBeLessThanOrEqual(GAP.GAP_BOT_MARGIN_MAX);
       expect(Math.max(...r.takeoffTauDeg), name).toBeLessThanOrEqual(1);
     }
   }, 180000);

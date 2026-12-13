@@ -1,8 +1,9 @@
 // E2E midtown (SPEC 8.3 v2, TASKS 4-4 / 5-14 / 5-15): the bot laps the two-hairpin loop. The goal is one
 // lap from startS (sU crosses L), traffic circulates across s = L, and the run is clean (no wall contact).
 // v1.1: the S-bend hazard is passed in the lanes, no damage / course-out, and the bosozoku 'on' runs finish
-// too. v2 (SPEC 13.8 / 13.6, TASKS 6-8): the 40 m road gap on the 2nd-half straight is cleared straight
-// with ≥ GAP_BOT_MARGIN to spare on every seed, and the untimed run-out cruise laps over it without a respawn.
+// too. v2 (SPEC 13.8 / 13.6, TASKS 6-8): the road gap on the 2nd-half straight is cleared straight with
+// ≥ GAP_BOT_MARGIN to spare on every seed, and the untimed run-out cruise laps over it without a respawn.
+// v3 (SPEC 13.10): the gap is 62 m — the bot keeps only GAP_BOT_MARGIN … GAP_BOT_MARGIN_MAX, 5 m/s less falls.
 import { describe, expect, it } from 'vitest';
 import { AP_CRUISE_FINISH } from '../src/config/autopilot';
 import { GAP } from '../src/config/jump';
@@ -63,9 +64,9 @@ describe('E2E midtown bot (TASKS 4-4)', () => {
       sim.tw += FIXED_DT;
       sim.traffic.step(sim.tw, FIXED_DT);
       sim.traffic.cars.forEach((c, k) => {
-        // v2 (SPEC 13.5): inactive inside the closed window lip − 200 … gapEnd + 150 = 740 … 1130
-        if (c.s < 739 || c.s > 1131) expect(c.active).toBe(true);
-        else if (c.s > 741 && c.s < 1129) expect(c.active).toBe(false);
+        // v3 (SPEC 13.5 / 13.10): inactive inside the closed window lip − 200 … gapEnd + 150 = 740 … 1152
+        if (c.s < 739 || c.s > 1153) expect(c.active).toBe(true);
+        else if (c.s > 741 && c.s < 1151) expect(c.active).toBe(false);
         expect(c.s).toBeGreaterThanOrEqual(0);
         expect(c.s).toBeLessThan(L);
         if (c.s < prev[k] - L / 2) crossings++;
@@ -90,11 +91,11 @@ describe('E2E midtown bot (TASKS 4-4)', () => {
   }, 60000);
 });
 
-describe('E2E midtown v2: road gap, hazard, bosozoku (TASKS 5-14 / 5-15 / 6-8)', () => {
-  it('the course data (SPEC 13.8): version 2, L 1862.8, a 40 m gap at s 940, CP / gates shifted +50, bosozoku clear of the window', () => {
-    expect(midtown.version).toBe(2);
+describe('E2E midtown v3: road gap, hazard, bosozoku (TASKS 5-14 / 5-15 / 6-8)', () => {
+  it('the course data (SPEC 13.8 / 13.10): version 3, L 1862.8, a 62 m gap at s 940, CP / gates shifted +50, bosozoku clear of the window', () => {
+    expect(midtown.version).toBe(3);
     expect(new RaceSim(midtown, undefined, { traffic: false }).track.length).toBeCloseTo(1862.8, 0);
-    expect(midtown.jumps).toEqual([{ s: 940, kind: 'gap', gap: 40 }]);
+    expect(midtown.jumps).toEqual([{ s: 940, kind: 'gap', gap: 62 }]);
     expect(midtown.checkpoints).toEqual([600, 1250]);
     expect(midtown.gates.map((g) => g.s)).toEqual([300, 590, 1232, 1520]);
     expect(midtown.hazards).toEqual([{ sStart: 760, sEnd: 840, side: 'left' }]);
@@ -115,12 +116,13 @@ describe('E2E midtown v2: road gap, hazard, bosozoku (TASKS 5-14 / 5-15 / 6-8)',
     expect(sim.run.gapClears).toBe(1);
     expect(sim.run.cleanLandings).toBe(1);
     expect(r.margins[0]).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+    expect(r.margins[0]).toBeLessThanOrEqual(GAP.GAP_BOT_MARGIN_MAX); // 13.10: tight
     expect(r.takeoffTauDeg[0]).toBeLessThanOrEqual(1);
     expect(sim.run.maxAirTime).toBeGreaterThan(1.2);
     expect(minDHazard).toBeGreaterThan(3); // never in the outermost (left) lane there
   });
 
-  it('SPEC 13.6: default + 10 seeds × bosozoku off / on — goal, no damage, landing margin ≥ 10 m, take-off |τ| ≤ 1°', () => {
+  it('SPEC 13.6 / 13.10: default + 10 seeds × bosozoku off / on — goal, no damage, landing margin 3 … 12 m, take-off |τ| ≤ 1°', () => {
     const runs: [string, RaceSimOptions][] = [['default', {}]];
     for (let seed = 1; seed <= 10; seed++) {
       runs.push([`seed ${seed} off`, { trafficSeed: seed }]);
@@ -138,6 +140,7 @@ describe('E2E midtown v2: road gap, hazard, bosozoku (TASKS 5-14 / 5-15 / 6-8)',
       expect(sim.run.gapClears, name).toBe(1);
       expect(r.margins.length, name).toBe(1);
       expect(Math.min(...r.margins), `${name} (v ${r.takeoffV[0]?.toFixed(1)})`).toBeGreaterThanOrEqual(GAP.GAP_BOT_MARGIN);
+      expect(Math.max(...r.margins), `${name} (v ${r.takeoffV[0]?.toFixed(1)})`).toBeLessThanOrEqual(GAP.GAP_BOT_MARGIN_MAX);
       expect(Math.max(...r.takeoffTauDeg), name).toBeLessThanOrEqual(1);
     }
   }, 120000);

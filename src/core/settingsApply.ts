@@ -1,0 +1,27 @@
+// Apply the saved settings (SPEC 5.6, TASKS 4-9) to what they drive. Kept apart from Game so the whole
+// route — saved value → camera / speed lines / sound / ghosts — is testable without WebGL or the DOM
+// (tests/settings.test.ts). Every field is applied on every call (idempotent), so a change in the
+// settings menu, the G key or the load at boot all go through the same path.
+import type { Settings } from '../save/SaveStore';
+
+export interface SettingsTargets {
+  /** Master volume 0..1 (AudioEngine.setVolume; absent when Web Audio is unavailable). */
+  setVolume?(v: number): void;
+  /** CameraRig: shake amount 0..1 and the FOV / camera-pull effects. */
+  camera: { shakeScale: number; fovFx: boolean };
+  /** SpeedLines overlay on / off. */
+  speedLines: { enabled: boolean };
+  /** PB ghost on / off. */
+  setShowGhost(on: boolean): void;
+  /** Online #1 ghost on / off (SPEC 15.11). */
+  setTopGhost(on: boolean): void;
+}
+
+export function applySettings(s: Settings, t: SettingsTargets): void {
+  t.setVolume?.(s.volume);
+  t.camera.shakeScale = s.shake;
+  t.camera.fovFx = s.fovFx;
+  t.speedLines.enabled = s.speedLines;
+  t.setShowGhost(s.showGhost);
+  t.setTopGhost(s.topGhost);
+}

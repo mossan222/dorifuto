@@ -80,8 +80,11 @@ export class FxLayer {
       this.crashPending = true;
     });
     bus.on('land', (e) => {
-      this.wreck.land(e.sev);
+      this.wreck.land(e.sev, e.clean);
       if (e.clean) this.driftSparks.levelUp(1); // blue ring at the wheels
+    });
+    bus.on('gap', (e) => {
+      if (e.phase === 'clear') this.wreck.gapLand(); // 13.10: the biggest landing burst
     });
     bus.on('retry', () => this.reset());
   }

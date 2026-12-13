@@ -63,6 +63,8 @@ export class AudioEngine {
   readonly gate = new SfxGate();
   private volume = 1;
   private muted = false;
+  /** v1.4: the page is in the background (AudioFocus): master cut at once. */
+  private background = false;
 
   constructor() {
     const Ctor: typeof AudioContext =
@@ -129,7 +131,28 @@ export class AudioEngine {
   }
 
   private applyGain(): void {
-    this.master.gain.setTargetAtTime(this.muted ? 0 : AUDIO.MASTER_VOLUME * this.volume, this.now, AUDIO.PARAM_TAU);
+    const off = this.muted || this.background;
+    this.master.gain.setTargetAtTime(off ? 0 : AUDIO.MASTER_VOLUME * this.volume, this.now, AUDIO.PARAM_TAU);
+  }
+
+  /** v1.4 background (SPEC 7.1, AudioFocus): master to 0 at once (no fade), or back to the volume. */
+  setBackground(on: boolean): void {
+    if (on === this.background) return;
+    this.background = on;
+    const g = this.master.gain;
+    g.cancelScheduledValues(this.now);
+    if (on) g.setValueAtTime(0, this.now);
+    else this.applyGain();
+  }
+
+  /** Stop the audio clock (background / pause): nothing sounds, loops resume where they were. */
+  suspend(): void {
+    if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+  }
+
+  /** Restart the audio clock (may be refused without a user gesture: retried on the next one). */
+  resume(): void {
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
   }
 
   /** FINISH slow-mo: master lowpass while timeScale < 1. */

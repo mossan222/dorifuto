@@ -3,8 +3,7 @@
 // (SPEC 11.3): the breach burst (80 sparks + 8 parapet pieces) and CourseOutFall, the visual fall of the
 // car off the deck. One InstancedMesh for the debris, game time, cleared on retry.
 import * as THREE from 'three';
-import { CONTACT_SPARKS, WRECK_FX } from '../../config/fx';
-import { JUMP_VIEW } from '../../config/jump';
+import { CONTACT_SPARKS, LAND_SPARKS, WRECK_FX } from '../../config/fx';
 import { TUNING } from '../../config/tuning';
 import type { RenderPose } from '../CarView';
 import type { Particles } from './Particles';
@@ -13,6 +12,20 @@ const C0 = new THREE.Color(CONTACT_SPARKS.COLOR_START);
 const C1 = new THREE.Color(CONTACT_SPARKS.COLOR_END);
 const DARK = new THREE.Color(WRECK_FX.DEBRIS_COLOR);
 const GREY = new THREE.Color(WRECK_FX.BREACH_DEBRIS_COLOR);
+// landing sparks (13.10): over-bright colours (additive, not tone-mapped)
+const L0 = new THREE.Color(LAND_SPARKS.COLOR_START).multiplyScalar(LAND_SPARKS.BRIGHT);
+const L1 = new THREE.Color(LAND_SPARKS.COLOR_END).multiplyScalar(LAND_SPARKS.BRIGHT);
+const LG = new THREE.Color(LAND_SPARKS.GAP_COLOR).multiplyScalar(LAND_SPARKS.BRIGHT);
+
+/** Kind of landing for the spark amount (13.10). */
+export type LandKind = 'plain' | 'nice' | 'gap';
+
+/** Sparks of one landing: wheel sparks (BASE + SEV·sev) plus the NICE / gap ring burst. */
+export function landSparkCount(sev: number, kind: LandKind, c = LAND_SPARKS): { wheels: number; burst: number } {
+  const wheels = Math.round(c.BASE + c.SEV * Math.max(0, Math.min(1, sev)));
+  const burst = kind === 'gap' ? c.GAP_BURST : kind === 'nice' ? c.NICE_BURST : 0;
+  return { wheels, burst };
+}
 const rand = (a: number, b: number) => a + (b - a) * Math.random();
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
@@ -37,6 +50,7 @@ export class WreckFx {
   /** Pending burst (x, y, z, vx, vz, breach 0/1) for the next update. */
   private pending: number[] | null = null;
   private pendingLand = -1;
+  private pendingKind: LandKind = 'plain';
 
   constructor(private particles: Particles) {
     const geo = new THREE.BoxGeometry(1, 0.5, 1);
@@ -59,16 +73,57 @@ export class WreckFx {
     this.pending = [x, y, z, vx, vz, 1];
   }
 
-  /** Landing with severity 0..1: sparks from the four wheels on the next update. */
-  land(sev: number): void {
+  /** Landing with severity 0..1: sparks from the four wheels on the next update (clean: NICE LANDING burst). */
+  land(sev: number, clean = false): void {
     this.pendingLand = sev;
+    if (clean && this.pendingKind === 'plain') this.pendingKind = 'nice';
+  }
+
+  /** The landing of this step cleared a gap (13.10): the biggest burst. */
+  gapLand(): void {
+    this.pendingKind = 'gap';
+    if (this.pendingLand < 0) this.pendingLand = 0.5;
   }
 
   reset(): void {
     this.pending = null;
     this.pendingLand = -1;
+    this.pendingKind = 'plain';
     this.age = -1;
     this.mesh.visible = false;
+  }
+
+  /** Landing sparks (13.10): bright, thick sparks from the four wheels, plus a radial ring burst (NICE / gap). */
+  private landBurst(pose: RenderPose, vx: number, vz: number, sev: number, kind: LandKind): void {
+    const L = LAND_SPARKS;
+    const { wheels, burst } = landSparkCount(sev, kind);
+    const per = Math.ceil(wheels / 4);
+    const sin = Math.sin(pose.heading);
+    const cos = Math.cos(pose.heading);
+    const hx = TUNING.CAR_WIDTH / 2 - 0.15;
+    const hz = TUNING.WHEELBASE / 2;
+    const y = pose.y + 0.05;
+    for (let w = 0; w < 4; w++) {
+      const lx = WHEEL_X[w] * hx;
+      const lz = WHEEL_Z[w] * hz;
+      const px = pose.x + lx * cos + lz * sin;
+      const pz = pose.z - lx * sin + lz * cos;
+      for (let i = 0; i < per; i++) {
+        const a = rand(0, Math.PI * 2);
+        const sp = rand(0.3, 1) * L.SPEED;
+        this.particles.emit(px, y, pz, vx * L.CAR_VEL + Math.cos(a) * sp, rand(L.UP_MIN, L.UP_MAX), vz * L.CAR_VEL + Math.sin(a) * sp, rand(L.LIFE_MIN, L.LIFE_MAX), CONTACT_SPARKS.GRAVITY, L0, L1, L.WIDTH, L.LENGTH);
+      }
+    }
+    if (burst === 0) return;
+    const gap = kind === 'gap';
+    const speed = gap ? L.GAP_SPEED : L.NICE_SPEED;
+    const up = gap ? L.GAP_UP_MAX : L.NICE_UP_MAX;
+    for (let i = 0; i < burst; i++) {
+      const a = (i / burst) * Math.PI * 2 + rand(-0.05, 0.05);
+      const sp = rand(0.55, 1) * speed;
+      const c0 = gap && i % 2 === 0 ? LG : L0;
+      this.particles.emit(pose.x, y, pose.z, vx * L.CAR_VEL + Math.cos(a) * sp, rand(L.UP_MIN, up), vz * L.CAR_VEL + Math.sin(a) * sp, rand(L.BURST_LIFE_MIN, L.BURST_LIFE_MAX), CONTACT_SPARKS.GRAVITY, c0, L1, L.WIDTH, L.LENGTH);
+    }
   }
 
   update(pose: RenderPose, vx: number, vz: number, dt: number): void {
@@ -106,21 +161,9 @@ export class WreckFx {
       this.age = 0;
     }
     if (this.pendingLand >= 0) {
-      const n = Math.round((JUMP_VIEW.LAND_SPARKS_BASE + JUMP_VIEW.LAND_SPARKS_SEV * this.pendingLand) / 4);
+      this.landBurst(pose, vx, vz, this.pendingLand, this.pendingKind);
       this.pendingLand = -1;
-      const sin = Math.sin(pose.heading);
-      const cos = Math.cos(pose.heading);
-      const hx = TUNING.CAR_WIDTH / 2 - 0.15;
-      const hz = TUNING.WHEELBASE / 2;
-      for (let w = 0; w < 4; w++) {
-        const lx = WHEEL_X[w] * hx;
-        const lz = WHEEL_Z[w] * hz;
-        const px = pose.x + lx * cos + lz * sin;
-        const pz = pose.z - lx * sin + lz * cos;
-        for (let i = 0; i < n; i++) {
-          this.particles.emit(px, pose.y + 0.05, pz, vx * 0.6 + rand(-3, 3), rand(1, 3.5), vz * 0.6 + rand(-3, 3), rand(0.18, 0.4), CONTACT_SPARKS.GRAVITY, C0, C1);
-        }
-      }
+      this.pendingKind = 'plain';
     }
     if (this.age < 0) return;
     this.age += dt;

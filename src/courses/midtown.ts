@@ -13,12 +13,12 @@ const HALF: PathSeg[] = [
   { kind: 'straight', length: 70 }, // exit → gate on the inside lane
   { kind: 'arc', radius: 90, angle: -60 }, // S-bend (left) …
   { kind: 'arc', radius: 90, angle: 60, rise: -5 }, // … (right), downhill
-  { kind: 'straight', length: 90 }, // + next half's 160 m = 250 m straight (2nd: ramp 900–940 → 40 m gap)
+  { kind: 'straight', length: 90 }, // + next half's 160 m = 250 m straight (2nd: ramp 900–940 → 62 m gap)
 ];
 
 export const midtown: CourseDef = {
   id: 'midtown',
-  version: 2, // v2 (SPEC 13.8): #9 40 → 90 m, road gap; old PBs / ghosts are dropped
+  version: 3, // v2 (SPEC 13.8): #9 40 → 90 m, road gap; v3 (13.10): gap 40 → 62 m; old PBs / ghosts are dropped
   name: 'MIDTOWN LOOP',
   subtitle: 'ミッドタウン・ループ',
   difficulty: 2,
@@ -35,9 +35,9 @@ export const midtown: CourseDef = {
     { s: 1232, lane: 0 }, // 2nd chicane exit, slow lane
     { s: 1520, lane: 2 }, // hairpin 2 exit, inside
   ],
-  jumps: [{ s: 940, kind: 'gap', gap: 40 }], // 2nd-half S/F straight: ramp 900–940, gap 940–980, clear by 1090
+  jumps: [{ s: 940, kind: 'gap', gap: 62 }], // 2nd-half S/F straight: ramp 900–940, gap 940–1002, clear by 1090
   hazards: [{ sStart: 760, sEnd: 840, side: 'left' }], // 1st-half S-bend, outside of the right curve (works)
-  bosozoku: { sRange: [150, 700] }, // clear of the closed window 740–1130 (SPEC 13.5)
+  bosozoku: { sRange: [150, 700] }, // clear of the closed window 740–1152 (SPEC 13.5)
   traffic: {
     seed: 202,
     laneChangeProb: 0.2,

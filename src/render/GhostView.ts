@@ -22,15 +22,16 @@ export class GhostView {
   private opacity = -1;
   private time = 0;
 
-  constructor() {
+  /** @param color ghost tint (the PB ghost: GHOST.COLOR; the online #1: GHOST.TOP_COLOR, SPEC 15.11) */
+  constructor(color: string = GHOST.COLOR) {
     this.model = createCarModel({
       length: TUNING.CAR_LENGTH,
       width: TUNING.CAR_WIDTH,
       wheelbase: TUNING.WHEELBASE,
-      paint: GHOST.COLOR,
+      paint: color,
       castShadow: false,
     });
-    const tint = new THREE.Color(GHOST.COLOR);
+    const tint = new THREE.Color(color);
     const seen = new Set<THREE.Material>();
     this.model.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -79,6 +80,15 @@ export class GhostView {
 
   hide(): void {
     this.root.visible = false;
+  }
+
+  get visible(): boolean {
+    return this.root.visible;
+  }
+
+  /** World position of the ghost (name tag anchor). */
+  get position(): THREE.Vector3 {
+    return this.root.position;
   }
 
   /**

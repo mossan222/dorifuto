@@ -8,6 +8,7 @@ export const PausedState: State<Game, StateName> = {
   enter(g) {
     g.timeFx.paused = true;
     g.audio?.engine.setMuted(true);
+    g.audioFocus?.setPaused(true); // v1.4: suspended while paused (SPEC 7.1)
     g.input.releaseTouch();
     g.pauseMenu.show();
   },
@@ -19,6 +20,7 @@ export const PausedState: State<Game, StateName> = {
   },
   exit(g) {
     g.timeFx.paused = false;
+    g.audioFocus?.setPaused(false);
     g.audio?.engine.setMuted(false);
     g.pauseMenu.hide();
   },

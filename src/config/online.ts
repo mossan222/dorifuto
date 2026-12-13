@@ -28,6 +28,24 @@ export const RANK = {
   RANK_SPINNER_DELAY: 300,
 };
 
+/** v1.4 online #1 ghost (SPEC 15.11): `/v1/ghosts/<board>/<mode>`, compact delta format. */
+export const TOP_GHOST = {
+  /** Samples per second of the stored ghost (resampled from the 30 Hz PB ghost). */
+  RATE: 15,
+  /** Quantum of x / y / z / sU deltas (m) and of θ deltas (rad). */
+  POS_Q: 0.01,
+  ANGLE_Q: 0.0001,
+  /** Max base64 length of `data` (database.rules.json): ≈ 2900 samples ≈ 190 s at RATE. */
+  MAX_CHARS: 32000,
+  /** Per board × mode memory cache (a miss / failure is re-read after FAIL_TTL). */
+  CACHE_TTL: 120_000,
+  FAIL_TTL: 15_000,
+  /** The uploaded ghost must end within this of the ranked time (s). */
+  TIME_TOLERANCE: 0.15,
+  /** Name tag over the ghost. */
+  TAG_PREFIX: '👑 1ST',
+};
+
 export const NAME = {
   /** Code points (SPEC 15.4). */
   NAME_MIN: 1,

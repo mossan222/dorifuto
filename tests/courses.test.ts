@@ -160,7 +160,8 @@ describe('rule violations fire (TASKS 5-1)', () => {
   it('10 (v1.3 gap): too long / too short, on a curve, fenced, CP / gate at the gap, CP on the lowered deck, window vs bosozoku', () => {
     const gap = (o: Partial<JumpDef> = {}): JumpDef[] => [{ s: 2360, kind: 'gap', gap: 40, ...o }];
     expect(validateCourse({ ...base, jumps: gap() })).toEqual([]); // bayside's final straight: valid
-    fires({ ...base, jumps: gap({ gap: 58 }) }, '10a'); // > flight(44 m/s) − 10 ≈ 53.8
+    fires({ ...base, jumps: gap({ gap: 72 }) }, '10a'); // > GAP_MAX 70 (13.10)
+    expect(validateCourse({ ...base, jumps: gap({ gap: 65 }) })).toEqual([]); // 13.10: up to min(70, flight(47 m/s) − 5)
     fires({ ...base, jumps: gap({ gap: 20 }) }, '10a');
     fires({ ...base, jumps: gap({ s: 1250 }) }, '10b'); // inside the 135° right
     fires({ ...base, jumps: gap({ fence: true }) }, '10c');

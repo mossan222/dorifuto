@@ -1,13 +1,14 @@
-// Settings (SPEC 5.6, TASKS 4-9): volume, camera shake, FOV effects, speed lines, ghost. Modal over the
-// title / course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter toggle, Esc / O close; every row
-// is also tappable. Each change is saved and applied at once through onChange.
+// Settings (SPEC 5.6, TASKS 4-9): volume, camera shake, FOV effects, speed lines, ghost, the online #1's
+// ghost (v1.4, SPEC 15.11). Modal over the course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter
+// toggle, Esc / O close; a toggle row toggles when tapped anywhere on it, a level row with − / +. Each change
+// is saved and applied at once through onChange (Game.applySettings → core/settingsApply.ts).
 import type { Input } from '../core/Input';
 import type { Settings } from '../save/SaveStore';
 import { actionButton, el } from './dom';
 
 type Row =
   | { key: 'volume' | 'shake'; label: string; kind: 'level'; step: number }
-  | { key: 'fovFx' | 'speedLines' | 'showGhost'; label: string; kind: 'toggle' };
+  | { key: 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost'; label: string; kind: 'toggle' };
 
 const ROWS: Row[] = [
   { key: 'volume', label: '音量', kind: 'level', step: 0.1 },
@@ -15,9 +16,10 @@ const ROWS: Row[] = [
   { key: 'fovFx', label: 'FOV 演出（速度・ブースト）', kind: 'toggle' },
   { key: 'speedLines', label: 'スピードライン', kind: 'toggle' },
   { key: 'showGhost', label: 'ゴースト表示', kind: 'toggle' },
+  { key: 'topGhost', label: 'ランキング1位ゴースト', kind: 'toggle' },
 ];
 
-export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost'>>;
+export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost'>>;
 
 /** Next value of a 0..1 level stepped by ±step (rounded to the step grid). */
 export function stepLevel(v: number, step: number, dir: -1 | 1): number {
@@ -48,7 +50,15 @@ export class SettingsMenu {
       if (r.kind === 'level') actionButton(ctl, '−', () => this.change(i, -1), 'settings-btn');
       const val = el(ctl, 'settings-val mono', '', 'span');
       if (r.kind === 'level') actionButton(ctl, '+', () => this.change(i, 1), 'settings-btn');
-      else val.addEventListener('click', () => this.change(i, 1));
+      else {
+        // the whole row is the switch (the ON / OFF text alone was a small target)
+        row.classList.add('settings-toggle');
+        row.setAttribute('role', 'switch');
+        row.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.change(i, 1);
+        });
+      }
       row.addEventListener('pointerenter', () => this.focus(i));
       this.rowEls.push(row);
       this.valueEls.push(val);
@@ -147,6 +157,7 @@ export class SettingsMenu {
       this.valueEls[i].textContent =
         r.kind === 'level' ? `${Math.round((v as number) * 100)}%` : v ? 'ON' : 'OFF';
       this.valueEls[i].classList.toggle('off', v === false || v === 0);
+      if (r.kind === 'toggle') this.rowEls[i].setAttribute('aria-checked', v ? 'true' : 'false');
     });
   }
 }

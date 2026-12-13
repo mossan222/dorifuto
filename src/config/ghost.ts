@@ -9,4 +9,5 @@ export const GHOST = {
   NEAR_DIST: 3, // m
   COLOR: '#7fd6ff',
   DELTA_HZ: 10, // HUD GHOST ±x.xx refresh rate
+  TOP_COLOR: '#ffc93d', // v1.4 online #1 ghost (SPEC 15.11): gold
 };
