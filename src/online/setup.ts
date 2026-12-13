@@ -34,6 +34,18 @@ export interface OnlineSetupOptions {
   debug: boolean;
 }
 
+/**
+ * Download, parse and evaluate the backend chunk (Firebase SDK) now — main.ts calls this during the
+ * loading screen — so the later connect (TITLE + ONLINE_PRELOAD_DELAY) only initializes. Never rejects.
+ */
+export function prefetchBackend(mode: Exclude<OnlineMode, 'off'>): Promise<void> {
+  const p = mode === 'mock' ? import('./mock') : import('./backend/FirebaseBackend');
+  return p.then(
+    () => {},
+    (e: unknown) => console.warn('[online] backend prefetch failed', e),
+  );
+}
+
 export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOptions): void {
   const log = opts.debug || import.meta.env.DEV ? (msg: string, e?: unknown) => console.debug(`[online] ${msg}`, e ?? '') : () => {};
   let mock: MemoryBackend | null = null;

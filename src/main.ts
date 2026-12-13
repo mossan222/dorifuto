@@ -71,21 +71,38 @@ loading.innerHTML = '<div class="loading-label">LOADING</div><div class="loading
 ui.appendChild(loading);
 const bar = loading.querySelector('i')!;
 
+// online ranking (SPEC 15): only when enabled, as its own chunk. Its backend chunk (Firebase SDK) is
+// downloaded and evaluated in parallel with the city assets, so nothing heavy is parsed during the title.
+const onlineSetup =
+  online !== 'off'
+    ? import('./online/setup').then(async (m) => {
+        await m.prefetchBackend(online);
+        return m;
+      })
+    : null;
+onlineSetup?.catch(() => {}); // reported below
+
+// until the warm-up is done only the loading bar shows (the title UI would sit frozen over a blank canvas)
+ui.classList.add('is-booting');
 preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
-}).then(() => {
-  loading.remove();
+}).then(async () => {
   const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone });
   setupPwa(game, ui, install);
-  // online ranking (SPEC 15): only when enabled, as its own chunk (Firebase is a further chunk inside)
-  if (online !== 'off') {
-    void import('./online/setup')
-      .then((m) => m.setupOnline(game, ui, { mode: online, params, debug }))
-      .catch((e: unknown) => console.warn('[online] setup failed', e));
+  // all courses, shaders, textures and the first frame, behind the loading screen
+  await game.warmup().catch((e: unknown) => console.warn('[render] warm-up failed', e));
+  if (online !== 'off' && onlineSetup) {
+    try {
+      (await onlineSetup).setupOnline(game, ui, { mode: online, params, debug });
+    } catch (e) {
+      console.warn('[online] setup failed', e);
+    }
   }
   if (debug) {
     (window as unknown as { __game: Game }).__game = game; // console / automated checks
     void import('./debug/DebugPanel').then((m) => m.createDebugPanel(game));
   }
+  loading.remove();
+  ui.classList.remove('is-booting');
   game.start();
 });

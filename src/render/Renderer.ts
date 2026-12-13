@@ -140,6 +140,43 @@ export class Renderer {
     this.sky.position.copy(this.camera.position);
   }
 
+  /**
+   * Start-up warm-up (behind the loading screen): compile every material of the scene, the overlay and
+   * the given off-scene groups (other courses) — in parallel where KHR_parallel_shader_compile exists —
+   * and upload their textures, so the first frames of the title do not stall. Never rejects.
+   */
+  async warmup(extra: readonly THREE.Object3D[] = []): Promise<void> {
+    const gl = this.gl;
+    const compile = async (o: THREE.Object3D, cam: THREE.Camera, target: THREE.Scene) => {
+      try {
+        if (typeof gl.compileAsync === 'function') await gl.compileAsync(o, cam, target);
+        else gl.compile(o, cam, target);
+      } catch (e) {
+        console.warn('[render] warm-up compile failed', e);
+      }
+    };
+    const jobs: Promise<void>[] = [compile(this.scene, this.camera, this.scene)];
+    if (this.overlay) jobs.push(compile(this.overlay.scene, this.overlay.camera, this.overlay.scene as THREE.Scene));
+    for (const g of extra) if (g.parent !== this.scene) jobs.push(compile(g, this.camera, this.scene));
+    await Promise.all(jobs);
+    const seen = new Set<THREE.Texture>();
+    const upload = (root: THREE.Object3D) =>
+      root.traverse((obj) => {
+        const m = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!m) return;
+        for (const mat of Array.isArray(m) ? m : [m]) {
+          for (const v of Object.values(mat)) {
+            if (v instanceof THREE.Texture && !seen.has(v)) {
+              seen.add(v);
+              gl.initTexture(v);
+            }
+          }
+        }
+      });
+    upload(this.scene);
+    for (const g of extra) upload(g);
+  }
+
   render(): void {
     // info counts both passes (debug draw calls)
     this.gl.info.autoReset = false;

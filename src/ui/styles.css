@@ -497,6 +497,10 @@ body.touch-ui .hud-ghost {
 }
 
 /* ---- Loading (city asset preload) ---- */
+/* start-up warm-up (main.ts): only the loading bar */
+#ui.is-booting > :not(.loading) {
+  visibility: hidden;
+}
 .loading {
   position: absolute;
   top: 50%;

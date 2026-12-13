@@ -54,6 +54,7 @@ export class FirebaseBackend implements Backend {
     // App Check (SPEC 15.8): not used in the first release. When needed, initialize it here only if
     // c.appCheckSiteKey is set (initializeAppCheck(app, { provider: new ReCaptchaV3Provider(key) })),
     // before any database access, and enforce it on the RTDB side.
+    await new Promise((r) => setTimeout(r, 0)); // spread the SDK set-up over frames
     const auth = initializeAuthOnce(this.app);
     const cred = await signInAnonymously(auth);
     const db = getDatabase(this.app);

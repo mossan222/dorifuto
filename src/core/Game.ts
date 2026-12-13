@@ -1167,6 +1167,18 @@ export class Game {
     this.pose.bank = tmpPoint.bank;
   }
 
+  /**
+   * Behind the loading screen, before start(): build every course (what prewarm() would do during the
+   * title, SPEC 10.4), compile all shaders, upload textures, then draw one real frame (shadow map,
+   * depth programs, buffers) so the title starts without hitches.
+   */
+  async warmup(): Promise<void> {
+    const groups = COURSES.map((c) => getCourseView(c, this.simFor(c).track, { noCity: this.noCity }).group);
+    await this.renderer.warmup(groups);
+    this.lastNow = performance.now();
+    this.frame(this.lastNow); // dt 0
+  }
+
   start(): void {
     this.lastNow = performance.now();
     const loop = (now: number) => {
