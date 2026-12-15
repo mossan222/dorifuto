@@ -1,6 +1,9 @@
 // CourseDef → THREE.Group (cached per course): ground (city blocks), sea, elevated deck, pillars,
 // lamps and the city around it (Kenney rows + far instanced silhouettes). Build once per course;
 // switching back is free (SPEC 10.4).
+// SPEC_TOUGE_COURSE 3.1: scenery.theme 'touge' builds a mountain road instead — terrain (cut and fill),
+// the road on it with rails / walls / reflectors, InstancedMesh forest, night sky — and exposes the
+// ground height (groundAt) for the camera and the course-out fall.
 import * as THREE from 'three';
 import { GROUND_BLOCKS, HIGHWAY_CITY } from '../config/highwayCity';
 import { DECK } from '../config/highwayCity';
@@ -19,6 +22,13 @@ import { buildHighwayProps, lampPlacements } from './builders/HighwayProps';
 import { FogCuller } from './builders/FogCull';
 import { buildProps } from './builders/Props';
 import { buildSkylineTowers } from './builders/SkylineTowers';
+import { buildNightSky } from './builders/NightSky';
+import { buildTougeProps } from './builders/TougeProps';
+import { generateTougeProps } from './builders/TougePropsLayout';
+import { buildTougeRoad } from './builders/TougeRoad';
+import { buildTougeTerrain } from './builders/TougeTerrain';
+import { TougeTerrainLayout } from './builders/TougeTerrainLayout';
+import { findHairpins } from '../gameplay/CourseRules';
 import { scaleUV } from './geometry';
 import { cityBlockTexture } from './textures';
 
@@ -30,13 +40,16 @@ export interface CourseView {
   checkpointGlow(i: number): void;
   /** Clear the glows (retry). */
   reset(): void;
-  update(time: number): void;
+  /** camera: sky parts that follow it (touge night sky). */
+  update(time: number, camera?: THREE.Camera): void;
   /** Hide the city chunks wholly beyond the fog (SPEC 10.4); returns how many are hidden. */
   cull(camera: THREE.PerspectiveCamera, fogFar: number): number;
+  /** Touge: terrain height at (x, z) (camera clearance, course-out fall). Absent on city courses. */
+  groundAt?: (x: number, z: number) => number;
 }
 
 export interface CourseViewOptions {
-  /** Skip the city (deck-only view, for draw-call checks). */
+  /** Skip the city (deck-only view, for draw-call checks). Touge: no trees / rocks / town lights. */
   noCity?: boolean;
 }
 
@@ -97,7 +110,73 @@ function buildSea(sea: SeaArea): THREE.Group {
   return g;
 }
 
+/** SPEC_TOUGE_COURSE 3.1: terrain + road + props + night sky, and the shared gate / hazard / hairpin views. */
+function buildTouge(course: CourseDef, track: Track, opts: CourseViewOptions): CourseView {
+  const group = new THREE.Group();
+  group.name = `course-${course.id}`;
+  const seed = course.scenery.seed;
+  const terrain = new TougeTerrainLayout({ track, hairpins: findHairpins(course), seed });
+  const ground = buildTougeTerrain(terrain, seed);
+  group.add(ground.group);
+  const culler = new FogCuller<THREE.Object3D>();
+  for (const t of ground.tiles) culler.add(t.mesh, t.sphere);
+  const road = buildTougeRoad(course, track, terrain);
+  group.add(road.group);
+  if (!opts.noCity) {
+    const props = buildTougeProps(generateTougeProps(track, terrain, seed));
+    group.add(props);
+    const sphere = new THREE.Sphere();
+    for (const im of props.children as THREE.InstancedMesh[]) {
+      if (!im.boundingSphere) continue;
+      sphere.copy(im.boundingSphere);
+      culler.add(im, { x: sphere.center.x, y: sphere.center.y, z: sphere.center.z, r: sphere.radius });
+    }
+  }
+  const sky = buildNightSky(track, terrain, seed, !opts.noCity);
+  group.add(sky.group);
+  const gates = buildGateView(course, track);
+  group.add(gates.group);
+  const hazards = buildHazardView(track);
+  group.add(hazards.group);
+  group.add(buildHairpinSigns(course, track, 0));
+
+  const glowAt = road.checkpointPanels.map(() => -Infinity);
+  let now = 0;
+  return {
+    group,
+    gates,
+    groundAt: (x, z) => terrain.heightAt(x, z),
+    checkpointGlow(i) {
+      if (i >= 0 && i < glowAt.length) glowAt[i] = now;
+    },
+    reset() {
+      gates.reset();
+      for (let i = 0; i < glowAt.length; i++) {
+        glowAt[i] = -Infinity;
+        road.checkpointPanels[i].color.setScalar(1);
+      }
+    },
+    cull(camera, fogFar) {
+      camera.getWorldPosition(camPos);
+      camera.getWorldDirection(camDir);
+      return culler.update(camPos.x, camPos.y, camPos.z, camDir.x, camDir.y, camDir.z, fogFar);
+    },
+    update(time, camera) {
+      now = time;
+      gates.update(time);
+      hazards.update(time);
+      if (camera) sky.update(camera);
+      for (let i = 0; i < glowAt.length; i++) {
+        const u = (time - glowAt[i]) / DECK.CP_GLOW_TIME;
+        if (u < 0 || u > 1.5) continue;
+        road.checkpointPanels[i].color.setScalar(1 + (DECK.CP_GLOW_BRIGHTNESS - 1) * Math.max(0, 1 - u));
+      }
+    },
+  };
+}
+
 function build(course: CourseDef, track: Track, opts: CourseViewOptions): CourseView {
+  if (course.scenery.theme === 'touge') return buildTouge(course, track, opts);
   const group = new THREE.Group();
   group.name = `course-${course.id}`;
 

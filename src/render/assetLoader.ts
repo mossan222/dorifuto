@@ -20,7 +20,8 @@ const pending = new Map<string, Promise<Entry | null>>();
 /** One Lambert material per kit texture: all Kenney models of a kit share one colormap. */
 const sharedMaterials = new Map<string, THREE.Material>();
 
-const urlOf = (id: string) => `${import.meta.env.BASE_URL}${CITY_ASSET_ROOT}${id}.glb`;
+/** ids are relative to the city kit, or from the site root when they start with `models/` (touge props, SPEC_TOUGE_COURSE 3.4). */
+const urlOf = (id: string) => `${import.meta.env.BASE_URL}${id.startsWith('models/') ? '' : CITY_ASSET_ROOT}${id}.glb`;
 
 function shareMaterial(id: string, mat: THREE.Material): THREE.Material {
   const kit = id.split('/')[0];

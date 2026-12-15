@@ -1,6 +1,7 @@
 // Course definition types (SPEC 2.1). Data only; geometry types come from physics/track.
 import type { PathOrigin, PathSeg } from '../physics/track/PathBuilder';
 import type { ExtraLaneDef } from '../physics/track/Track';
+import type { TrackConfig } from '../config/track';
 
 export type { ExtraLaneDef, PathOrigin, PathSeg };
 
@@ -70,8 +71,12 @@ export interface TrafficDef {
 /** Scenery generation inputs (SPEC 8.5). */
 export interface SceneryDef {
   seed: number;
-  /** Front-row building density 0..1 (1 − plaza share). */
+  /** Front-row building density 0..1 (1 − plaza share). Read by the city theme only. */
   frontDensity: number;
+  /** SPEC_TOUGE_COURSE 3.1: 'city' (default) = elevated highway + city, 'touge' = mountain road + terrain + forest. */
+  theme?: 'city' | 'touge';
+  /** SPEC_TOUGE_COURSE 3.5: lighting preset (config/environment.ts). Default 'day'. */
+  env?: 'day' | 'night';
 }
 
 export interface CourseDef {
@@ -83,7 +88,7 @@ export interface CourseDef {
   type: 'sprint' | 'lap';
   origin: PathOrigin; // turtle start pose
   path: PathSeg[];
-  lanes: 3 | 4;
+  lanes: 2 | 3 | 4;
   extraLanes?: ExtraLaneDef[];
   startS: number;
   startLane: number;
@@ -97,4 +102,9 @@ export interface CourseDef {
   timeLimit: number; // s, DNF
   medals: { gold: number; silver: number; bronze: number }; // s (provisional)
   scenery: SceneryDef;
+  /**
+   * SPEC_TOUGE_COURSE 1.4: TrackConfig overrides of this course (shoulder width, hairpin rules). Applied by
+   * Track.fromSource / validateCourse / findHairpins through trackConfigFor(course). Omitted = TRACK.
+   */
+  track?: Partial<TrackConfig>;
 }

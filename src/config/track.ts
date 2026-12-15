@@ -62,6 +62,15 @@ export const TRACK: TrackConfig = {
   LAP_CLOSURE_TOL: 0.01, // m: lap path end must meet its start (SPEC 2.2)
 };
 
+/**
+ * Track config of a course (SPEC_TOUGE_COURSE 1.4): TRACK with the course's own overrides (`CourseDef.track`,
+ * e.g. the touge shoulder / hairpin rules). Without overrides this is TRACK itself, so the other courses keep
+ * exactly the same geometry and rules.
+ */
+export function trackConfigFor(src: { track?: Partial<TrackConfig> }): TrackConfig {
+  return src.track ? { ...TRACK, ...src.track } : TRACK;
+}
+
 /** Hazard sections without guard rail (SPEC 2.8-8 / 11.3): placement limits. */
 export const HAZARD_RULES = {
   MIN_LENGTH: 40, // m

@@ -3,13 +3,14 @@
 // caller can draw the procedural fallback instead.
 import * as THREE from 'three';
 import { CITY_MODELS, CITY_MODEL_FILES, type CityModelSet, type ModelSetDef } from '../../config/cityAssets';
+import { TOUGE_MODEL_FILES } from '../../config/tougeAssets';
 import { bakeStatic, cloneModel, modelSize, preloadModels } from '../assetLoader';
 import type { BuildingLot, CityCatalog, ModelFootprint, PropPlacement } from './layoutUtils';
 import type { HighwayCityLayout } from './HighwayCityLayout';
 
 /** Fetch every city model (call before the first course is built). Never rejects. */
 export function preloadCityAssets(onProgress?: (loaded: number, total: number) => void): Promise<void> {
-  return preloadModels(CITY_MODEL_FILES, onProgress);
+  return preloadModels([...CITY_MODEL_FILES, ...TOUGE_MODEL_FILES], onProgress); // + optional touge GLBs (SPEC_TOUGE_COURSE 3.4)
 }
 
 interface Loaded {

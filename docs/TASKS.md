@@ -486,3 +486,16 @@
 - [ ] **6-31 （ユーザー作業あり：実機）実機対戦テストと調整**（SPEC 16.12, 16.14 手動）
   - 対象: `src/config/mp.ts`（`MP_INTERP_DELAY` `MP_EXTRAP_MAX` `MP_SEND_EVERY` など）
   - 完了条件: PC＋スマホ 2〜4 台・実 Firebase で 5 レース以上（うち 2 レース以上はクイックマッチで、2 台同時に押して同じ部屋に入る。Firebase コンソールで `/v1/lobbies` が開始・満員・切断で消えることを確認）。Fast 3G 相当でも相手の車が破綻しない（ワープ・逆走表示なし）、全員の画面で同じ一般車配置、切断・引継ぎが動作。調整した値を SPEC の表へ反映。1 レースあたりの通信量を Firebase コンソールで確認し 16.12 と比べる。
+
+---
+
+## Phase 7: 第 4 コース「峠ダウンヒル（夜）」（v1.6、[SPEC_TOUGE_COURSE.md](./SPEC_TOUGE_COURSE.md)）
+
+- [x] **7-1 コースデータとコース単位のルール上書き**（SPEC_TOUGE_COURSE 1.4 / 2.2〜2.4）
+  - 対象: `src/courses/moonridge.ts`（新規）・`index.ts`・`CourseTypes.ts`（`lanes: 2`・`track?`・`scenery.theme / env`）, `src/config/track.ts`（`trackConfigFor`）, `src/physics/track/Track.ts`・`src/gameplay/CourseRules.ts`（既定 cfg をコースから）, `tests/courses.test.ts` `e2e.moonridge.test.ts`
+  - 完了条件: `validateCourse` 違反 0（既定ルールでは R45 等で失敗すること）、既存 3 コースの cfg が `TRACK` そのもの、ボットが一般車なし・あり（10 シード）で 90 s 未満・接触 0・ダメージ 0。
+- [x] **7-2 夜の環境と疑似ヘッドライト**（3.5）— `src/config/environment.ts`, `src/render/Renderer.ts`（`setEnvironment`）, `src/render/fx/HeadlightPool.ts`, `src/core/Game.ts`。ライト・霧・影設定・トーンマッピングの種類は全コース同一（uniform のみ切替）。
+- [x] **7-3 地形・沿道・森・夜空**（3.1〜3.4, 3.6）— `src/render/builders/TougeTerrainLayout.ts` `TougeTerrain.ts` `TougePropsLayout.ts` `TougeProps.ts` `TougeRoad.ts` `NightSky.ts`, `src/config/touge.ts` `tougeAssets.ts`, `CourseBuilder.ts`（テーマ分岐・`groundAt`）, `HairpinSigns.ts`（連続ヘアピン）, `WreckFx.ts`（地形で隠す）, `tests/tougeTerrain.test.ts` `tougeProps.test.ts` `hairpinSigns.test.ts`
+- [x] **7-4 コース選択 4 枚・共有・ランキング**（4.2 / 4.3）— `src/ui/styles.css`, `tests/shareText.test.ts`（`COURSES` から）, `tests/ranking.test.ts`（`moonridge_v1`）
+- [ ] **7-5 （ユーザー作業あり：投入）ランキング板の設定** — `npm run online-config` → `firebase database:set /v1/config/boards online-config.json`（`moonridge_v1: { minMs: 39984, maxMs: 120000, enabled: true }` を含む）。**新版の公開前に**投入する。
+- [ ] **7-6 （ユーザー作業あり：実機）見た目・性能・難易度の確認**（6.2）— `?course=4`（夜の見え方・ヘッドライト・法面にカメラが潜らない）、`?course=4&bot=1&debug=1`（draw calls ≤ 100・FPS）、スマホ横画面のコース選択 4 列、メダル（68 / 75 / 86 s）の PLAYTEST。

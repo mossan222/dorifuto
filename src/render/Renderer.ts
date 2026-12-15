@@ -3,6 +3,7 @@
 // overlay pass after the scene (speed lines, SPEC 6.4: autoClear off, one extra draw).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
+import { ENVIRONMENTS, type EnvPreset } from '../config/environment';
 import { LIGHTING } from '../config/lighting';
 import { PALETTE } from '../config/palette';
 import { DISPLAY } from '../config/touch';
@@ -23,12 +24,35 @@ export interface RendererOptions {
   maxPixelRatio?: number;
 }
 
+/** Recolour the sky dome for an environment (horizon → zenith gradient plus the sun / moon glow). */
+function paintSky(geo: THREE.BufferGeometry, env: EnvPreset): void {
+  const top = new THREE.Color(env.skyTop);
+  const horizon = new THREE.Color(env.skyHorizon);
+  const glow = new THREE.Color(env.skyGlow);
+  const glowDir = new THREE.Vector3(...env.glowDirection).normalize();
+  const pos = geo.attributes.position;
+  const col = geo.attributes.color as THREE.BufferAttribute;
+  const c = new THREE.Color();
+  const dir = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    dir.fromBufferAttribute(pos, i).normalize();
+    c.lerpColors(horizon, top, Math.pow(clamp(dir.y, 0, 1), LIGHTING.skyGradientPower));
+    const g = Math.pow(Math.max(0, dir.dot(glowDir)), env.glowPower) * env.glowStrength;
+    c.lerp(glow, g * clamp(dir.y * 4, 0, 1)); // no glow below the horizon (keeps the fog match)
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+}
+
 export class Renderer {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly gl: THREE.WebGLRenderer;
   private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
   private sky: THREE.Mesh;
+  /** Current lighting environment (SPEC_TOUGE_COURSE 3.5). */
+  env: EnvPreset = ENVIRONMENTS.day;
   private shadowHalf: number = LIGHTING.shadowHalf;
   private lightRight = new THREE.Vector3();
   private lightUp = new THREE.Vector3();
@@ -58,7 +82,8 @@ export class Renderer {
     this.scene.background = horizon;
     this.scene.fog = new THREE.Fog(horizon, LIGHTING.fogNear, LIGHTING.fogFar);
 
-    this.scene.add(new THREE.HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, LIGHTING.hemiIntensity));
+    this.hemi = new THREE.HemisphereLight(PALETTE.hemiSky, PALETTE.hemiGround, LIGHTING.hemiIntensity);
+    this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(PALETTE.sun, LIGHTING.sunIntensity);
     this.sun.castShadow = true;
@@ -91,21 +116,8 @@ export class Renderer {
   /** Vertex-coloured dome: horizon (= fog colour, so distant buildings melt into it) → zenith, plus sun glow. */
   private createSky(): THREE.Mesh {
     const geo = new THREE.SphereGeometry(LIGHTING.skyRadius, LIGHTING.skyWidthSegments, LIGHTING.skyHeightSegments);
-    const top = new THREE.Color(PALETTE.skyTop);
-    const horizon = new THREE.Color(PALETTE.skyHorizon);
-    const glow = new THREE.Color(PALETTE.skySunGlow);
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-    const dir = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i++) {
-      dir.fromBufferAttribute(pos, i).normalize();
-      c.lerpColors(horizon, top, Math.pow(clamp(dir.y, 0, 1), LIGHTING.skyGradientPower));
-      const sun = Math.pow(Math.max(0, dir.dot(SUN_DIR)), LIGHTING.sunGlowPower) * LIGHTING.sunGlowStrength;
-      c.lerp(glow, sun * clamp(dir.y * 4, 0, 1)); // no glow below the horizon (keeps the fog match)
-      colors.set([c.r, c.g, c.b], i * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
+    paintSky(geo, ENVIRONMENTS.day);
     const sky = new THREE.Mesh(
       geo,
       new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }),
@@ -113,6 +125,38 @@ export class Renderer {
     sky.renderOrder = -1;
     sky.frustumCulled = false;
     return sky;
+  }
+
+  /**
+   * Switch the lighting environment (SPEC_TOUGE_COURSE 3.5): sky colours, fog colour / distances, light
+   * colours / intensities, shadow strength and exposure. Uniforms and vertex colours only — the lights, the
+   * fog type, shadowMap.enabled / castShadow and the tone mapping never change, so no program recompiles.
+   */
+  setEnvironment(env: EnvPreset): void {
+    if (env === this.env) return;
+    this.env = env;
+    const sky = this.sky.geometry as THREE.BufferGeometry;
+    paintSky(sky, env);
+    const horizon = new THREE.Color(env.skyHorizon);
+    (this.scene.background as THREE.Color).copy(horizon);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.copy(horizon);
+    fog.near = env.fogNear;
+    fog.far = env.fogFar;
+    this.hemi.color.set(env.hemiSky);
+    this.hemi.groundColor.set(env.hemiGround);
+    this.hemi.intensity = env.hemiIntensity;
+    this.sun.color.set(env.sunColor);
+    this.sun.intensity = env.sunIntensity;
+    this.sun.shadow.intensity = env.shadowIntensity;
+    this.gl.shadowMap.autoUpdate = env.shadowUpdate;
+    this.gl.shadowMap.needsUpdate = true; // one refresh on the switch
+    this.gl.toneMappingExposure = env.exposure;
+  }
+
+  /** Far end of the current fog (fog culling). */
+  get fogFar(): number {
+    return this.env.fogFar;
   }
 
   private setShadowHalf(half: number): void {

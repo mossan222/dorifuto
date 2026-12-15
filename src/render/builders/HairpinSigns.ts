@@ -9,7 +9,7 @@ import { PALETTE } from '../../config/palette';
 import { TRACK } from '../../config/track';
 import { TUNING } from '../../config/tuning';
 import type { CourseDef } from '../../courses/CourseTypes';
-import { findHairpins } from '../../gameplay/CourseRules';
+import { findHairpins, type HairpinInfo } from '../../gameplay/CourseRules';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
 import { brakingBoardTexture, curbTexture, hairpinSignTexture } from '../textures';
@@ -37,16 +37,39 @@ function toRow(g: THREE.BufferGeometry, row: number, rows: number, flat = false)
   return g;
 }
 
+/** Where the signs of one hairpin go (course s): the overhead sign and the braking boards (row = atlas row). */
+export interface HairpinSignPlan {
+  sign: number | null;
+  boards: { s: number; row: number }[];
+}
+
+/**
+ * Sign / board positions of each hairpin (SPEC 11.5): the sign SIGN_AT before it, boards BOARDS_AT before it.
+ * SPEC_TOUGE_COURSE 1.5: on a switchback stack nothing goes inside the previous hairpin — before
+ * (previous end + PREV_CLEAR) the sign moves up to that point (if it still leaves MIN_SIGN_LEAD) and the
+ * boards that do not fit are left out. inRange: s exists on the course (open sprint ends).
+ */
+export function hairpinSignPlan(hps: readonly HairpinInfo[], inRange: (s: number) => boolean, v = HAIRPIN_VIEW): HairpinSignPlan[] {
+  return hps.map((hp, i) => {
+    const lo = i > 0 ? hps[i - 1].sEnd + v.PREV_CLEAR : -Infinity;
+    let sign: number | null = hp.sStart - v.SIGN_AT;
+    if (sign < lo) sign = hp.sStart - lo >= v.MIN_SIGN_LEAD ? lo : null;
+    if (sign !== null && !inRange(sign)) sign = null;
+    const boards = v.BOARDS_AT.map((back, row) => ({ s: hp.sStart - back, row })).filter((b) => b.s >= lo && inRange(b.s));
+    return { sign, boards };
+  });
+}
+
 /** Overhead gantry with the sign panel facing the approaching car. */
-function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[]): void {
+function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[], base: number): void {
   const v = HAIRPIN_VIEW;
   const psi = track.sampleAt(track.wrapS(s), tmpP).psi;
   const wl = track.wallLeft(s) - DECK.PARAPET_WIDTH / 2;
   const wr = track.wallRight(s) + DECK.PARAPET_WIDTH / 2;
   const top = v.SIGN_HEIGHT + v.SIGN_H / 2 + 0.3;
-  const poleLen = top - DECK.PARAPET_HEIGHT;
+  const poleLen = top - base;
   for (const d of [wl, wr]) {
-    const q = at(track, s, d, DECK.PARAPET_HEIGHT + poleLen / 2);
+    const q = at(track, s, d, base + poleLen / 2);
     structure.push(place(painted(new THREE.BoxGeometry(0.3, poleLen, 0.3), PALETTE.gantry), q.x, q.y, q.z, psi));
   }
   const c = at(track, s, (wl + wr) / 2, top - 0.15);
@@ -59,14 +82,14 @@ function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], pane
 }
 
 /** Braking board on the parapet of `side` at s (post + board facing the approaching car). */
-function board(track: Track, s: number, side: -1 | 1, row: number, out: THREE.BufferGeometry[]): void {
+function board(track: Track, s: number, side: -1 | 1, row: number, out: THREE.BufferGeometry[], base: number): void {
   const v = HAIRPIN_VIEW;
   const psi = track.sampleAt(track.wrapS(s), tmpP).psi;
   const wall = side > 0 ? track.wallRight(s) : track.wallLeft(s);
   const d = wall + (side * DECK.PARAPET_WIDTH) / 2;
-  const top = DECK.PARAPET_HEIGHT + v.BOARD_Y + v.BOARD_H / 2;
-  const post = at(track, s, d, DECK.PARAPET_HEIGHT + (top - DECK.PARAPET_HEIGHT) / 2);
-  out.push(toRow(place(new THREE.BoxGeometry(v.BOARD_POST, top - DECK.PARAPET_HEIGHT, v.BOARD_POST), post.x, post.y, post.z, psi), 3, 4, true));
+  const top = DECK.PARAPET_HEIGHT + v.BOARD_Y + v.BOARD_H / 2; // the board stays at the same height …
+  const post = at(track, s, d, base + (top - base) / 2); // … its post reaches down to the base
+  out.push(toRow(place(new THREE.BoxGeometry(v.BOARD_POST, top - base, v.BOARD_POST), post.x, post.y, post.z, psi), 3, 4, true));
   const c = at(track, s, d, DECK.PARAPET_HEIGHT + v.BOARD_Y);
   const g = new THREE.PlaneGeometry(v.BOARD_W, v.BOARD_H);
   g.rotateY(psi + Math.PI);
@@ -102,32 +125,32 @@ function curb(track: Track, sA: number, sB: number, side: -1 | 1): THREE.BufferG
   return g;
 }
 
-export function buildHairpinSigns(course: CourseDef, track: Track): THREE.Group {
+/** base: height the sign poles / board posts stand on (the parapet top; 0 = the ground, touge). */
+export function buildHairpinSigns(course: CourseDef, track: Track, base: number = DECK.PARAPET_HEIGHT): THREE.Group {
   const group = new THREE.Group();
   group.name = 'hairpins';
   const hps = findHairpins(course);
   if (hps.length === 0) return group;
-  const v = HAIRPIN_VIEW;
   const inRange = (s: number) => track.closed || (s >= 0 && s <= track.length);
   const structure: THREE.BufferGeometry[] = [];
   const panels = new Map<number, THREE.BufferGeometry[]>();
   const boards: THREE.BufferGeometry[] = [];
   const curbs: THREE.BufferGeometry[] = [];
-  for (const hp of hps) {
+  const plans = hairpinSignPlan(hps, inRange);
+  hps.forEach((hp, h) => {
     const right = hp.angle > 0;
     const inner: -1 | 1 = right ? 1 : -1;
     const kmh = hairpinAdvisoryKmh(hp.minRadius);
-    const sSign = hp.sStart - v.SIGN_AT;
-    if (inRange(sSign)) {
+    const plan = plans[h];
+    if (plan.sign !== null) {
       if (!panels.has(kmh)) panels.set(kmh, []);
-      gantry(track, sSign, structure, panels.get(kmh)!);
+      gantry(track, plan.sign, structure, panels.get(kmh)!, base);
     }
-    v.BOARDS_AT.forEach((back, i) => {
-      const s = hp.sStart - back;
-      if (inRange(s) && track.hasWall(s, -inner as -1 | 1)) board(track, s, -inner as -1 | 1, i, boards);
-    });
+    for (const b of plan.boards) {
+      if (track.hasWall(b.s, -inner as -1 | 1)) board(track, b.s, -inner as -1 | 1, b.row, boards, base);
+    }
     curbs.push(curb(track, hp.sStart, hp.sEnd, inner));
-  }
+  });
   if (structure.length) {
     const st = new THREE.Mesh(merge(structure), new THREE.MeshLambertMaterial({ vertexColors: true }));
     st.castShadow = true;

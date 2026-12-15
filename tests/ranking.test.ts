@@ -40,6 +40,7 @@ describe('board config from the course data (SPEC 15.6)', () => {
       bayside_v2: { minMs: 38153, maxMs: 120000, enabled: true },
       midtown_v3: { minMs: 28657, maxMs: 90000, enabled: true },
       skyline_v3: { minMs: 42461, maxMs: 120000, enabled: true },
+      moonridge_v1: { minMs: 39984, maxMs: 120000, enabled: true }, // SPEC_TOUGE_COURSE 4.3: 2599 m / 65 m/s
     });
   });
 

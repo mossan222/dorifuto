@@ -1,7 +1,7 @@
 // Course validity rules (SPEC 2.8), as a pure function so that tests can feed both the real courses
 // (no violation) and broken data (each rule fires). Pure TS.
 import { GAP, JUMP } from '../config/jump';
-import { HAZARD_RULES, TRACK, type TrackConfig } from '../config/track';
+import { HAZARD_RULES, trackConfigFor, type TrackConfig } from '../config/track';
 import type { CourseDef, JumpDef } from '../courses/CourseTypes';
 import { flight, jumpSpec } from '../physics/track/JumpProfile';
 import { buildPath, segLength } from '../physics/track/PathBuilder';
@@ -21,8 +21,11 @@ export interface HairpinInfo {
   angle: number;
 }
 
-/** Hairpins of a course: same-direction arc runs with min R ≤ HAIRPIN_MAX_RADIUS turning ≥ HAIRPIN_MIN_ANGLE. */
-export function findHairpins(course: Pick<CourseDef, 'path'>, cfg: TrackConfig = TRACK): HairpinInfo[] {
+/**
+ * Hairpins of a course: same-direction arc runs with min R ≤ HAIRPIN_MAX_RADIUS turning ≥ HAIRPIN_MIN_ANGLE.
+ * The default cfg applies the course's own overrides (SPEC_TOUGE_COURSE 1.4).
+ */
+export function findHairpins(course: Pick<CourseDef, 'path' | 'track'>, cfg: TrackConfig = trackConfigFor(course)): HairpinInfo[] {
   const out: HairpinInfo[] = [];
   const path = course.path;
   let s = 0;
@@ -139,9 +142,10 @@ function validateGap(course: CourseDef, t: Track, j: JumpDef, fail: (rule: strin
 
 /**
  * Check a course against SPEC 2.8 rules 1–10. Returns one message per violation (empty = valid),
- * each prefixed with its rule number (e.g. `2.8-5b`).
+ * each prefixed with its rule number (e.g. `2.8-5b`). The default cfg is TRACK with the course's own
+ * overrides (`CourseDef.track`, SPEC_TOUGE_COURSE 1.4).
  */
-export function validateCourse(course: CourseDef, cfg: TrackConfig = TRACK): string[] {
+export function validateCourse(course: CourseDef, cfg: TrackConfig = trackConfigFor(course)): string[] {
   const v: string[] = [];
   const fail = (rule: string, msg: string) => v.push(`2.8-${rule}: ${msg}`);
   let built: ReturnType<typeof buildPath>;

@@ -90,7 +90,8 @@ function check(name: string, track: Track, layout: HighwayCityLayout): void {
   });
 }
 
-for (const c of COURSES) {
+// city-theme courses only (the touge course has terrain + forest instead, SPEC_TOUGE_COURSE 3.1)
+for (const c of COURSES.filter((k) => (k.scenery.theme ?? 'city') === 'city')) {
   const track = Track.fromSource(c);
   const layout = generateHighwayCity(track, c.scenery, CATALOG);
   check(`HighwayCityLayout ${c.id}`, track, layout);

@@ -2884,3 +2884,89 @@ body.touch-ui .select-help {
     font-size: 12px;
   }
 }
+
+/* ---- v1.6: four course cards (SPEC_TOUGE_COURSE 4.2) ---- */
+/* phones in landscape (height ≈ 360–430 px): one row of four compact cards, nothing clipped */
+@media (max-height: 500px) {
+  .select-title {
+    font-size: 18px;
+  }
+  .select-cards {
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: calc(100% - 16px - var(--sal) - var(--sar));
+    max-width: 920px;
+  }
+  .select-card {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    padding: 8px 10px 7px;
+    border-radius: 10px;
+  }
+  .select-card.sel {
+    transform: translateY(-3px) scale(1.02);
+  }
+  .select-num {
+    display: none;
+  }
+  .select-name {
+    font-size: 14px;
+    line-height: 1.15;
+    letter-spacing: 0.03em;
+    padding-right: 26px; /* the trophy sits top right */
+  }
+  .select-subtitle,
+  .select-info {
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .select-stars {
+    margin: 2px 0 0;
+    font-size: 11px;
+  }
+  .select-pb {
+    margin-top: 4px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .select-medals {
+    margin-top: 2px;
+    font-size: 10px;
+    line-height: 1.3;
+  }
+  .select-plays {
+    display: none;
+  }
+  .select-trophy {
+    top: 5px;
+    right: 5px;
+    bottom: auto;
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+  }
+  .select-screen .result-actions {
+    margin-top: 2px;
+  }
+}
+/* narrow portrait: 2 × 2 (the screen scrolls if it must) */
+@media (max-width: 600px) and (min-height: 501px) {
+  .select-cards {
+    gap: 8px;
+  }
+  .select-card {
+    width: calc(50% - 4px);
+    max-width: 230px;
+    padding: 12px 12px 10px;
+  }
+  .select-name {
+    font-size: 15px;
+    padding-right: 4px;
+  }
+  .select-pb {
+    font-size: 16px;
+  }
+}

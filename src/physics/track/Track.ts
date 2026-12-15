@@ -1,5 +1,5 @@
 // Arc-length resampled track (SPEC 2.4–2.6). Pure TS, Struct-of-Arrays, no per-call allocation.
-import { TRACK, type TrackConfig } from '../../config/track';
+import { TRACK, trackConfigFor, type TrackConfig } from '../../config/track';
 import { clamp, DEG, lerp, lerpAngle, wrapPi } from '../math2d';
 import { CatmullRom, type SplineTangents, type Vec3Like } from './CatmullRom';
 import { buildPath, type PathOrigin, type PathSeg } from './PathBuilder';
@@ -42,6 +42,8 @@ export interface TrackSource {
   lanes: number;
   extraLanes?: readonly ExtraLaneDef[];
   hazards?: readonly HazardSection[];
+  /** Per-course TrackConfig overrides (SPEC_TOUGE_COURSE 1.4); none = TRACK. */
+  track?: Partial<TrackConfig>;
 }
 
 export function createTrackPoint(): TrackPoint {
@@ -77,7 +79,7 @@ export class Track {
   readonly spline: CatmullRom;
   private readonly cfg: TrackConfig;
 
-  static fromSource(src: TrackSource, cfg: TrackConfig = TRACK): Track {
+  static fromSource(src: TrackSource, cfg: TrackConfig = trackConfigFor(src)): Track {
     const built = buildPath(src.origin, src.path, src.type, cfg);
     const t = new Track(built.points, built.closed, src.lanes, src.extraLanes ?? [], cfg, built.tangents);
     t.hazards = src.hazards ?? [];

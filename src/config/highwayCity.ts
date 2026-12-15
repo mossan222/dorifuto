@@ -135,6 +135,10 @@ export const HAIRPIN_VIEW = {
   SIGN_H: 1.8, // m
   SPEED_STEP: 5, // km/h: advisory speed rounded to this
   BOARDS_AT: [150, 100, 50], // m before: braking boards on the outside
+  // SPEC_TOUGE_COURSE 1.5 (switchbacks): nothing inside the previous hairpin — signs / boards not before its end + PREV_CLEAR;
+  // the overhead sign moves up to there while it still leaves MIN_SIGN_LEAD before the hairpin, else it is left out
+  PREV_CLEAR: 10, // m
+  MIN_SIGN_LEAD: 40, // m
   BOARD_W: 1.2, // m
   BOARD_H: 0.9, // m
   BOARD_Y: 1.6, // m: board centre above the parapet top

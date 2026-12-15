@@ -232,8 +232,12 @@ export class CourseOutFall {
     this.side = side;
   }
 
-  /** @param baseY world y of the frozen pose (the car is below the ground when baseY + dy < 0). */
-  update(dt: number, baseY: number): void {
+  /**
+   * @param baseY world y of the frozen pose (the car is below the ground when baseY + dy < groundY).
+   * @param groundY ground height under the falling car: 0 = the city ground; touge: the terrain
+   *   (SPEC_TOUGE_COURSE 3.6), hidden once it sinks FALL_GROUND_SINK into the hillside.
+   */
+  update(dt: number, baseY: number, groundY: number | null = null): void {
     this.justHidden = false;
     if (!this.active || this.hidden || dt <= 0) return;
     const c = WRECK_FX;
@@ -247,7 +251,8 @@ export class CourseOutFall {
     this.dy += this.vy * dt;
     this.roll += this.side * this.rollRate * (Math.PI / 180) * dt;
     this.pitch += c.FALL_PITCH_RATE * (Math.PI / 180) * dt;
-    if (baseY + this.dy < 0 || this.t >= c.FALL_HIDE_TIME) {
+    const floor = groundY === null ? 0 : groundY - c.FALL_GROUND_SINK;
+    if (baseY + this.dy < floor || this.t >= c.FALL_HIDE_TIME) {
       this.hidden = true;
       this.justHidden = true;
     }

@@ -177,7 +177,7 @@ export function ringRuns(track: Track, a: number, b: number, breaks: readonly nu
 }
 
 /** Interval list of a dash pattern (period = dash + gap) clipped to [a, b]. */
-function dashes(a: number, b: number, dash: number, gap: number, phase = 0): [number, number][] {
+export function dashes(a: number, b: number, dash: number, gap: number, phase = 0): [number, number][] {
   const out: [number, number][] = [];
   const period = dash + gap;
   for (let k = Math.floor((a - phase) / period); ; k++) {
@@ -253,7 +253,8 @@ function addStructure(buf: MeshBuf, rings: readonly Ring[], track: Track): void 
   buf.strip(rings, rOut, -th, lOut, -th, bottom); // underside
 }
 
-function addRoad(buf: MeshBuf, rings: readonly Ring[]): void {
+/** Road surface strip wall to wall (uv: world-scaled asphalt). Also used by the touge road. */
+export function addRoad(buf: MeshBuf, rings: readonly Ring[]): void {
   const white = C('#ffffff');
   buf.strip(rings, (r) => r.wl, 0, (r) => r.wr, 0, white, (r, d) => [d / 4, r.s / 8]);
 }
@@ -323,7 +324,7 @@ function mesh(buf: MeshBuf, mat: THREE.Material, cast: boolean): THREE.Mesh | nu
 }
 
 /** Checker band across the road at s (rings follow the bank). */
-function addChecker(buf: MeshBuf, track: Track, s: number): void {
+export function addChecker(buf: MeshBuf, track: Track, s: number): void {
   const h = DECK.CHECKER_LENGTH / 2;
   const t = DECK.CHECKER_TILE;
   for (const run of ringRuns(track, s - h, s + h, [])) {
@@ -333,29 +334,31 @@ function addChecker(buf: MeshBuf, track: Track, s: number): void {
 
 /**
  * Overhead gantry (poles on both parapets, beam, sign panel facing the approaching car).
+ * poleBase: height the poles stand on (the parapet top; 0 = the ground beside the road, touge).
  * @returns the panel material (checkpoint glow)
  */
-function gantry(
+export function gantry(
   track: Track,
   s: number,
   text: string,
   structure: THREE.BufferGeometry[],
   group: THREE.Group,
+  poleBase: number = DECK.PARAPET_HEIGHT,
+  color: string = PALETTE.gantry,
 ): THREE.MeshBasicMaterial {
   const r = ringAt(track, s);
   const pw = DECK.PARAPET_WIDTH;
   const top = DECK.GANTRY_HEIGHT;
   const pole = DECK.GANTRY_POLE;
   const beamH = DECK.GANTRY_BEAM;
-  const color = PALETTE.gantry;
   const at = (d: number, h: number) => ({
     x: r.x - Math.cos(r.psi) * d,
     y: r.y - d * Math.sin(r.bank) + h,
     z: r.z + Math.sin(r.psi) * d,
   });
-  const poleLen = top - DECK.PARAPET_HEIGHT;
+  const poleLen = top - poleBase;
   for (const d of [r.wl - pw / 2, r.wr + pw / 2]) {
-    const p = at(d, DECK.PARAPET_HEIGHT + poleLen / 2);
+    const p = at(d, poleBase + poleLen / 2);
     structure.push(place(painted(new THREE.BoxGeometry(pole, poleLen, pole), color), p.x, p.y, p.z, r.psi));
   }
   const span = r.wr - r.wl + pw;
@@ -416,7 +419,7 @@ function buildCurveSigns(track: Track): THREE.Mesh | null {
 }
 
 /** Barrier box across the deck at s (sprint ends). */
-function endWall(track: Track, s: number, structure: THREE.BufferGeometry[]): void {
+export function endWall(track: Track, s: number, structure: THREE.BufferGeometry[]): void {
   const r = ringAt(track, s);
   const w = r.wr - r.wl + 2 * DECK.PARAPET_WIDTH;
   const h = DECK.END_WALL_HEIGHT + DECK.THICKNESS;

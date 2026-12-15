@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SHARE } from '../src/config/share';
+import { COURSES } from '../src/courses';
 import type { RunStats } from '../src/gameplay/RunSession';
 import {
   buildShareText,
@@ -74,7 +75,9 @@ describe('share text', () => {
 
   it('fits X (weighted 280, URL = 23) and 140 characters for every course / mode / outcome', () => {
     const cases: ShareResult[] = [];
-    for (const courseName of ['BAYSIDE HIGHWAY', 'MIDTOWN LOOP', 'SKYLINE JUNCTION'])
+    // every registered course (SPEC_TOUGE_COURSE 4.3: MOONRIDGE PASS included)
+    expect(COURSES.map((c) => c.name)).toContain('MOONRIDGE PASS');
+    for (const courseName of COURSES.map((c) => c.name))
       for (const mode of ['timeattack', 'survival'] as const)
         for (const dnf of [false, true])
           cases.push({ ...best, courseName, mode, dnf, timeS: 599.99, stats: stats({ maxSpeed: 999 / 3.6, driftCount: 999 }) });

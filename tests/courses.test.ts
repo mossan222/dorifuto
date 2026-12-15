@@ -1,7 +1,7 @@
 // Course validity rules (SPEC 2.8), run for every registered course, plus broken data that must make
 // each rule fire (TASKS 5-1) and the grade-separated crossing rules (SPEC 2.8-5, v1.2).
 import { describe, expect, it } from 'vitest';
-import { TRACK } from '../src/config/track';
+import { TRACK, trackConfigFor } from '../src/config/track';
 import { COURSES, getCourse, getCourseById } from '../src/courses';
 import { bayside } from '../src/courses/bayside';
 import type { CourseDef, JumpDef, PathSeg } from '../src/courses/CourseTypes';
@@ -17,9 +17,19 @@ describe('course registry', () => {
     expect(getCourseById('bayside')).toBe(COURSES[0]);
   });
 
-  it('ids are unique; the three courses are registered in order', () => {
+  it('ids are unique; the four courses are registered in order (?course=4 = the touge)', () => {
     expect(new Set(COURSES.map((c) => c.id)).size).toBe(COURSES.length);
-    expect(COURSES.map((c) => c.id)).toEqual(['bayside', 'midtown', 'skyline']);
+    expect(COURSES.map((c) => c.id)).toEqual(['bayside', 'midtown', 'skyline', 'moonridge']);
+    expect(getCourse(4).id).toBe('moonridge');
+  });
+
+  it('only the touge overrides the track config: the other courses keep TRACK itself (geometry / rules unchanged)', () => {
+    for (const c of COURSES) {
+      if (c.id === 'moonridge') continue;
+      expect(c.track, c.id).toBeUndefined();
+      expect(trackConfigFor(c), c.id).toBe(TRACK);
+      expect(Track.fromSource(c).halfWidth, c.id).toBeCloseTo((c.lanes * TRACK.LANE_WIDTH) / 2 + TRACK.SHOULDER_WIDTH, 9);
+    }
   });
 });
 
@@ -207,5 +217,80 @@ describe('rule violations fire (TASKS 5-1)', () => {
     expect(hp).toHaveLength(1);
     expect(hp[0].angle).toBe(160);
     expect(hp[0].minRadius).toBe(70);
+  });
+});
+
+// ---- SPEC_TOUGE_COURSE (v1.6): the fourth course, MOONRIDGE PASS ----
+
+describe('moonridge (night touge downhill, SPEC_TOUGE_COURSE 2.2)', () => {
+  const c = getCourseById('moonridge')!;
+
+  it('name / layout data: 2 lanes, 200 m → 84 m, L ≈ 2839 m, 2599 m timed, medals 68 / 75 / 86', () => {
+    expect(c.name).toBe('MOONRIDGE PASS');
+    expect(c.subtitle).toBe('ムーンリッジ・パス');
+    expect(c.type).toBe('sprint');
+    expect(c.lanes).toBe(2);
+    expect(c.scenery.theme).toBe('touge');
+    expect(c.scenery.env).toBe('night');
+    expect(c.bosozoku).toBeNull();
+    expect(c.medals).toEqual({ gold: 68, silver: 75, bronze: 86 });
+    expect(c.timeLimit).toBe(120);
+    const t = Track.fromSource(c);
+    expect(t.length).toBeCloseTo(2839.2, 0);
+    expect(c.goalS! - c.startS).toBe(2599);
+    expect(c.goalS! + 200).toBeLessThanOrEqual(t.length);
+    expect(t.y[0]).toBeCloseTo(200, 6);
+    expect(t.y[t.y.length - 1]).toBeCloseTo(84, 6);
+    let maxGrade = 0;
+    for (let k = 0; k < t.grade.length; k++) maxGrade = Math.max(maxGrade, Math.abs(t.grade[k]));
+    expect(maxGrade).toBeLessThanOrEqual(0.08);
+    // downhill sprint: every segment descends
+    for (const seg of c.path) expect(seg.rise ?? 0, JSON.stringify(seg)).toBeLessThanOrEqual(0);
+  });
+
+  it('four alternating 180° hairpins R52 / R48 / R45 / R50; the 120° left is not a hairpin', () => {
+    expect(findHairpins(c).map((h) => [h.minRadius, h.angle])).toEqual([
+      [52, -180],
+      [48, 180],
+      [45, -180],
+      [50, 180],
+    ]);
+  });
+
+  it('per-course overrides (1.4): wall line 5.6 m, MIN_RADIUS 42, hairpins from R45 with a 60 m lead', () => {
+    const cfg = trackConfigFor(c);
+    expect(cfg).not.toBe(TRACK);
+    expect(cfg).toMatchObject({ SHOULDER_WIDTH: 2.0, MIN_RADIUS: 42, HAIRPIN_MIN_DATA_RADIUS: 45, HAIRPIN_LEAD: 60 });
+    expect(cfg.LANE_WIDTH).toBe(TRACK.LANE_WIDTH);
+    const t = Track.fromSource(c);
+    expect(t.halfWidth).toBeCloseTo(5.6, 9);
+    let minR = Infinity;
+    for (let k = 0; k < t.kappa.length; k++) minR = Math.min(minR, 1 / Math.abs(t.kappa[k]));
+    expect(minR).toBeGreaterThanOrEqual(42);
+    // the same data under the default rules: R45 < 55 (9), R45 < MIN_RADIUS 50 (1), hairpin leads < 100 m (9)
+    const strict = validateCourse(c, TRACK);
+    expect(strict.some((m) => m.startsWith('2.8-1:'))).toBe(true);
+    expect(strict.some((m) => m.startsWith('2.8-9:') && m.includes('R45 < 55'))).toBe(true);
+    expect(strict.some((m) => m.startsWith('2.8-9:') && m.includes('within 100 m'))).toBe(true);
+  });
+
+  it('switchback legs are grade-separated (2.8-5a), gates ≥ 150 m apart, hazard on the open outside of a right curve', () => {
+    const t = Track.fromSource(c);
+    // the closest pair of samples ≥ SEPARATION_ARC apart: < SEPARATION_DIST in plan, but ≥ CROSS_CLEARANCE apart in y
+    let best = { h: Infinity, dy: 0 };
+    for (let i = 0; i < t.x.length; i += 2) {
+      for (let j = i + Math.ceil(TRACK.SEPARATION_ARC / t.ds); j < t.x.length; j += 2) {
+        const h = Math.hypot(t.x[i] - t.x[j], t.z[i] - t.z[j]);
+        if (h < best.h) best = { h, dy: Math.abs(t.y[i] - t.y[j]) };
+      }
+    }
+    expect(best.h).toBeLessThan(TRACK.SEPARATION_DIST);
+    expect(best.dy).toBeGreaterThanOrEqual(TRACK.CROSS_CLEARANCE);
+    const gs = c.gates.map((g) => g.s).sort((a, b) => a - b);
+    for (let i = 1; i < gs.length; i++) expect(gs[i] - gs[i - 1]).toBeGreaterThanOrEqual(150);
+    expect(c.hazards).toEqual([{ sStart: 190, sEnd: 270, side: 'left' }]);
+    // left-lane-only slow traffic: the right lane stays free
+    expect(c.traffic.streams.map((s) => s.lane)).toEqual([0]);
+    expect(c.traffic.laneChangeProb).toBe(0);
   });
 });

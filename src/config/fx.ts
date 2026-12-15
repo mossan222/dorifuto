@@ -222,6 +222,7 @@ export const WRECK_FX = {
   FALL_ROLL_RATE: 120, // deg/s outward roll
   FALL_PITCH_RATE: 60, // deg/s nose down
   FALL_HIDE_TIME: 1.6, // s: or below the ground (y < 0): dust and the car disappears
+  FALL_GROUND_SINK: 0.5, // m into the terrain slope (touge, SPEC_TOUGE_COURSE 3.6) before it disappears
   FALL_DUST: 26, // puffs
   BREACH_SPARKS: 80,
   BREACH_DEBRIS: 8, // parapet pieces

@@ -14,7 +14,7 @@ import { DAMAGE } from '../config/damage';
 import { WRECK_FX } from '../config/fx';
 import { GAP } from '../config/jump';
 import { GHOST } from '../config/ghost';
-import { LIGHTING } from '../config/lighting';
+import { envFor } from '../config/environment';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { MODE } from '../config/mode';
@@ -46,6 +46,7 @@ import { GhostView } from '../render/GhostView';
 import { NameTags, nearFade } from '../render/NameTags';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
+import { HeadlightPool } from '../render/fx/HeadlightPool';
 import { Renderer } from '../render/Renderer';
 import { SaveStore, type CourseBest, type Medal, type RunOutcome, type Settings } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
@@ -227,6 +228,8 @@ export class Game {
   readonly cameraRig: CameraRig;
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
+  /** SPEC_TOUGE_COURSE 3.5: pseudo headlight pool on the road (night environment only). */
+  private readonly headlights = new HeadlightPool();
   readonly ghostView = new GhostView();
   /** v1.4 (SPEC 15.11): the online #1's ghost (gold) and its `👑 1ST name` tag. */
   readonly topGhostView = new GhostView(GHOST.TOP_COLOR);
@@ -376,6 +379,7 @@ export class Game {
     this.renderer.scene.add(this.topGhostView.root);
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
+    this.renderer.scene.add(this.headlights.mesh); // visible through the warm-up (compiled), then per environment
     this.renderer.overlay = this.fx.speedLines;
     this.cameraRig.subscribe(this.events);
     this.audio = GameAudio.tryCreate(this.events);
@@ -534,6 +538,8 @@ export class Game {
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
+    // SPEC_TOUGE_COURSE 3.5: day / night (uniforms only: no shader recompile on the switch)
+    this.renderer.setEnvironment(envFor(this.course.scenery.env));
     const span = sim.goal - this.course.startS;
     this.hud.setCourse(
       this.course.name,
@@ -1187,8 +1193,17 @@ export class Game {
     const t = this.track;
     const f = t.project(x, z, this.sim.tracker.s, camFrame);
     const pw = DECK.PARAPET_WIDTH;
-    if (f.d < t.wallLeft(f.s) - pw || f.d > t.wallRight(f.s) + pw) return null;
-    return f.y - f.d * Math.sin(f.bank);
+    const ground = this.courseView?.groundAt?.(x, z) ?? null; // touge terrain (SPEC_TOUGE_COURSE 3.6)
+    if (f.d < t.wallLeft(f.s) - pw || f.d > t.wallRight(f.s) + pw) return ground;
+    const road = f.y - f.d * Math.sin(f.bank);
+    return ground === null ? road : Math.max(road, ground);
+  }
+
+  /** SPEC_TOUGE_COURSE 3.5: the pseudo headlight pool follows the car body at night (hidden when the car is). */
+  private updateHeadlights(): void {
+    const on = this.renderer.env.headlights && this.carView.root.visible && !this.sim.air.airborne;
+    this.headlights.mesh.visible = on;
+    if (on) this.headlights.update(this.pose, this.track, this.sim.tracker.s, this.courseView?.groundAt ?? null);
   }
 
   /** Current jump lift over the track height: flight height in the air, else ramp + dropped deck. */
@@ -1202,7 +1217,7 @@ export class Game {
     const f = this.fx.fall;
     this.carView.root.visible = !f.hidden;
     if (!f.active) return;
-    f.update(simDt, this.pose.y);
+    f.update(simDt, this.pose.y, this.courseView?.groundAt?.(this.pose.x + f.dx, this.pose.z + f.dz) ?? null);
     this.pose.x += f.dx;
     this.pose.y += f.dy;
     this.pose.z += f.dz;
@@ -1333,10 +1348,11 @@ export class Game {
     this.renderer.camera.updateMatrixWorld();
     this.placeTopTag();
     this.mpRace?.frame(realDt);
-    this.courseView?.cull(this.renderer.camera, LIGHTING.fogFar);
+    this.courseView?.cull(this.renderer.camera, this.renderer.fogFar);
+    this.updateHeadlights();
     this.updateAudio();
     this.visualTime += realDt;
-    this.courseView?.update(this.visualTime);
+    this.courseView?.update(this.visualTime, this.renderer.camera);
     this.updateHud();
     this.renderer.render();
 
