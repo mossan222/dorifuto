@@ -3,6 +3,8 @@
 // the drift-button hop and a soft drop shadow; v1.1 jumps: nose-up take-off, pitch following the flight
 // path and a suspension sink on landing (SPEC 11.2). Sparks / afterfire: render/fx (SPEC 6.5 / 6.6).
 // v1.5: the body follows the selected skin (setSkin, looks only — the footprint never changes).
+// v1.6: first-person view mode (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.7): the interior on the body, the parts
+// never seen from the seat hidden.
 import * as THREE from 'three';
 import { JUMP, JUMP_VIEW } from '../config/jump';
 import { PALETTE } from '../config/palette';
@@ -12,6 +14,7 @@ import type { CarState } from '../physics/CarPhysics';
 import { clamp, DEG, type Pose2 } from '../physics/math2d';
 import { createCarModel, type CarLights, type CarModel } from './car/CarMesh';
 import { disposeCarModelMaterials } from './car/proceduralCar';
+import { CockpitView } from './CockpitView';
 import { blobShadowTexture } from './textures';
 
 /** Interpolated draw pose: physics pose + track height, grade pitch and bank (visual only). */
@@ -33,10 +36,17 @@ export const CAR_VIEW = {
   hopHeight: 0.22, // m
 };
 
+export type CarViewMode = 'chase' | 'cockpit';
+
 export class CarView {
   readonly root = new THREE.Group();
+  /** First-person interior (shown in the cockpit view only). */
+  readonly cockpit = new CockpitView();
   private _model: CarModel;
   private skinKey = '';
+  private skin: SkinDef;
+  private mode: CarViewMode = 'chase';
+  private hopY = 0;
   private roll = 0;
   private pitch = 0;
   private lastVF = 0;
@@ -51,6 +61,8 @@ export class CarView {
     const W = TUNING.CAR_WIDTH;
     this._model = this.build(skin, false);
     this.skinKey = `${skin.id}:0`;
+    this.skin = skin;
+    this.cockpit.attach(this._model.body, skin);
     this.root.add(this._model.root);
     this.root.rotation.order = 'YXZ';
 
@@ -90,6 +102,44 @@ export class CarView {
     return this._model;
   }
 
+  /** Body style of the shown skin (cockpit eye point). */
+  get style(): SkinDef['style'] {
+    return this.skin.style;
+  }
+
+  /** Suspension pitch / roll (rad, body rotation x / z), jump pitch and the drift-button hop (m). */
+  get bodyPitch(): number {
+    return this.pitch;
+  }
+
+  get bodyRoll(): number {
+    return this.roll;
+  }
+
+  get jumpPitch(): number {
+    return this.airPitch;
+  }
+
+  get hop(): number {
+    return this.hopY;
+  }
+
+  get viewMode(): CarViewMode {
+    return this.mode;
+  }
+
+  /** Chase: the whole car. Cockpit: the interior on, wheels / tail and reverse lamps / pipes off. */
+  setViewMode(mode: CarViewMode): void {
+    this.mode = mode;
+    this.applyViewMode();
+  }
+
+  private applyViewMode(): void {
+    const cockpit = this.mode === 'cockpit';
+    for (const o of this._model.exteriorOnly ?? []) o.visible = !cockpit;
+    this.cockpit.setVisible(cockpit);
+  }
+
   private build(skin: SkinDef, silhouette: boolean): CarModel {
     const c = skin.colors;
     const dark = PALETTE.skinSilhouette;
@@ -123,10 +173,13 @@ export class CarView {
       w.pivot.rotation.copy(old.wheels[i].pivot.rotation);
       w.spin.rotation.copy(old.wheels[i].spin.rotation);
     });
+    this.cockpit.attach(next.body, skin); // off the old body before its materials go
     this.root.remove(old.root);
     disposeCarModelMaterials(old.root);
     this.root.add(next.root);
     this._model = next;
+    this.skin = skin;
+    this.applyViewMode();
   }
 
   /** Clear suspension state (instant retry). */
@@ -163,6 +216,7 @@ export class CarView {
       this.airPitch += (target - this.airPitch) * (1 - Math.exp(-JUMP_VIEW.PITCH_RATE * dt));
       this.sinkLeft = Math.max(0, this.sinkLeft - dt);
     }
+    this.hopY = hop;
     const sink = this.sinkLeft > 0 ? this.sinkDepth * Math.sin(Math.PI * (1 - this.sinkLeft / JUMP_VIEW.LAND_SINK_TIME)) : 0;
     this.root.position.set(pose.x, pose.y + hop - sink, pose.z);
     this.root.rotation.set(pose.pitch + this.airPitch, pose.heading, pose.bank);

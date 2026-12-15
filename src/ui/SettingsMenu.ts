@@ -1,17 +1,23 @@
 // Settings (SPEC 5.6, TASKS 4-9): volume, camera shake, FOV effects, speed lines, ghost, the online #1's
-// ghost (v1.4, SPEC 15.11). Modal over the course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter
+// ghost (v1.4, SPEC 15.11), camera view / start intro (v1.6, docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). Modal over the course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter
 // toggle, Esc / O close; a toggle row toggles when tapped anywhere on it, a level row with − / +. Each change
 // is saved and applied at once through onChange (Game.applySettings → core/settingsApply.ts).
 import type { Input } from '../core/Input';
-import type { Settings } from '../save/SaveStore';
+import { CAMERA_VIEWS, type Settings } from '../save/SaveStore';
 import { actionButton, el } from './dom';
 
 type Row =
   | { key: 'volume' | 'shake'; label: string; kind: 'level'; step: number }
-  | { key: 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost'; label: string; kind: 'toggle' };
+  | { key: 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost' | 'introCam'; label: string; kind: 'toggle' }
+  | { key: 'cameraView'; label: string; kind: 'choice' };
+
+/** Labels of the camera view choice row. */
+export const CAMERA_VIEW_LABEL: Record<Settings['cameraView'], string> = { chase: '3人称', cockpit: '1人称' };
 
 const ROWS: Row[] = [
   { key: 'volume', label: '音量', kind: 'level', step: 0.1 },
+  { key: 'cameraView', label: 'カメラ視点 [V]', kind: 'choice' },
+  { key: 'introCam', label: 'スタート演出', kind: 'toggle' },
   { key: 'shake', label: 'カメラシェイク', kind: 'level', step: 0.25 },
   { key: 'fovFx', label: 'FOV 演出（速度・ブースト）', kind: 'toggle' },
   { key: 'speedLines', label: 'スピードライン', kind: 'toggle' },
@@ -19,7 +25,13 @@ const ROWS: Row[] = [
   { key: 'topGhost', label: 'ランキング1位ゴースト', kind: 'toggle' },
 ];
 
-export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost'>>;
+export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost' | 'cameraView' | 'introCam'>>;
+
+/** Next value of the camera view choice (wraps both ways). */
+export function nextCameraView(v: Settings['cameraView'], dir: -1 | 1): Settings['cameraView'] {
+  const i = CAMERA_VIEWS.indexOf(v);
+  return CAMERA_VIEWS[(i + dir + CAMERA_VIEWS.length) % CAMERA_VIEWS.length];
+}
 
 /** Next value of a 0..1 level stepped by ±step (rounded to the step grid). */
 export function stepLevel(v: number, step: number, dir: -1 | 1): number {
@@ -130,7 +142,7 @@ export class SettingsMenu {
     if (input.wasPressed('ArrowLeft') || input.wasPressed('KeyA')) this.change(this.cur, -1);
     if (input.wasPressed('ArrowRight') || input.wasPressed('KeyD')) this.change(this.cur, 1);
     if (input.wasPressed('Enter') || input.wasPressed('NumpadEnter') || input.wasPressed('Space')) {
-      if (ROWS[this.cur].kind === 'toggle') this.change(this.cur, 1);
+      if (ROWS[this.cur].kind !== 'level') this.change(this.cur, 1);
       else this.close();
     }
   }
@@ -145,6 +157,7 @@ export class SettingsMenu {
     this.focus(i);
     const patch: SettingsPatch = {};
     if (r.kind === 'level') patch[r.key] = stepLevel(this.values[r.key], r.step, dir);
+    else if (r.kind === 'choice') patch[r.key] = nextCameraView(this.values[r.key], dir);
     else patch[r.key] = !this.values[r.key];
     Object.assign(this.values, patch);
     this.refresh();
@@ -155,7 +168,7 @@ export class SettingsMenu {
     ROWS.forEach((r, i) => {
       const v = this.values[r.key];
       this.valueEls[i].textContent =
-        r.kind === 'level' ? `${Math.round((v as number) * 100)}%` : v ? 'ON' : 'OFF';
+        r.kind === 'level' ? `${Math.round((v as number) * 100)}%` : r.kind === 'choice' ? CAMERA_VIEW_LABEL[v as Settings['cameraView']] : v ? 'ON' : 'OFF';
       this.valueEls[i].classList.toggle('off', v === false || v === 0);
       if (r.kind === 'toggle') this.rowEls[i].setAttribute('aria-checked', v ? 'true' : 'false');
     });

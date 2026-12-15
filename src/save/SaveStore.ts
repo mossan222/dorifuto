@@ -1,7 +1,7 @@
 // Save data (SPEC 5.6 / 12). Pure TS (storage is injected). Key `hda.v1.save`, data version 2:
 //   records[mode][courseId]: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
 //   mode: the last selected game mode (SPEC 12)
-//   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel
+//   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel, cameraView, introCam (v1.6)
 //   skins (v1.5, SPEC_DRIFT_AND_SKINS 3.6): { selected, unlocked } — unknown ids dropped, 'default' always
 //   unlocked, a selected skin that is not unlocked falls back to 'default'
 // Ghosts live under their own key `hda.v1.ghost.<mode>.<courseId>` (SPEC 5.5). A courseVersion that
@@ -54,7 +54,14 @@ export interface Settings {
   fovFx: boolean;
   speedLines: boolean;
   autoAccel: boolean; // touch UI (SPEC 3.8)
+  /** v1.6 driving view (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10): third person / first person. */
+  cameraView: CameraViewSetting;
+  /** v1.6 start intro camera on / off. */
+  introCam: boolean;
 }
+
+export const CAMERA_VIEWS = ['chase', 'cockpit'] as const;
+export type CameraViewSetting = (typeof CAMERA_VIEWS)[number];
 
 export const DEFAULT_SETTINGS: Settings = {
   volume: 0.8,
@@ -64,6 +71,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fovFx: true,
   speedLines: true,
   autoAccel: true,
+  cameraView: 'chase',
+  introCam: true,
 };
 
 /** Skin choice and unlocks (v1.5). */
@@ -370,6 +379,8 @@ export class SaveStore {
       fovFx: bool('fovFx'),
       speedLines: bool('speedLines'),
       autoAccel: bool('autoAccel'),
+      cameraView: (CAMERA_VIEWS as readonly unknown[]).includes(s.cameraView) ? (s.cameraView as CameraViewSetting) : DEFAULT_SETTINGS.cameraView,
+      introCam: bool('introCam'),
     };
   }
 

@@ -2,7 +2,7 @@
 // route — saved value → camera / speed lines / sound / ghosts — is testable without WebGL or the DOM
 // (tests/settings.test.ts). Every field is applied on every call (idempotent), so a change in the
 // settings menu, the G key or the load at boot all go through the same path.
-import type { Settings } from '../save/SaveStore';
+import type { CameraViewSetting, Settings } from '../save/SaveStore';
 
 export interface SettingsTargets {
   /** Master volume 0..1 (AudioEngine.setVolume; absent when Web Audio is unavailable). */
@@ -15,6 +15,9 @@ export interface SettingsTargets {
   setShowGhost(on: boolean): void;
   /** Online #1 ghost on / off (SPEC 15.11). */
   setTopGhost(on: boolean): void;
+  /** v1.6 driving view (chase / cockpit) and the start intro (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). */
+  setCameraView?(v: CameraViewSetting): void;
+  setIntroCam?(on: boolean): void;
 }
 
 export function applySettings(s: Settings, t: SettingsTargets): void {
@@ -24,4 +27,6 @@ export function applySettings(s: Settings, t: SettingsTargets): void {
   t.speedLines.enabled = s.speedLines;
   t.setShowGhost(s.showGhost);
   t.setTopGhost(s.topGhost);
+  t.setCameraView?.(s.cameraView);
+  t.setIntroCam?.(s.introCam);
 }

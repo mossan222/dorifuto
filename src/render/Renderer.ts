@@ -1,6 +1,6 @@
 // WebGL renderer (ACES Filmic), scene, lighting (sun with stable follow shadows + hemisphere),
-// gradient sky dome with sun glow, distance fog matching the horizon, and an optional full-screen
-// overlay pass after the scene (speed lines, SPEC 6.4: autoClear off, one extra draw).
+// gradient sky dome with sun glow, distance fog matching the horizon, and full-screen overlay passes after
+// the scene (speed lines, SPEC 6.4; the view-switch crossfade, v1.6: autoClear off, one extra draw each).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { ENVIRONMENTS, type EnvPreset } from '../config/environment';
@@ -56,8 +56,8 @@ export class Renderer {
   private shadowHalf: number = LIGHTING.shadowHalf;
   private lightRight = new THREE.Vector3();
   private lightUp = new THREE.Vector3();
-  /** Drawn after the scene (speed lines). */
-  overlay: OverlayPass | null = null;
+  /** Drawn after the scene in order when visible (speed lines, view crossfade). */
+  readonly overlays: OverlayPass[] = [];
 
   constructor(container: HTMLElement, opts: RendererOptions = {}) {
     const maxRatio = opts.maxPixelRatio ?? DISPLAY.PIXEL_RATIO_MAX;
@@ -200,7 +200,7 @@ export class Renderer {
       }
     };
     const jobs: Promise<void>[] = [compile(this.scene, this.camera, this.scene)];
-    if (this.overlay) jobs.push(compile(this.overlay.scene, this.overlay.camera, this.overlay.scene as THREE.Scene));
+    for (const o of this.overlays) jobs.push(compile(o.scene, o.camera, o.scene as THREE.Scene));
     for (const g of extra) if (g.parent !== this.scene) jobs.push(compile(g, this.camera, this.scene));
     await Promise.all(jobs);
     const seen = new Set<THREE.Texture>();
@@ -226,8 +226,8 @@ export class Renderer {
     this.gl.info.autoReset = false;
     this.gl.info.reset();
     this.gl.render(this.scene, this.camera);
-    const o = this.overlay;
-    if (o && o.visible) {
+    for (const o of this.overlays) {
+      if (!o.visible) continue;
       this.gl.autoClear = false;
       this.gl.render(o.scene, o.camera);
       this.gl.autoClear = true;

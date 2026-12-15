@@ -52,6 +52,8 @@ export class CameraRig {
   /** User settings (SPEC 5.6): shake amount 0..1 and the speed / boost / drift FOV effects. */
   private shakeK = 1;
   private fovOn = true;
+  /** Scale of the speed rumble / scrape shake floors (lowered while the cockpit view is shown; 1 = chase). */
+  floorScale = 1;
 
   /** Shake amount 0..1 (0 = the camera never shakes; trauma is still tracked for the debug view). */
   get shakeScale(): number {
@@ -259,8 +261,8 @@ export class CameraRig {
     this.pos.lerp(tmpTarget, 1 - Math.exp(-ch.posRate * realDt));
     if (fx.airborne) this.pos.y = y0 + (tmpTarget.y - y0) * (1 - Math.exp(-JUMP.JUMP_CAM_Y_RATE * realDt));
     this.clearance(pose, surface, ground);
-    this.shake.floor(this.shake.speedFloor(speed));
-    if (fx.scraping) this.shake.floor(SHAKE.SCRAPE_FLOOR);
+    this.shake.floor(this.shake.speedFloor(speed) * this.floorScale);
+    if (fx.scraping) this.shake.floor(SHAKE.SCRAPE_FLOOR * this.floorScale);
     this.shake.update(realDt);
     this.apply(pose);
   }

@@ -88,6 +88,11 @@ export class MpViews implements RemoteViews {
       const s = track.wrapS(p.sU);
       track.sampleAt(s, tp);
       track.toWorld(s, p.d, wp);
+      // v1.6: hidden while the intro looks at the shared grid, or right at the cockpit camera
+      if (g.hideRemoteNear(wp.x, wp.z)) {
+        hide();
+        continue;
+      }
       const y = wp.y + jumps.surface(s) + p.h - sink;
       const pitch = -Math.atan(tp.grade + (p.airborne ? 0 : jumps.rampSlope(s)));
       l.view.setPose(wp.x, y, wp.z, p.yaw, pitch, tp.bank);

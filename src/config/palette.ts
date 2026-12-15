@@ -47,6 +47,13 @@ export const PALETTE = {
   skinPandaWhite: '#f3f3ef',
   skinPandaBlack: '#15161a',
   skinSilhouette: '#08090c',
+  // first-person interiors (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.8): dash, meter faces / lighting
+  cockpitDash: '#22252b',
+  cockpitDial: '#0b0c10',
+  cockpitMeterWhite: '#f2f4f8',
+  cockpitMeterLilac: '#c9b8ff',
+  cockpitMeterLcd: '#9cff6a',
+  cockpitNeedleRed: '#ff3b30',
   // traffic (SPEC 4.1): bright, high contrast on the dark asphalt; no red (the player's colour)
   trafficPaints: ['#ffffff', '#ffd23f', '#5cc8ff', '#ff9f43', '#5fe3b0', '#c7a6ff'],
   truckCargo: '#fbfaf4',

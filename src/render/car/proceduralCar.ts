@@ -286,8 +286,7 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   add(geo.trim, trimMat, body);
   add(geo.glass, glassMat, body, false);
   add(geo.head, headMat, body, false);
-  add(geo.tail, tailMat, body, false);
-  add(geo.reverse, reverseMat, body, false);
+  const exteriorOnly: THREE.Object3D[] = [add(geo.tail, tailMat, body, false), add(geo.reverse, reverseMat, body, false)];
   if (geo.paint2) {
     const paint2Mat = new THREE.MeshPhongMaterial({ color: opts.paint2 ?? PALETTE.carTrim, shininess: 60, specular: '#444444', flatShading: true });
     add(geo.paint2, paint2Mat, body);
@@ -302,7 +301,7 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   if ((opts.style ?? 'sport') !== 'van') {
     // the player's bodies (sport + skins) all have the same pipes / afterfire anchors
     const zTip = -opts.length / 2 - EXHAUST_OUT;
-    add(pipeGeometry(opts.length), pipeMat, body, false);
+    exteriorOnly.push(add(pipeGeometry(opts.length), pipeMat, body, false));
     for (const x of EXHAUST_X) {
       const tip = new THREE.Object3D();
       tip.position.set(x, EXHAUST_Y, zTip);
@@ -320,6 +319,7 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
     add(geo.tire, tireMat, spin);
     add(geo.rim, rimMat, spin, false);
     root.add(pivot);
+    exteriorOnly.push(pivot);
     wheels.push({ pivot, spin, front: z > 0, radius: WHEEL_R });
   }
 
@@ -330,6 +330,7 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
     body,
     wheels,
     exhausts,
+    exteriorOnly,
     setLights(l: CarLights) {
       const tail = l.brake ? TAIL_BRAKE : l.boost ? AFTERFIRE.TAIL_BOOST_EMISSIVE : TAIL_IDLE;
       if (tail !== lastTail) {

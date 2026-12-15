@@ -3,11 +3,16 @@
 // (SPEC 1.2), PLAYING → WRECKED on a crash / course-out (v1.1, SPEC 11.6), settings (SPEC 5.6).
 // v1.3 room races (SPEC 16): the online layer hands in an MpRace; READY / PLAYING / FINISH / WRECKED are
 // reused with the fixed steps of PLAYING following the shared clock (16.5), no pause / retry / ghost.
+// v1.6 (docs/SPEC_COCKPIT_AND_INTRO_CAM.md): the camera goes through CameraDirector — chase / cockpit view
+// (V, the touch VIEW button, saved) and the start intro during READY (full / short on retry / room race).
 import { AudioFocus, bindAudioFocus } from '../audio/AudioFocus';
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { bosoHornGap } from '../audio/Sfx';
 import { LOOPS, SFX_V11 } from '../config/audio';
-import { CameraRig, type SurfaceFn } from '../camera/CameraRig';
+import { CameraDirector, type CameraPhase, type DirectorFrame } from '../camera/CameraDirector';
+import type { CameraRig, SurfaceFn } from '../camera/CameraRig';
+import { trackSurfaceAt, type IntroEnv, type IntroKind } from '../camera/introPath';
+import { COCKPIT } from '../config/cockpit';
 import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { BOOST, BOOST_SOURCES, MINI_TURBO, WALL_PIN } from '../config/boost';
 import { DAMAGE } from '../config/damage';
@@ -15,7 +20,6 @@ import { WRECK_FX } from '../config/fx';
 import { GAP } from '../config/jump';
 import { GHOST } from '../config/ghost';
 import { envFor } from '../config/environment';
-import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
 import { MODE } from '../config/mode';
 import { getSkin, SKINS, type SkinId } from '../config/skins';
@@ -47,8 +51,9 @@ import { NameTags, nearFade } from '../render/NameTags';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { HeadlightPool } from '../render/fx/HeadlightPool';
+import { ViewFade } from '../render/fx/ViewFade';
 import { Renderer } from '../render/Renderer';
-import { SaveStore, type CourseBest, type Medal, type RunOutcome, type Settings } from '../save/SaveStore';
+import { SaveStore, type CameraViewSetting, type CourseBest, type Medal, type RunOutcome, type Settings } from '../save/SaveStore';
 import { TrafficView } from '../render/TrafficView';
 import { CourseSelectState } from '../states/CourseSelectState';
 import { FinishState } from '../states/FinishState';
@@ -124,6 +129,10 @@ export interface GameOptions {
   bosozokuPattern?: BosozokuPattern;
   /** Running as an installed app (SPEC 14.7): Esc on TITLE does nothing (no back button to leave). */
   standalone?: boolean;
+  /** v1.6 ?view=chase|cockpit: start view for this session (not saved); null = the saved setting. */
+  view?: CameraViewSetting | null;
+  /** v1.6 ?intro=0: no start intro this session (not saved). */
+  intro?: boolean;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -219,13 +228,18 @@ interface PrevPose {
 const tmpPoint = createTrackPoint();
 const EVENT_LOG_LINES = 6;
 const camFrame = createTrackFrame();
+const introFrame = createTrackFrame();
+const aheadPoint = createTrackPoint();
 
 export class Game {
   readonly input = new Input();
   readonly timeFx = new TimeFx();
   readonly events = new EventBus();
   readonly renderer: Renderer;
-  readonly cameraRig: CameraRig;
+  /** v1.6: chase / cockpit view and the start intro (the chase rig is `director.chase`). */
+  readonly director: CameraDirector;
+  /** Snapshot crossfade of the view switches (overlay pass). */
+  readonly viewFade = new ViewFade();
   readonly carView: CarView;
   readonly trafficView = new TrafficView();
   /** SPEC_TOUGE_COURSE 3.5: pseudo headlight pool on the road (night environment only). */
@@ -273,6 +287,13 @@ export class Game {
   debugToolsUsed = false;
   private readonly bosoMode: BosozokuMode;
   private readonly bosoPattern: BosozokuPattern | undefined;
+  /** ?view / ?intro (this session only, never saved; a V press drops the view override). */
+  private viewOverride: CameraViewSetting | null;
+  private readonly introOverride: boolean | null;
+  /** Intro of the next READY: full (course start) or short (retry of the same course). */
+  private nextIntro: IntroKind = 'full';
+  private readonly introObstacles: { x: number; z: number }[] = [];
+  private readonly introEnvObj: IntroEnv;
 
   courseIndex = 0;
   course: CourseDef = COURSES[0];
@@ -346,6 +367,9 @@ export class Game {
   private lastNow = 0;
   private visualTime = 0;
   private readonly surface: SurfaceFn;
+  /** v1.6 per-frame camera input (reused). */
+  private readonly dirFrame: DirectorFrame;
+  private readonly cockpitMt: { drifting: boolean; fills: [number, number, number]; level: number } = { drifting: false, fills: [0, 0, 0], level: 0 };
   // debug stats
   private fpsFrames = 0;
   private fpsSteps = 0;
@@ -363,6 +387,8 @@ export class Game {
     this.fixedTrafficSeed = opts.trafficSeed;
     this.bosoMode = opts.bosozoku ?? 'auto';
     this.bosoPattern = opts.bosozokuPattern;
+    this.viewOverride = opts.view ?? null;
+    this.introOverride = opts.intro === false ? false : null;
     this.debugFlags.noDamage = opts.noDamage ?? false;
     if (opts.mode) this.mode = opts.mode;
     this.ghostAllowed = opts.ghost;
@@ -371,8 +397,11 @@ export class Game {
     this.renderer = new Renderer(container, {
       maxPixelRatio: opts.mobile ? DISPLAY.PIXEL_RATIO_MAX_MOBILE : DISPLAY.PIXEL_RATIO_MAX,
     });
-    this.cameraRig = new CameraRig(this.renderer.camera);
     this.carView = new CarView(opts.debug, getSkin(this.save.getSkins().selected));
+    this.director = new CameraDirector(this.renderer.camera, {
+      setMeshMode: (v) => this.carView.setViewMode(v),
+      capture: (sec) => this.viewFade.capture(this.renderer.gl, this.renderer.scene, this.renderer.camera, sec),
+    });
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
     this.renderer.scene.add(this.ghostView.root);
@@ -380,8 +409,8 @@ export class Game {
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
     this.renderer.scene.add(this.headlights.mesh); // visible through the warm-up (compiled), then per environment
-    this.renderer.overlay = this.fx.speedLines;
-    this.cameraRig.subscribe(this.events);
+    this.renderer.overlays.push(this.fx.speedLines, this.viewFade);
+    this.director.subscribe(this.events);
     this.audio = GameAudio.tryCreate(this.events);
     if (this.audio) {
       // v1.4 (SPEC 7.1): tab switch / home screen / app switch → silent and suspended, in every state
@@ -430,6 +459,38 @@ export class Game {
       onAutoAccelChange: (on) => this.save.setAutoAccel(on),
     });
     this.surface = (x, z) => this.surfaceY(x, z);
+    this.dirFrame = {
+      phase: 'menu',
+      pose: this.pose,
+      car: null as unknown as DirectorFrame['car'],
+      realDt: 0,
+      fx: { boostEnv: 0, scraping: false, airborne: false, gap: false },
+      surface: null,
+      ground: null,
+      body: this.carView.model.body,
+      style: 'sport',
+      bodyPitch: 0,
+      bodyRoll: 0,
+      airPitch: 0,
+      hop: 0,
+      roadPsi: null,
+      aspect: 1,
+      viewportH: 0,
+    };
+    this.introEnvObj = {
+      x: 0,
+      y: 0,
+      z: 0,
+      heading: 0,
+      s0: 0,
+      d0: 0,
+      project: (x, z) => this.track.project(x, z, this.introEnvObj.s0, introFrame),
+      wallLeft: (s) => this.track.wallLeft(s),
+      wallRight: (s) => this.track.wallRight(s),
+      surface: this.surface,
+      ground: null,
+      obstacles: this.introObstacles,
+    };
     if (opts.debug) this.logEvents();
     this.subscribeHud();
 
@@ -455,6 +516,11 @@ export class Game {
     this.loadCourse(opts.courseNumber - 1, opts.title ? 'title' : 'ready');
     // v1.5: players whose saved PBs already meet a skin condition get it now (toast once)
     this.checkSkinUnlocks();
+  }
+
+  /** The chase camera rig (under the director). */
+  get cameraRig(): CameraRig {
+    return this.director.chase;
   }
 
   /** The equipped skin (v1.5; synced to room races). */
@@ -511,7 +577,7 @@ export class Game {
 
   loadCourse(index: number, next: StateName = 'ready'): void {
     this.setCourse(index);
-    this.retry(next);
+    this.retry(next, 'full');
   }
 
   /**
@@ -587,7 +653,7 @@ export class Game {
 
   /** COURSE_SELECT → READY on course `index` (0-based). */
   startCourse(index: number): void {
-    if (index === this.courseIndex) this.retry('ready');
+    if (index === this.courseIndex) this.retry('ready', 'full');
     else this.loadCourse(index, 'ready');
   }
 
@@ -723,8 +789,16 @@ export class Game {
     this.prev.d = sim.tracker.d;
     this.prev.lift = this.lift();
     this.computePose(0);
-    this.cameraRig.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
+    this.director.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
     this.fx.reset();
+  }
+
+  /** Debug (v1.6): restart the run on this course with the full start intro (solo only). */
+  debugReplayIntro(): void {
+    if (this.mpRace) return;
+    const st = this.fsm.current;
+    if (st === 'title' || st === 'courseSelect' || st === 'onlineMenu' || st === 'lobby' || st === 'mpResult') return;
+    this.retry('ready', 'full');
   }
 
   /** Debug line (SPEC 9.6 v1.1): wall near-pin state, the bosozoku of this run, course-out. */
@@ -754,7 +828,7 @@ export class Game {
     const eng = this.audio?.engine;
     applySettings(s, {
       setVolume: eng ? (v) => eng.setVolume(v) : undefined,
-      camera: this.cameraRig,
+      camera: this.director,
       speedLines: this.fx.speedLines,
       setShowGhost: (on) => {
         if (this.showGhost === on) return;
@@ -766,7 +840,72 @@ export class Game {
         this.topGhostOn = on;
         this.refreshTopGhost();
       },
+      setCameraView: (v) => {
+        this.director.view = this.viewOverride ?? v;
+        this.touchUi.setView(this.director.view);
+      },
+      setIntroCam: (on) => {
+        this.director.introEnabled = this.introOverride ?? on;
+      },
     });
+  }
+
+  /** V / VIEW / pause menu: switch chase ⇄ cockpit, saved at once (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). */
+  toggleView(): void {
+    const next: CameraViewSetting = this.director.view === 'cockpit' ? 'chase' : 'cockpit';
+    this.viewOverride = null;
+    this.changeSettings({ cameraView: next });
+  }
+
+  /** READY starts: the intro for this grid (READY calls it; nothing when it is off or a room race already started). */
+  beginIntro(): void {
+    const mp = this.mpRace;
+    const kind: IntroKind = mp ? 'mp' : this.nextIntro;
+    this.nextIntro = 'short';
+    if (mp && mp.raceTime() >= 0) return; // late arrival: straight to the chosen view
+    const sim = this.sim;
+    const env = this.introEnvObj;
+    env.x = this.pose.x;
+    env.y = this.pose.y;
+    env.z = this.pose.z;
+    env.heading = this.pose.heading;
+    env.s0 = sim.tracker.s;
+    env.d0 = sim.tracker.d;
+    env.ground = this.courseView?.groundAt ?? null;
+    const obs = this.introObstacles;
+    obs.length = 0;
+    const tr = sim.traffic;
+    for (let i = 0; i < tr.count; i++) {
+      if (!tr.isActive(i)) continue;
+      tr.poseAt(i, sim.tw, this.bosoPose);
+      if (this.bosoPose.active) obs.push({ x: this.bosoPose.x, z: this.bosoPose.z });
+    }
+    this.director.beginIntro(kind, env);
+  }
+
+  /** Seconds into the intro (READY: the countdown clock; room race: READY → GO on the shared clock). */
+  setIntroClock(t: number): void {
+    this.director.setIntroClock(t);
+  }
+
+  /**
+   * Room race remote car at (x, z): hidden while the intro looks at the shared grid (it would overlap the
+   * own car) and in the cockpit view when it is right at the camera.
+   */
+  hideRemoteNear(x: number, z: number): boolean {
+    const d = this.director;
+    if (d.hideGridRemotes && Math.hypot(x - this.car.x, z - this.car.z) < MP.MP_FADE_NEAR) return true;
+    if (!d.cockpitShown) return false;
+    const c = this.renderer.camera.position;
+    return Math.hypot(x - c.x, z - c.z) < COCKPIT.NEAR_HIDE;
+  }
+
+  /** Camera phase of the current state (PAUSED: the state underneath). */
+  private cameraPhase(): CameraPhase {
+    let st = this.fsm.current;
+    if (st === 'paused') st = this.fsm.underneath ?? st;
+    if (st === 'ready' || st === 'playing' || st === 'finish' || st === 'wrecked') return st;
+    return 'menu';
   }
 
   /**
@@ -798,8 +937,12 @@ export class Game {
     this.hud.setGhostProgress(null);
   }
 
-  /** Instant retry (SPEC 1.3): reset everything in place and enter `next` (READY) within this frame. */
-  retry(next: StateName = 'ready'): void {
+  /**
+   * Instant retry (SPEC 1.3): reset everything in place and enter `next` (READY) within this frame.
+   * `intro`: the start intro of that READY — short for a retry of the same course, full for a course start.
+   */
+  retry(next: StateName = 'ready', intro: IntroKind = 'short'): void {
+    this.nextIntro = intro;
     this.resetRun();
     this.bosoHornN = 0;
     this.bosoHornNext = 0;
@@ -848,7 +991,8 @@ export class Game {
     this.clock.reset();
     this.lastDrive = null;
     this.computePose(0);
-    this.cameraRig.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
+    this.director.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
+    this.viewFade.stop();
     this.carView.reset(0);
     this.courseView?.reset();
     this.carView.sync(this.pose, c, this.lights(), 0);
@@ -991,6 +1135,10 @@ export class Game {
       else if (e.phase === 'catch') hud.popup('EDGE CATCH!', 'gapCatch');
     });
     bus.on('crash', () => hud.flash(WRECK_FX.FLASH_TIME));
+    // v1.6 cockpit view: the screen edges glow in the new mini-turbo colour (sparks are out of sight)
+    bus.on('driftLevel', (e) => {
+      if (this.director.cockpitShown) hud.cockpitPulse(e.level, COCKPIT.PULSE_TIME);
+    });
     bus.on('courseOut', (e) => this.beginFall(e.kind, e.side));
     bus.on('takeoff', () => {
       const j = this.sim.jumps.jumps[this.sim.air.jump];
@@ -1027,7 +1175,7 @@ export class Game {
       // +d (right) = (−cos ψ, sin ψ)
       this.fx.wreck.breach(this.pose.x - Math.cos(psi) * side * e, this.pose.y, this.pose.z + Math.sin(psi) * side * e, c.vx, c.vz);
     }
-    this.cameraRig.freeze();
+    this.director.freeze();
   }
 
   /** ?debug=1: log every event to the console and the debug overlay. */
@@ -1190,13 +1338,8 @@ export class Game {
 
   /** Road surface height under (x, z) for the camera clearance (null when off the deck). */
   private surfaceY(x: number, z: number): number | null {
-    const t = this.track;
-    const f = t.project(x, z, this.sim.tracker.s, camFrame);
-    const pw = DECK.PARAPET_WIDTH;
-    const ground = this.courseView?.groundAt?.(x, z) ?? null; // touge terrain (SPEC_TOUGE_COURSE 3.6)
-    if (f.d < t.wallLeft(f.s) - pw || f.d > t.wallRight(f.s) + pw) return ground;
-    const road = f.y - f.d * Math.sin(f.bank);
-    return ground === null ? road : Math.max(road, ground);
+    // touge terrain (SPEC_TOUGE_COURSE 3.6); the same rule checks the intro path (camera/introPath.ts)
+    return trackSurfaceAt(this.track, x, z, this.sim.tracker.s, this.courseView?.groundAt ?? null, camFrame);
   }
 
   /** SPEC_TOUGE_COURSE 3.5: the pseudo headlight pool follows the car body at night (hidden when the car is). */
@@ -1250,7 +1393,12 @@ export class Game {
    */
   async warmup(): Promise<void> {
     const groups = COURSES.map((c) => getCourseView(c, this.simFor(c).track, { noCity: this.noCity }).group);
+    // v1.6: compile the cockpit interior and the crossfade too (they are hidden / unused until a switch)
+    const mode = this.carView.viewMode;
+    this.carView.setViewMode('cockpit');
+    this.viewFade.ensure(this.renderer.gl);
     await this.renderer.warmup(groups);
+    this.carView.setViewMode(mode);
     this.lastNow = performance.now();
     this.frame(this.lastNow); // dt 0
   }
@@ -1288,6 +1436,9 @@ export class Game {
       if (this.input.wasPressed('KeyR')) this.retry();
       if (this.input.wasPressed('KeyG')) this.toggleGhost();
     }
+    // V: the driving view (READY / PLAYING, also from the pause menu; room races too — camera only)
+    const under = st === 'paused' ? this.fsm.underneath : st;
+    if ((under === 'ready' || under === 'playing') && this.input.wasPressed('KeyV')) this.toggleView();
     this.syncTouch();
 
     this.timeFx.update(realDt);
@@ -1343,7 +1494,7 @@ export class Game {
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
     this.updateGhost(alpha, realDt);
-    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface, this.courseView?.groundAt ?? null);
+    this.updateCamera(realDt, simDt);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
     this.placeTopTag();
@@ -1358,6 +1509,55 @@ export class Game {
 
     if (this.debug) this.updateDebug(realDt, steps);
     this.input.endFrame();
+  }
+
+  /** v1.6: the director moves the camera (chase / cockpit / intro); the interior and near-car hiding follow. */
+  private updateCamera(realDt: number, simDt: number): void {
+    const sim = this.sim;
+    const cv = this.carView;
+    const f = this.dirFrame;
+    f.phase = this.cameraPhase();
+    f.pose = this.pose;
+    f.car = this.car;
+    f.realDt = realDt;
+    f.fx.boostEnv = sim.boost.env;
+    f.fx.scraping = sim.scraping;
+    f.fx.airborne = sim.air.airborne;
+    f.fx.gap = sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap';
+    f.surface = this.surface;
+    f.ground = this.courseView?.groundAt ?? null;
+    f.body = cv.model.body;
+    f.style = cv.style;
+    f.bodyPitch = cv.bodyPitch;
+    f.bodyRoll = cv.bodyRoll;
+    f.airPitch = cv.jumpPitch;
+    f.hop = cv.hop;
+    f.aspect = this.renderer.camera.aspect;
+    f.viewportH = this.renderer.gl.domElement.clientHeight || window.innerHeight;
+    f.roadPsi = null;
+    if (this.director.cockpitShown || this.director.view === 'cockpit') {
+      const t = sim.track;
+      const g = COCKPIT.gaze;
+      t.sampleAt(t.wrapS(sim.tracker.s + g.ROAD_AHEAD + g.ROAD_AHEAD_PER_SPEED * carSpeed(this.car)), aheadPoint);
+      f.roadPsi = aheadPoint.psi;
+    }
+    this.director.update(f);
+    this.viewFade.update(realDt);
+    if (this.director.cockpitShown) {
+      const mt = sim.miniTurbo;
+      this.cockpitMt.drifting = this.car.drifting;
+      this.cockpitMt.fills[0] = mt.segmentFill(1);
+      this.cockpitMt.fills[1] = mt.segmentFill(2);
+      this.cockpitMt.fills[2] = mt.segmentFill(3);
+      this.cockpitMt.level = mt.level;
+      cv.cockpit.update(this.car.steer, carSpeed(this.car), this.cockpitMt, this.visualTime, this.director.cockpit.layout?.compact ?? false);
+      // ghosts right at the camera would fill the view from inside (GO: the PB ghost sits on the grid)
+      const c = this.renderer.camera.position;
+      for (const gv of [this.ghostView, this.topGhostView]) {
+        if (gv.visible && Math.hypot(gv.root.position.x - c.x, gv.root.position.z - c.z) < COCKPIT.NEAR_HIDE) gv.hide();
+      }
+    }
+    void simDt;
   }
 
   /** The previous step's pose (draw interpolation). */
@@ -1545,7 +1745,7 @@ export class Game {
     this.hud.setDebug(
       [
         `FPS ${this.fps.toFixed(0)}  steps/s ${this.stepsPerSec.toFixed(0)}  draw ${info.calls}  tri ${info.triangles}`,
-        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}  fov ${this.cameraRig.fovNow.toFixed(1)}  shake ${this.cameraRig.shake.trauma.toFixed(2)}  fx ${this.fx.particles.count}/${this.fx.smoke.count}/${this.fx.skidMarks.count}  SL ${this.fx.speedLines.intensity.toFixed(2)}`,
+        `state ${this.fsm.current}  timeScale ${this.timeFx.timeScale.toFixed(2)}  wall ${this.sim.run.contactsWall}  view ${this.director.cockpitShown ? 'cockpit' : 'chase'}${this.director.introQ !== null ? ` q ${this.director.introQ.toFixed(2)}${this.director.introPlan?.fallback ? ' FB' : ''}` : ''} δ ${(this.director.cockpit.gaze.delta / DEG).toFixed(1)}°  fov ${this.renderer.camera.fov.toFixed(1)}  shake ${this.cameraRig.shake.trauma.toFixed(2)}  fx ${this.fx.particles.count}/${this.fx.smoke.count}/${this.fx.skidMarks.count}  SL ${this.fx.speedLines.intensity.toFixed(2)}`,
         `in  thr ${d.throttle.toFixed(2)} brk ${d.brake.toFixed(2)} str ${d.steer.toFixed(2)} dr ${d.drift ? 1 : 0}`,
         `v ${carSpeed(c).toFixed(2)} vF ${forwardSpeed(c).toFixed(2)} slip ${(c.slip / DEG).toFixed(1)}° drift ${c.drifting ? c.driftDir : 0}`,
         `s ${tr.s.toFixed(1)} sU ${tr.sU.toFixed(1)} d ${tr.d.toFixed(2)} ψrel ${psiRel.toFixed(1)}°`,

@@ -1,5 +1,6 @@
 // On-screen touch controls (SPEC 3.8): steer pad ◀ ▶ (bottom left, slide across to switch), DRIFT +
-// BRAKE (bottom right), ↺ retry and AUTO-accel toggle (top right). Pointer Events, tracked per pointerId
+// BRAKE (bottom right), ↺ retry and AUTO-accel toggle (top right); v1.6 VIEW (3rd / 1st person, left of the
+// top row, while driving only: docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). Pointer Events, tracked per pointerId
 // in Input.touch (core/TouchRouter), so the left and right hands never interfere. Shown on coarse-pointer
 // devices, after the first touch, or with ?touch=1 (?touch=0 disables it). Adds `touch-ui` to <body>
 // for the responsive HUD layout.
@@ -36,6 +37,7 @@ export class TouchControls {
   private drift: HTMLDivElement;
   private brake: HTMLDivElement;
   private auto: HTMLDivElement;
+  private view: HTMLDivElement;
   private steerRect: DOMRect | null = null;
   private driving = true;
   /** WRECKED: a tap / click anywhere retries (SPEC 3.8). */
@@ -50,6 +52,7 @@ export class TouchControls {
     this.autoAccel = opts.autoAccel;
     this.root = div(ui, 'touch hidden');
     const top = div(this.root, 'touch-top');
+    this.view = div(top, 'touch-btn touch-view');
     this.auto = div(top, 'touch-btn touch-auto');
     const pause = div(top, 'touch-btn touch-pause', '❚❚');
     const retry = div(top, 'touch-btn touch-retry', '↺');
@@ -72,6 +75,10 @@ export class TouchControls {
     retry.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.input.pressVirtual('KeyR');
+    });
+    this.view.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.pressVirtual('KeyV');
     });
     this.auto.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -125,6 +132,13 @@ export class TouchControls {
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     if (opts.forced === true || (opts.forced === null && coarse)) this.enable();
     this.refreshAuto();
+    this.setView('chase');
+  }
+
+  /** VIEW button label: the current driving view. */
+  setView(view: 'chase' | 'cockpit'): void {
+    this.view.innerHTML = `VIEW<b>${view === 'cockpit' ? '1st' : '3rd'}</b>`;
+    this.view.classList.toggle('on', view === 'cockpit');
   }
 
   /** Auto-accel applies (touch UI on and the setting on). */
@@ -144,6 +158,7 @@ export class TouchControls {
     if (on === this.driving) return;
     this.driving = on;
     this.pads.classList.toggle('hidden', !on);
+    this.view.classList.toggle('hidden', !on);
     if (!on) this.release();
   }
 

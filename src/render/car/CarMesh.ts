@@ -31,6 +31,11 @@ export interface CarModel {
   readonly wheels: CarWheel[];
   /** Exhaust tips (children of body, facing −Z): afterfire anchors (SPEC 6.5). May be empty. */
   readonly exhausts: THREE.Object3D[];
+  /**
+   * Parts never seen from the driver's seat (wheels, tail / reverse lamps, pipes): hidden in the cockpit
+   * view (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.7). Optional.
+   */
+  readonly exteriorOnly?: THREE.Object3D[];
   setLights(lights: CarLights): void;
 }
 

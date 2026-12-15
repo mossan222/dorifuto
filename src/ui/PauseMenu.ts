@@ -1,4 +1,4 @@
-// Pause menu (SPEC 1.2 PAUSED): resume [Esc], retry [R], settings [O], title [Q]. Buttons go through
+// Pause menu (SPEC 1.2 PAUSED): resume [Esc], retry [R], view switch [V] (v1.6), settings [O], title [Q]. Buttons go through
 // Input as virtual key presses so the state handles taps and keys the same way.
 import { actionButton, el } from './dom';
 
@@ -12,6 +12,7 @@ export class PauseMenu {
     const list = el(box, 'menu-list');
     actionButton(list, '▶ 再開 <small>[Esc]</small>', () => press('Escape'));
     actionButton(list, '↺ リトライ <small>[R]</small>', () => press('KeyR'));
+    actionButton(list, '👁 視点切替 <small>[V]</small>', () => press('KeyV'));
     actionButton(list, '⚙ 設定 <small>[O]</small>', () => press('KeyO'));
     actionButton(list, '⌂ タイトルへ <small>[Q]</small>', () => press('KeyQ'));
   }

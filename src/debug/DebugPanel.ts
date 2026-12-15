@@ -261,6 +261,7 @@ export async function createDebugPanel(game: Game): Promise<void> {
     .onChange(() => game.setDebugFlags(st));
   tools.add({ crash: () => game.debugCrash() }, 'crash').name('強制クラッシュ（PLAYING 中）');
   tools.add({ boso: () => game.debugSpawnBosozoku() }, 'boso').name('暴走族を今すぐ出す（300 m 先）');
+  tools.add({ intro: () => game.debugReplayIntro() }, 'intro').name('スタート演出を再生（フル版）');
   tools
     .add({ dump: () => console.log(JSON.stringify(allConfigs(), null, 2)) }, 'dump')
     .name('TUNING ほか全設定を JSON 出力');

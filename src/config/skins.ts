@@ -26,6 +26,19 @@ export interface SkinColors {
   chrome?: string;
 }
 
+/** First-person interior colours (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.8). */
+export interface SkinCockpit {
+  /** Dash, pillars, door panels. */
+  dash: string;
+  /** Door top trims / header. */
+  trim: string;
+  /** Dash lip line, steering 12 o'clock marker. */
+  accent: string;
+  /** Meter dial lighting. */
+  meter: string;
+  needle: string;
+}
+
 export interface SkinDef {
   id: SkinId;
   /** Display name. */
@@ -33,6 +46,7 @@ export interface SkinDef {
   description: string;
   style: SkinStyle;
   colors: SkinColors;
+  cockpit: SkinCockpit;
   /** null = unlocked from the start. */
   unlock: SkinUnlockRule | null;
 }
@@ -44,6 +58,7 @@ export const SKINS: readonly SkinDef[] = [
     description: 'いつもの赤いホットハッチ。すべてはここから',
     style: 'sport',
     colors: { paint: PALETTE.carPaint },
+    cockpit: { dash: PALETTE.cockpitDash, trim: PALETTE.cockpitDash, accent: PALETTE.carPaint, meter: PALETTE.cockpitMeterWhite, needle: PALETTE.cockpitNeedleRed },
     unlock: null,
   },
   {
@@ -52,6 +67,7 @@ export const SKINS: readonly SkinDef[] = [
     description: '静かに、速く。黒塗りにクロームの S 字飾りをまとった洋型の一台',
     style: 'hearse',
     colors: { paint: PALETTE.skinHearsePaint, paint2: PALETTE.skinHearseCurtain, chrome: PALETTE.skinChrome },
+    cockpit: { dash: PALETTE.skinHearsePaint, trim: PALETTE.skinHearseCurtain, accent: PALETTE.skinChrome, meter: PALETTE.cockpitMeterLilac, needle: PALETTE.skinChrome },
     unlock: { kind: 'pb', courseId: 'bayside', mode: 'timeattack', maxMs: 55_000 },
   },
   {
@@ -60,6 +76,7 @@ export const SKINS: readonly SkinDef[] = [
     description: '白黒ツートンにリトラクタブルライト。80 年代の峠を駆けたハッチバックの面影',
     style: 'panda',
     colors: { paint: PALETTE.skinPandaWhite, paint2: PALETTE.skinPandaBlack },
+    cockpit: { dash: PALETTE.skinPandaBlack, trim: PALETTE.skinPandaWhite, accent: PALETTE.skinPandaWhite, meter: PALETTE.cockpitMeterLcd, needle: PALETTE.cockpitMeterLcd },
     unlock: { kind: 'pb', courseId: 'midtown', mode: 'timeattack', maxMs: 43_000 },
   },
 ];

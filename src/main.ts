@@ -13,6 +13,8 @@ import './ui/styles.css';
 // (or ?stage=N) the game starts at the title screen (SPEC 1.2 / 9.5). ?nodamage=1: no damage / crash (SPEC 9.6).
 // ?mode=timeattack | survival: game mode for this session (SPEC 12; not saved — default: the last mode
 // chosen on the course select).
+// v1.6 (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10): ?view=chase | cockpit start view, ?intro=0 no start intro
+// (this session only, not saved).
 // Debug only (?debug=1): ?jump=S adds a temporary jump with its lip at s = S to the started course
 // (TASKS 5-7 visual check, never saved in the course data; ?jumpfence=1 keeps its parapets).
 // ?jumpgap=S (&gap=L, default 40 m) adds a temporary gap jump (SPEC 13) with its lip at s = S (TASKS 6-6).
@@ -42,6 +44,9 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 const ghost = params.get('ghost') !== '0';
 const noDamage = params.get('nodamage') === '1';
 const mode = parseGameMode(params.get('mode'));
+const viewParam = params.get('view');
+const view = viewParam === 'cockpit' || viewParam === 'chase' ? viewParam : null;
+const intro = params.get('intro') !== '0';
 const bosoParam = params.get('bosozoku');
 const bosozoku = bosoParam === '0' ? 'off' : bosoParam === '1' || bosoParam === 'snake' || bosoParam === 'trio' ? 'on' : 'auto';
 const bosozokuPattern = bosoParam === 'snake' || bosoParam === 'trio' ? bosoParam : undefined;
@@ -87,7 +92,7 @@ ui.classList.add('is-booting');
 preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
 }).then(async () => {
-  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone });
+  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone, view, intro });
   setupPwa(game, ui, install);
   // all courses, shaders, textures and the first frame, behind the loading screen
   await game.warmup().catch((e: unknown) => console.warn('[render] warm-up failed', e));

@@ -53,6 +53,8 @@ export class Hud {
   private hpShown = -1;
   private vignette: HTMLDivElement;
   private flashEl: HTMLDivElement;
+  /** v1.6 cockpit view: mini-turbo level-up pulse on the screen edges. */
+  private pulseEl: HTMLDivElement;
   private wreck: HTMLDivElement;
   /** v1.1 wall near-pin gauge (SPEC 9.2) and the bosozoku warning (SPEC 11.4). */
   private pin: HTMLDivElement;
@@ -80,6 +82,7 @@ export class Hud {
     this.root = el(ui, 'hud');
     this.vignette = el(this.root, 'hud-vignette hidden');
     this.flashEl = el(this.root, 'hud-flash hidden');
+    this.pulseEl = el(this.root, 'hud-cockpit-pulse');
     const tl = el(this.root, 'hud-tl');
     const head = el(tl, 'hud-course-row');
     this.course = el(head, 'hud-course');
@@ -411,6 +414,15 @@ export class Hud {
     f.classList.remove('on');
     void f.offsetWidth; // restart the animation
     f.classList.add('on');
+  }
+
+  /** Cockpit view (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.9): the screen edges glow in the new MT colour. */
+  cockpitPulse(level: number, seconds: number): void {
+    const f = this.pulseEl;
+    f.className = 'hud-cockpit-pulse';
+    f.style.animationDuration = `${seconds}s`;
+    void f.offsetWidth; // restart the animation
+    f.className = `hud-cockpit-pulse lv${Math.max(1, Math.min(3, level))} on`;
   }
 
   /** WRECKED banner (SPEC 9.2): CRASH! (red) / COURSE OUT! (orange) + the retry hint. null hides it. */
