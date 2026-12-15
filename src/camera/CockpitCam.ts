@@ -32,8 +32,6 @@ export interface CockpitFrame {
   bodyPitch: number;
   bodyRoll: number;
   airPitch: number;
-  /** World y of the drift-button hop (partly taken back from the eye). */
-  hop: number;
   /** The chase rig's shake (shared trauma) and the user shake scale. */
   shake: Shake;
   shakeScale: number;
@@ -98,14 +96,14 @@ export class CockpitCam {
     const ch = Math.cos(car.heading);
     this.head.update(dt, car.vx * ch - car.vz * sh, car.vx * sh + car.vz * ch);
 
-    // eye: body-local point → world (suspension, landing sink and the hop come with the body)
+    // eye: body-local point → world (suspension and landing sink come with the body; the body has no
+    // drift-button hop in this view, CarView driftHopY, so the eye and the interior never bounce with it)
     const ho = this.head.offset;
     const a = clamp01(f.arrive);
     const ar = INTRO.ARRIVE;
     eye.set(st.eye.x + ho.x + ar.x * a, st.eye.y + ho.y + ar.y * a, st.eye.z + ho.z + ar.z * a);
     f.body.updateWorldMatrix(true, false);
     eye.applyMatrix4(f.body.matrixWorld);
-    eye.y -= f.hop * (1 - COCKPIT.HOP_KEEP);
     cam.position.copy(eye);
 
     // attitude: road pitch followed, body pitch / roll and bank mostly held level

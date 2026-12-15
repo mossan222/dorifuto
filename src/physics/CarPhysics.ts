@@ -32,6 +32,11 @@ export interface DriveInput {
   brake: number; // 0..1
   steer: number; // -1..1 (+1 = right)
   drift: boolean; // drift button held
+  /**
+   * Raw steer direction pressed right now (−1 / 0 / +1, unsmoothed; the latest press wins when both are
+   * held). Optional: the autopilot / bots leave it out and the drift side comes from `steer` alone.
+   */
+  steerDir?: -1 | 0 | 1;
 }
 
 /** Boost-derived modifiers (SPEC 3.7, envelope already applied) and the air mode (SPEC 11.2). */
@@ -167,9 +172,15 @@ export function stepCar(s: CarState, inp: DriveInput, dt: number, p: Tuning, mod
     if (!inp.drift) endDrift(s, 'release');
     else if (speed < p.DRIFT_EXIT_SPEED) endDrift(s, 'cancel');
   } else if (s.driftArm > 0) {
-    s.driftArm = Math.max(0, s.driftArm - dt);
+    // The smoothed steer lags the keys / pad: right after a flip (S-curve, keyboard roll-over, a finger
+    // sliding across the pad) it still sits on the side the player just left. Never lock the drift that
+    // way: wait for it to cross, holding the buffer meanwhile (the crossing takes ≤ 1 / steerReverse s).
+    const want = inp.steerDir ?? 0;
+    const lagging = want !== 0 && inp.steer * want < 0;
+    if (!lagging) s.driftArm = Math.max(0, s.driftArm - dt);
     if (
       inp.drift &&
+      !lagging &&
       speed >= p.DRIFT_MIN_SPEED &&
       forwardSpeed(s) > 0 &&
       Math.abs(inp.steer) >= p.DRIFT_STEER_DEADZONE

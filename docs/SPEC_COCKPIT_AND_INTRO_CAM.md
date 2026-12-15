@@ -180,7 +180,7 @@ w_s     = smoothstep(4, 12 m/s, speed) × (reverseEngaged ? 0 : 1)
 | `boost`（mt2/mt3/gate/boso） | 後方初速 `−0.35 / −0.5 / −0.6` m/s、ω 10, ζ 0.7（シートに押し付けられる感覚）。FOV キックは 0.5 倍 |
 | 横 G / 前後 G | `Δx = clamp(−a_lat × 0.004, ±0.035)`、`Δz = clamp(−a_long × 0.003, ±0.03)`（CarView の smoothAccel 相当を流用） |
 | crash / courseOut | チェイスへハードカット（2.1） |
-| ドリフトボタンのホップ | 実装: eye は body 追従なので、ホップ量の 70% を eye から差し引く（`COCKPIT.HOP_KEEP = 0.3`。画面全体が跳ねないように） |
+| ドリフトボタンのホップ | 実装: 1 人称視点では車体にホップを掛けない（`CarView driftHopY` が cockpit で 0）。eye も内装・ボンネットも動かず、画面が跳ねない（3 人称は従来どおり） |
 
 - 実装: `speedFloor` / `SCRAPE_FLOOR` の ×0.5 は `CameraRig.floorScale`（既定 1、1 人称表示中 0.5）で行う。
 
@@ -459,4 +459,4 @@ CameraDirector (新, src/camera)         … Game が保持。視点選択・イ
 | モジュール（4） | IntroCam.ts を分離 | CameraDirector に統合 |
 | ViewFade の RT（3.3） | cockpit 選択時に確保 | warmup で確保 |
 | シェイク下限 ×0.5（2.6） | — | `CameraRig.floorScale` |
-| ホップ（2.6） | — | eye からホップ量の 70% を差し引く（`HOP_KEEP`） |
+| ホップ（2.6） | — | 1 人称では車体ホップ 0（eye・内装とも不動） |

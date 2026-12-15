@@ -156,7 +156,6 @@ export const COCKPIT = {
   },
 
   // ---- misc ----
-  HOP_KEEP: 0.3, // share of the drift-button hop the eye keeps (the rest would bounce the whole view)
   NEAR_HIDE: 2.5, // m: ghosts / remote cars this close to the cockpit camera are hidden
   FADE_SWITCH: 0.12, // s crossfade of a V switch while driving
   FADE_FINISH: 0.18, // s cockpit → chase at the goal

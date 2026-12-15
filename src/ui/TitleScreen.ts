@@ -10,6 +10,8 @@ export class TitleScreen {
   private onlineBtn: HTMLDivElement;
   private onInstall: () => void = () => {};
   private onOnline: () => void = () => {};
+  /** Fullscreen toggle slot (ui/FullscreenUi.ts), above the install button. */
+  readonly fsSlot: HTMLDivElement;
 
   constructor(ui: HTMLElement, onTap: () => void) {
     this.root = el(ui, 'title-screen hidden');
@@ -22,9 +24,10 @@ export class TitleScreen {
     el(
       this.root,
       'title-help',
-      'W/↑ アクセル　S/↓ ブレーキ　A D/← → ステア　Space/Shift ドリフト　R リトライ　Esc ポーズ',
+      'W/↑ アクセル　S/↓ ブレーキ　A D/← → ステア　Space/Shift ドリフト　R リトライ　Esc ポーズ　F 全画面',
     );
     const corner = el(this.root, 'title-corner');
+    this.fsSlot = el(corner, 'fs-slot');
     this.installBtn = actionButton(corner, '', () => this.onInstall(), 'install-btn hidden');
     // the install button is not a "press any key" tap
     this.installBtn.addEventListener('click', (e) => e.stopPropagation());

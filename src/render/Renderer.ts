@@ -103,15 +103,20 @@ export class Renderer {
     this.scene.add(this.sky);
 
     // resize also covers rotation; the pixel ratio is re-read (moving between screens / zoom)
-    window.addEventListener('resize', () => {
+    this.resize = () => {
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (!(w > 0 && h > 0)) return;
       this.gl.setPixelRatio(Math.min(window.devicePixelRatio, maxRatio));
       this.gl.setSize(w, h);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-    });
+    };
+    window.addEventListener('resize', this.resize);
   }
+
+  /** Re-measure the container: size, pixel ratio and aspect (window resize, fullscreen switch). */
+  readonly resize: () => void;
 
   /** Vertex-coloured dome: horizon (= fog colour, so distant buildings melt into it) → zenith, plus sun glow. */
   private createSky(): THREE.Mesh {

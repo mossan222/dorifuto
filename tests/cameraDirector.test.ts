@@ -77,7 +77,6 @@ function setup(view: CameraView, intro = true) {
     bodyPitch: 0,
     bodyRoll: 0,
     airPitch: 0,
-    hop: 0,
     roadPsi: null,
     aspect: 16 / 9,
     viewportH: 720,

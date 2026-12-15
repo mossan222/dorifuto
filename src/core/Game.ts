@@ -472,7 +472,6 @@ export class Game {
       bodyPitch: 0,
       bodyRoll: 0,
       airPitch: 0,
-      hop: 0,
       roadPsi: null,
       aspect: 1,
       viewportH: 0,
@@ -1531,7 +1530,6 @@ export class Game {
     f.bodyPitch = cv.bodyPitch;
     f.bodyRoll = cv.bodyRoll;
     f.airPitch = cv.jumpPitch;
-    f.hop = cv.hop;
     f.aspect = this.renderer.camera.aspect;
     f.viewportH = this.renderer.gl.domElement.clientHeight || window.innerHeight;
     f.roadPsi = null;

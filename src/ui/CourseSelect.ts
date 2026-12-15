@@ -38,6 +38,8 @@ export class CourseSelect {
   private rankBtn: HTMLDivElement;
   /** Online ranking (SPEC 15.7): 🏆 on each card / [L]; null = online off (no buttons). */
   private onRanking: ((index: number) => void) | null = null;
+  /** Fullscreen toggle slot (ui/FullscreenUi.ts): top right, out of the card / button flow. */
+  readonly fsSlot: HTMLDivElement;
   selected = 0;
 
   constructor(
@@ -46,6 +48,7 @@ export class CourseSelect {
   ) {
     this.root = el(ui, 'select-screen hidden');
     el(this.root, 'select-title', 'COURSE SELECT');
+    this.fsSlot = el(this.root, 'fs-corner'); // not first / last child: the centring margins stay put
     const tabs = el(this.root, 'select-modes');
     for (const m of GAME_MODES) {
       this.tabs.set(m, actionButton(tabs, MODE.TAB_LABEL[m], () => this.actions.mode(m), `select-mode mode-${m}`));

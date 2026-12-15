@@ -39,7 +39,7 @@ function ramp(v: number, target: number, upTime: number, downTime: number, dt: n
 }
 
 export class Input {
-  readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
+  readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false, steerDir: 0 };
   /** On-screen touch buttons (fed by ui/TouchControls, tracked per pointerId). */
   readonly touch = new TouchRouter();
   /**
@@ -49,6 +49,10 @@ export class Input {
   autoAccel = false;
   private held = new Set<string>();
   private pressed = new Set<string>();
+  /** Left / right held at the last sample, and the side pressed last (left + right priority). */
+  private leftWas = false;
+  private rightWas = false;
+  private lastSide: -1 | 0 | 1 = 0;
 
   constructor(target: EventTarget = window) {
     target.addEventListener('keydown', (ev) => {
@@ -91,9 +95,9 @@ export class Input {
     return this.pressed.size > 0;
   }
 
-  /** Any key pressed this frame other than `code`. */
-  anyPressedExcept(code: string): boolean {
-    for (const c of this.pressed) if (c !== code) return true;
+  /** Any key pressed this frame other than `codes`. */
+  anyPressedExcept(...codes: string[]): boolean {
+    for (const c of this.pressed) if (!codes.includes(c)) return true;
     return false;
   }
 
@@ -108,7 +112,16 @@ export class Input {
     d.brake = ramp(d.brake, braking ? 1 : 0, r.brakeUp, r.brakeDown, dt);
     d.drift = this.any(KEYS.drift) || t.drift;
 
-    const target = (this.any(KEYS.right) || t.right ? 1 : 0) - (this.any(KEYS.left) || t.left ? 1 : 0);
+    // left + right together (keyboard roll-over in an S-curve, two fingers on the pad): the side pressed
+    // last wins, so the steer heads where the player is going instead of parking at 0
+    const left = this.any(KEYS.left) || t.left;
+    const right = this.any(KEYS.right) || t.right;
+    if (left && !this.leftWas) this.lastSide = -1;
+    if (right && !this.rightWas) this.lastSide = 1;
+    this.leftWas = left;
+    this.rightWas = right;
+    const target: -1 | 0 | 1 = left && right ? this.lastSide : right ? 1 : left ? -1 : 0;
+    d.steerDir = target;
     let rate: number;
     if (target === 0) rate = r.steerReturn;
     else if (d.steer !== 0 && Math.sign(target) !== Math.sign(d.steer)) rate = r.steerReverse;
@@ -123,6 +136,7 @@ export class Input {
     this.drive.throttle = 0;
     this.drive.brake = 0;
     this.drive.steer = 0;
+    this.drive.steerDir = 0;
     this.drive.drift = false;
   }
 

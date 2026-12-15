@@ -3076,3 +3076,35 @@ body.touch-ui .select-help {
     font-size: 16px;
   }
 }
+
+/* ---- Fullscreen toggle (ui/FullscreenUi.ts): menu screens only, never over a run ---- */
+.fs-slot {
+  display: contents; /* no extra flex gap when the button is hidden (installed app) */
+}
+.fs-corner {
+  position: absolute;
+  top: calc(10px + var(--sat));
+  left: calc(14px + var(--sal)); /* the touch buttons own the top right */
+  z-index: 2;
+}
+.fs-btn.on {
+  background: rgba(51, 230, 255, 0.3);
+}
+.fs-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(24px + var(--sab));
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: calc(100% - 32px - var(--sal) - var(--sar));
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(16, 22, 34, 0.94);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(51, 230, 255, 0.35);
+  text-shadow: none;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+}

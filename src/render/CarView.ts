@@ -38,6 +38,17 @@ export const CAR_VIEW = {
 
 export type CarViewMode = 'chase' | 'cockpit';
 
+/**
+ * Drift-button hop height (m) `pressAge` s after the press. 0 in the cockpit view: the first-person eye rides
+ * the body, so a hop would bounce the whole picture (and taking it back from the eye alone would make the
+ * dash / bonnet jump against the camera instead). The chase view keeps the full hop.
+ */
+export function driftHopY(pressAge: number, mode: CarViewMode): number {
+  const c = CAR_VIEW;
+  if (mode === 'cockpit' || !(pressAge < c.hopTime)) return 0;
+  return c.hopHeight * Math.sin((Math.PI * pressAge) / c.hopTime);
+}
+
 export class CarView {
   readonly root = new THREE.Group();
   /** First-person interior (shown in the cockpit view only). */
@@ -107,7 +118,7 @@ export class CarView {
     return this.skin.style;
   }
 
-  /** Suspension pitch / roll (rad, body rotation x / z), jump pitch and the drift-button hop (m). */
+  /** Suspension pitch / roll (rad, body rotation x / z), jump pitch and the drift-button hop applied (m). */
   get bodyPitch(): number {
     return this.pitch;
   }
@@ -210,7 +221,7 @@ export class CarView {
    */
   sync(pose: RenderPose, car: CarState, lights: CarLights, dt: number, air: { airborne: boolean; vy: number } | null = null): void {
     const c = CAR_VIEW;
-    const hop = car.pressAge < c.hopTime ? c.hopHeight * Math.sin((Math.PI * car.pressAge) / c.hopTime) : 0;
+    const hop = driftHopY(car.pressAge, this.mode);
     if (dt > 0) {
       const target = air?.airborne ? -Math.atan2(air.vy, Math.max(1, Math.hypot(car.vx, car.vz))) * JUMP.JUMP_PITCH_GAIN : 0;
       this.airPitch += (target - this.airPitch) * (1 - Math.exp(-JUMP_VIEW.PITCH_RATE * dt));

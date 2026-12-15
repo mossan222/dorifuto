@@ -5,6 +5,7 @@ import { onlineMode } from './online/env';
 import { InstallController } from './pwa/install';
 import { setupPwa } from './pwa/setup';
 import { preloadCityAssets } from './render/builders/CityModels';
+import { setupFullscreen } from './ui/FullscreenUi';
 import './ui/styles.css';
 
 // URL parameters (SPEC 9.6): ?course=N (1-based, ?stage=N is an alias), ?debug=1, ?bot=1, ?city=0,
@@ -94,6 +95,7 @@ preloadCityAssets((loaded, total) => {
 }).then(async () => {
   const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone, view, intro });
   setupPwa(game, ui, install);
+  setupFullscreen(game, ui);
   // all courses, shaders, textures and the first frame, behind the loading screen
   await game.warmup().catch((e: unknown) => console.warn('[render] warm-up failed', e));
   if (online !== 'off' && onlineSetup) {

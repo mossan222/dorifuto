@@ -38,7 +38,6 @@ export interface DirectorFrame {
   bodyPitch: number;
   bodyRoll: number;
   airPitch: number;
-  hop: number;
   roadPsi: number | null;
   aspect: number;
   viewportH: number;
@@ -216,7 +215,6 @@ export class CameraDirector {
         bodyPitch: f.bodyPitch,
         bodyRoll: f.bodyRoll,
         airPitch: f.airPitch,
-        hop: f.hop,
         shake: rig.shake,
         shakeScale: rig.shakeScale,
         kickFov: rig.fovKick,

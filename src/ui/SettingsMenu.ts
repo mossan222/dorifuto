@@ -85,11 +85,14 @@ export class SettingsMenu {
     this.nameEl = el(this.nameRow, 'settings-name-val', '', 'span');
     actionButton(this.nameRow, '変更 <small>[N]</small>', () => this.onName(), 'settings-btn settings-name-btn');
     el(this.nameRow, 'settings-name-note', '端末のデータを消すと別のプレイヤー扱いになり、記録は引き継がれません');
+    this.fsSlot = el(foot, 'fs-slot');
     this.installBtn = actionButton(foot, '', () => this.onInstall(), 'install-btn hidden');
     this.versionEl = el(foot, 'app-version mono');
   }
 
   private installBtn: HTMLDivElement;
+  /** Fullscreen toggle slot (ui/FullscreenUi.ts), above the install button. */
+  readonly fsSlot: HTMLDivElement;
   private nameRow: HTMLDivElement;
   private nameEl: HTMLSpanElement;
   private onName: () => void = () => {};
