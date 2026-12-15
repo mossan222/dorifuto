@@ -15,7 +15,8 @@ import { createMockBackend } from '../src/online/mock';
 import { OnlineService } from '../src/online/OnlineService';
 import { OnlineStore } from '../src/online/OnlineStore';
 import { boardConfigs, courseBoardKey } from '../src/online/ranking/boardKey';
-import { decodeTopGhost, encodeTopGhost, ghostPath, TopGhostService } from '../src/online/ranking/topGhost';
+import { decodeTopGhost, encodeTopGhost, ghostPath, topGhostName, TopGhostService } from '../src/online/ranking/topGhost';
+import { saveName } from '../src/online/PlayerName';
 
 const META = { courseId: bayside.id, courseVersion: bayside.version };
 const BOARD = courseBoardKey(bayside);
@@ -191,6 +192,58 @@ describe('TopGhostService', () => {
     // cached: a later read does not reach the database again
     db.root = {};
     expect(await p.svc.fetch(BOARD, 'survival', META)).toBeNull();
+  });
+});
+
+describe('#1 ghost tag name (never a stale default name)', () => {
+  const ghosts = (db: MemoryDb) => (db.root.v1 as Record<string, Record<string, Record<string, Record<string, { uid: string; name: string }>>>>).ghosts[BOARD].survival;
+
+  it('topGhostName: ranking name > stored ghost name > ???', () => {
+    expect(topGhostName('DRIVER-0421', 'KAZE')).toBe('KAZE');
+    expect(topGhostName('KAZE', null)).toBe('KAZE');
+    expect(topGhostName('', undefined)).toBe('???');
+    expect(topGhostName(undefined, '  ')).toBe('???');
+    expect(topGhostName(undefined, 'KAZE')).toBe('KAZE');
+  });
+
+  it('an old ghost stored as DRIVER-#### (or without a name) shows the #1 ranking name', async () => {
+    const db = seeded({}, 40_000);
+    (db.root.v1 as Record<string, Record<string, Record<string, Record<string, { name: string }>>>>).lb[BOARD].survival.me.name = 'KAZE';
+    (db.root.v1 as Record<string, unknown>).ghosts = { [BOARD]: { survival: { uid: 'me', name: 'DRIVER-0421', timeMs: 40_000, at: 1, data: encodeTopGhost(pbGhost(40))! } } };
+    expect((await player(db, 'a').svc.fetch(BOARD, 'survival', META))?.name).toBe('KAZE');
+    delete (ghosts(db) as Partial<{ name: string }>).name;
+    expect((await player(db, 'b').svc.fetch(BOARD, 'survival', META))?.name).toBe('KAZE');
+  });
+
+  it('no name at the goal → register and send: the ghost carries the registered name', async () => {
+    const db = seeded({ a: 50_000 }, 40_000);
+    const me = player(db, 'me');
+    me.store.mutate((d) => (d.name = null));
+    expect(await me.svc.offer(BOARD, 'survival', 40_000, pbData(40), META)).toBe('skip'); // not registered yet
+    me.store.mutate((d) => (d.onlineBest[BOARD] = { survival: 40_000 }));
+    expect((await saveName(me.online, me.store, 'KAZE', [BOARD])).ok).toBe(true);
+    expect(await me.svc.offer(BOARD, 'survival', 40_000, pbData(40), META)).toBe('sent');
+    expect(ghosts(db).name).toBe('KAZE');
+    expect((await player(db, 'a').svc.fetch(BOARD, 'survival', META))?.name).toBe('KAZE');
+  });
+
+  it('a rename after taking #1 renames the ghost too (and the tag follows)', async () => {
+    const db = seeded({ a: 50_000 }, 40_000);
+    const me = player(db, 'me');
+    me.store.mutate((d) => (d.name = 'DRIVER-0421'));
+    expect(await me.svc.offer(BOARD, 'survival', 40_000, pbData(40), META)).toBe('sent');
+    const a = player(db, 'a');
+    expect((await a.svc.fetch(BOARD, 'survival', META))?.name).toBe('ME'); // ranking name wins
+    me.store.mutate((d) => (d.onlineBest[BOARD] = { survival: 40_000 }));
+    expect((await saveName(me.online, me.store, 'KAZE', [BOARD])).ok).toBe(true);
+    expect(ghosts(db).name).toBe('KAZE');
+    a.svc.clear();
+    expect((await a.svc.fetch(BOARD, 'survival', META))?.name).toBe('KAZE');
+    // somebody else's ghost is never renamed
+    const b = player(db, 'a');
+    b.store.mutate((d) => (d.onlineBest[BOARD] = { survival: 50_000 }));
+    await saveName(b.online, b.store, 'OTHER', [BOARD]);
+    expect(ghosts(db)).toMatchObject({ uid: 'me', name: 'KAZE' });
   });
 });
 

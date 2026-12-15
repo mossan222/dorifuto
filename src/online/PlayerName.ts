@@ -5,6 +5,7 @@ import { GAME_MODES } from '../gameplay/GameMode';
 import { SERVER_TIMESTAMP, type Result } from './backend/Backend';
 import type { OnlineService } from './OnlineService';
 import type { OnlineStore } from './OnlineStore';
+import { ghostPath } from './ranking/topGhost';
 
 export type NameError = 'empty' | 'long' | 'chars' | 'emoji' | 'ng';
 export type NameCheck = { ok: true; name: string } | { ok: false; error: NameError };
@@ -76,6 +77,11 @@ export async function saveName(
       if (best[board]?.[mode] === undefined) continue;
       // name-only update: timeMs / at unchanged (allowed by the rules); failures are not fatal
       await online.run((b) => b.update(`/v1/lb/${board}/${mode}/${online.uid}`, { name }));
+      // the own #1 ghost carries the name too (SPEC 15.11): rename it so it never keeps an older name
+      const owner = await online.run((b) => b.get<string>(`${ghostPath(board, mode)}/uid`));
+      if (owner.ok && owner.value === online.uid) {
+        await online.run((b) => b.update(ghostPath(board, mode), { name, at: SERVER_TIMESTAMP }));
+      }
     }
   }
   return r;

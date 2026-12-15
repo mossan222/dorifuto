@@ -139,6 +139,7 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
           if (left > 0) return `あと ${Math.ceil(left / 1000)} 秒で変更できます`;
           const r = await saveName(online, store, c.name, ranking.boardKeys);
           playerSynced = r.ok;
+          topGhosts.clear(); // the next #1 ghost tag reads the new name
           log(`name saved (${r.ok ? 'online' : r.reason})`);
           refreshName();
           panel.refresh(true);

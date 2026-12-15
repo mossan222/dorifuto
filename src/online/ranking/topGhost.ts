@@ -39,6 +39,19 @@ export interface TopGhost {
 
 export const ghostPath = (board: string, mode: GameMode): string => `/v1/ghosts/${board}/${mode}`;
 
+const validName = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+
+/**
+ * The name on the #1 ghost's tag: the ghost owner's ranking entry name (kept up to date by saveName, so a
+ * renamed #1 / an old ghost stored with an earlier name shows the current name), else the name stored with
+ * the ghost, else `???`.
+ */
+export function topGhostName(ghostName: unknown, rankName: unknown): string {
+  if (validName(rankName)) return rankName;
+  if (validName(ghostName)) return ghostName;
+  return '???';
+}
+
 /** Resample `g` to `rate` Hz (the last sample is the end pose) and pack it; null if a delta overflows. */
 export function encodeTopGhost(g: GhostPlayer, rate: number = TOP_GHOST.RATE): string | null {
   const n = Math.max(2, Math.ceil(g.duration * rate - 1e-9) + 1);
@@ -136,6 +149,11 @@ export class TopGhostService {
     this.cache.delete(`${board}/${mode}`);
   }
 
+  /** Forget every cached ghost (after a name change). */
+  clear(): void {
+    this.cache.clear();
+  }
+
   /**
    * The #1 ghost of board × mode for course `meta` (null: none, own, broken, online off / offline). Results
    * are cached CACHE_TTL (failures FAIL_TTL). `includeOwn`: also when the #1 is this player.
@@ -151,6 +169,12 @@ export class TopGhostService {
       try {
         const r = await this.online.run((b) => b.get<Partial<TopGhostRecord>>(ghostPath(board, mode)));
         ghost = r.ok ? this.parse(r.value, meta) : null;
+        if (ghost) {
+          // the owner's current ranking name wins over the name stored with the ghost (renamed / old ghosts)
+          const uid = ghost.uid;
+          const n = await this.online.run((b) => b.get<string>(`${lbPath(board, mode, uid)}/name`));
+          ghost.name = topGhostName(ghost.name, n.ok ? n.value : null);
+        }
         this.cache.set(key, { ghost, at: t, ok: r.ok });
       } catch (e) {
         this.log('top ghost fetch', e);
@@ -168,7 +192,7 @@ export class TopGhostService {
       this.log('top ghost: broken data');
       return null;
     }
-    return { uid: v.uid, name: typeof v.name === 'string' ? v.name : '???', timeMs: v.timeMs, player };
+    return { uid: v.uid, name: topGhostName(v.name, null), timeMs: v.timeMs, player };
   }
 
   /**
