@@ -1,22 +1,39 @@
 // Settings (SPEC 5.6, TASKS 4-9): volume, camera shake, FOV effects, speed lines, ghost, the online #1's
-// ghost (v1.4, SPEC 15.11), camera view / start intro (v1.6, docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). Modal over the course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter
+// ghost (v1.4, SPEC 15.11), camera view / start intro (v1.6, docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10), weather / rear
+// view (v1.7, docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.6: the weather row is locked during a run). Modal over the course select / pause menu. Keys: ↑ ↓ row, ← → change, Enter
 // toggle, Esc / O close; a toggle row toggles when tapped anywhere on it, a level row with − / +. Each change
 // is saved and applied at once through onChange (Game.applySettings → core/settingsApply.ts).
 import type { Input } from '../core/Input';
+import { REAR_VIEW_LABEL, REAR_VIEWS } from '../config/rearView';
+import { WEATHER_LABEL, WEATHERS } from '../config/weather';
 import { CAMERA_VIEWS, type Settings } from '../save/SaveStore';
 import { actionButton, el } from './dom';
 
 type Row =
   | { key: 'volume' | 'shake'; label: string; kind: 'level'; step: number }
   | { key: 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost' | 'introCam'; label: string; kind: 'toggle' }
-  | { key: 'cameraView'; label: string; kind: 'choice' };
+  | { key: ChoiceKey; label: string; kind: 'choice' };
+
+type ChoiceKey = 'cameraView' | 'weather' | 'rearView';
 
 /** Labels of the camera view choice row. */
 export const CAMERA_VIEW_LABEL: Record<Settings['cameraView'], string> = { chase: '3人称', cockpit: '1人称' };
 
+/** Values and labels of every choice row. */
+const CHOICES: { [K in ChoiceKey]: { list: readonly Settings[K][]; label: Record<Settings[K], string> } } = {
+  cameraView: { list: CAMERA_VIEWS, label: CAMERA_VIEW_LABEL },
+  weather: { list: WEATHERS, label: WEATHER_LABEL },
+  rearView: { list: REAR_VIEWS, label: REAR_VIEW_LABEL },
+};
+
+/** Shown on the weather row while it is locked (during a run). */
+export const WEATHER_LOCKED_NOTE = 'コース選択で変更できます';
+
 const ROWS: Row[] = [
   { key: 'volume', label: '音量', kind: 'level', step: 0.1 },
   { key: 'cameraView', label: 'カメラ視点 [V]', kind: 'choice' },
+  { key: 'rearView', label: '後方表示（1人称）', kind: 'choice' },
+  { key: 'weather', label: '天候', kind: 'choice' },
   { key: 'introCam', label: 'スタート演出', kind: 'toggle' },
   { key: 'shake', label: 'カメラシェイク', kind: 'level', step: 0.25 },
   { key: 'fovFx', label: 'FOV 演出（速度・ブースト）', kind: 'toggle' },
@@ -25,12 +42,32 @@ const ROWS: Row[] = [
   { key: 'topGhost', label: 'ランキング1位ゴースト', kind: 'toggle' },
 ];
 
-export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost' | 'cameraView' | 'introCam'>>;
+export type SettingsPatch = Partial<Pick<Settings, 'volume' | 'shake' | 'fovFx' | 'speedLines' | 'showGhost' | 'topGhost' | 'cameraView' | 'introCam' | 'weather' | 'rearView'>>;
+
+/** Next value of a choice (wraps both ways; an unknown value → the first). */
+export function nextChoice<T>(list: readonly T[], v: T, dir: -1 | 1): T {
+  const i = list.indexOf(v);
+  if (i < 0) return list[0];
+  return list[(i + dir + list.length) % list.length];
+}
 
 /** Next value of the camera view choice (wraps both ways). */
 export function nextCameraView(v: Settings['cameraView'], dir: -1 | 1): Settings['cameraView'] {
-  const i = CAMERA_VIEWS.indexOf(v);
-  return CAMERA_VIEWS[(i + dir + CAMERA_VIEWS.length) % CAMERA_VIEWS.length];
+  return nextChoice(CAMERA_VIEWS, v, dir);
+}
+
+/**
+ * The patch a change of row `key` by `dir` makes, or null when nothing changes (the weather row while locked).
+ * Pure: tested in tests/menus.test.ts.
+ */
+export function settingsChange(values: Settings, key: Row['key'], dir: -1 | 1, weatherLocked = false): SettingsPatch | null {
+  const r = ROWS.find((x) => x.key === key);
+  if (!r) return null;
+  if (r.kind === 'level') return { [r.key]: stepLevel(values[r.key], r.step, dir) };
+  if (r.kind === 'toggle') return { [r.key]: !values[r.key] };
+  if (r.key === 'weather' && weatherLocked) return null;
+  const c = CHOICES[r.key] as { list: readonly unknown[] };
+  return { [r.key]: nextChoice(c.list, values[r.key], dir) } as SettingsPatch;
 }
 
 /** Next value of a 0..1 level stepped by ±step (rounded to the step grid). */
@@ -45,6 +82,7 @@ export class SettingsMenu {
   private valueEls: HTMLSpanElement[] = [];
   private cur = 0;
   private values!: Settings;
+  private weatherLocked = false;
   open = false;
 
   constructor(
@@ -117,8 +155,10 @@ export class SettingsMenu {
     this.installBtn.classList.toggle('hidden', label === null);
   }
 
-  show(values: Settings): void {
+  /** weatherLocked: during a run the weather row is greyed out (change it on the course select). */
+  show(values: Settings, weatherLocked = false): void {
     this.values = { ...values };
+    this.weatherLocked = weatherLocked;
     this.open = true;
     this.focus(0);
     this.refresh();
@@ -158,10 +198,8 @@ export class SettingsMenu {
   private change(i: number, dir: -1 | 1): void {
     const r = ROWS[i];
     this.focus(i);
-    const patch: SettingsPatch = {};
-    if (r.kind === 'level') patch[r.key] = stepLevel(this.values[r.key], r.step, dir);
-    else if (r.kind === 'choice') patch[r.key] = nextCameraView(this.values[r.key], dir);
-    else patch[r.key] = !this.values[r.key];
+    const patch = settingsChange(this.values, r.key, dir, this.weatherLocked);
+    if (!patch) return;
     Object.assign(this.values, patch);
     this.refresh();
     this.onChange(patch);
@@ -170,8 +208,16 @@ export class SettingsMenu {
   private refresh(): void {
     ROWS.forEach((r, i) => {
       const v = this.values[r.key];
+      const locked = r.key === 'weather' && this.weatherLocked;
       this.valueEls[i].textContent =
-        r.kind === 'level' ? `${Math.round((v as number) * 100)}%` : r.kind === 'choice' ? CAMERA_VIEW_LABEL[v as Settings['cameraView']] : v ? 'ON' : 'OFF';
+        r.kind === 'level'
+          ? `${Math.round((v as number) * 100)}%`
+          : r.kind === 'choice'
+            ? (CHOICES[r.key].label as Record<string, string>)[v as string] + (locked ? `（${WEATHER_LOCKED_NOTE}）` : '')
+            : v
+              ? 'ON'
+              : 'OFF';
+      this.rowEls[i].classList.toggle('locked', locked);
       this.valueEls[i].classList.toggle('off', v === false || v === 0);
       if (r.kind === 'toggle') this.rowEls[i].setAttribute('aria-checked', v ? 'true' : 'false');
     });

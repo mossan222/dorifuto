@@ -30,6 +30,8 @@ export class HeadlightPool {
   /** Per column: s of the previous row (projection hint). */
   private readonly hint: Float64Array;
   private readonly cfg = HEADLIGHT;
+  /** v1.7 weather: beam length multiplier (wet road / fog). */
+  private farMul = 1;
 
   constructor() {
     const c = this.cfg;
@@ -82,6 +84,12 @@ export class HeadlightPool {
     this.mesh.renderOrder = 2;
   }
 
+  /** v1.7 weather: brightness (material colour, a uniform × the vertex colours) and length multipliers. */
+  setWeather(mul: number, farMul: number): void {
+    (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(mul);
+    this.farMul = farMul;
+  }
+
   /**
    * Lay the pool ahead of the car. sHint: the car's track position (projection hint); groundAt: terrain
    * height off the road (null = clamp to the road edge height).
@@ -95,7 +103,7 @@ export class HeadlightPool {
     this.hint.fill(sHint + c.NEAR);
     for (let j = 0; j <= c.ROWS; j++) {
       const u = j / c.ROWS;
-      const f = c.NEAR + (c.FAR - c.NEAR) * u;
+      const f = c.NEAR + (c.FAR * this.farMul - c.NEAR) * u;
       const half = c.HALF_W_NEAR + (c.HALF_W_FAR - c.HALF_W_NEAR) * u;
       for (let i = 0; i <= c.COLS; i++) {
         const l = ((i / c.COLS) * 2 - 1) * half; // + = right

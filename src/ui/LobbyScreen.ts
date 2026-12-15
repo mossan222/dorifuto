@@ -88,6 +88,8 @@ export class LobbyScreen {
     actionButton(bar, '退出 <small>[Esc]</small>', () => h.leave());
     this.statusEl = el(box, 'lobby-status');
     this.helpEl = el(box, 'lobby-help');
+    // v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.8): the weather is not synced
+    el(box, 'lobby-help lobby-weather-note', '天候は各自の設定で表示されます');
     this.root.addEventListener('pointerdown', (e) => e.stopPropagation());
   }
 

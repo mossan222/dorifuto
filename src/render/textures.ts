@@ -596,3 +596,57 @@ export function landingLightTexture(rows: number): THREE.Texture {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+
+/**
+ * v1.7 windshield drops (render/fx/Windshield.ts, SPEC_WEATHER_AND_REAR_VIEW 3.3 R-4): data texture, made once.
+ * R = drop shape with a highlight, G = appear phase 0..1 (per drop), B = drop size; tiles seamlessly.
+ */
+export function raindropTexture(size: number, drops: number, seed = 0x7a1d): THREE.Texture {
+  const key = `raindrop.${size}.${drops}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const [c, g] = canvas(size, size);
+  const img = g.createImageData(size, size);
+  const px = img.data;
+  for (let i = 3; i < px.length; i += 4) px[i] = 255;
+  let s = seed >>> 0;
+  const rnd = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let k = 0; k < drops; k++) {
+    const cx = rnd() * size;
+    const cy = rnd() * size;
+    const r = size * (0.008 + 0.022 * rnd() * rnd());
+    const phase = rnd();
+    const ry = r * (1 + 0.35 * rnd()); // a little elongated
+    const R = Math.ceil(ry) + 1;
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const u = dx / r;
+        const v = dy / ry;
+        const d2 = u * u + v * v;
+        if (d2 > 1) continue;
+        // body darker, a highlight up-left, bright rim at the bottom
+        const hl = Math.max(0, 1 - ((u + 0.35) ** 2 + (v + 0.35) ** 2) * 6);
+        const val = Math.min(1, 0.35 + 0.25 * d2 + 0.8 * hl);
+        const x = (((Math.round(cx) + dx) % size) + size) % size;
+        const y = (((Math.round(cy) + dy) % size) + size) % size;
+        const o = (y * size + x) * 4;
+        const R8 = Math.round(val * 255);
+        if (R8 > px[o]) {
+          px[o] = R8;
+          px[o + 1] = Math.round(phase * 255);
+          px[o + 2] = Math.round(Math.min(1, r / (size * 0.03)) * 255);
+        }
+      }
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = finish(key, c, true, false);
+  t.anisotropy = 1;
+  return t;
+}

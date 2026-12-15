@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GROUND_BLOCKS, HAIRPIN_VIEW, HIGHWAY_CITY } from '../config/highwayCity';
 import { DECK } from '../config/highwayCity';
 import { PALETTE } from '../config/palette';
+import type { WeatherLook } from '../config/weather';
 import type { CourseDef } from '../courses/CourseTypes';
 import type { Track } from '../physics/track/Track';
 import { buildBuildings } from './builders/Buildings';
@@ -46,6 +47,10 @@ export interface CourseView {
   cull(camera: THREE.PerspectiveCamera, fogFar: number): number;
   /** Touge: terrain height at (x, z) (camera clearance, course-out fall). Absent on city courses. */
   groundAt?: (x: number, z: number) => number;
+  /** v1.7 weather: night sky parts / far city silhouettes shown or not (visibility and opacity only). */
+  setWeather(look: WeatherLook): void;
+  /** v1.7 rear mirror: heavy scenery hidden during its pass (city chunks, props, far silhouettes, sky). */
+  readonly mirrorHide: readonly THREE.Object3D[];
 }
 
 export interface CourseViewOptions {
@@ -122,9 +127,11 @@ function buildTouge(course: CourseDef, track: Track, opts: CourseViewOptions): C
   for (const t of ground.tiles) culler.add(t.mesh, t.sphere);
   const road = buildTougeRoad(course, track, terrain);
   group.add(road.group);
+  const mirrorHide: THREE.Object3D[] = [];
   if (!opts.noCity) {
     const props = buildTougeProps(generateTougeProps(track, terrain, seed));
     group.add(props);
+    mirrorHide.push(props);
     const sphere = new THREE.Sphere();
     for (const im of props.children as THREE.InstancedMesh[]) {
       if (!im.boundingSphere) continue;
@@ -134,6 +141,7 @@ function buildTouge(course: CourseDef, track: Track, opts: CourseViewOptions): C
   }
   const sky = buildNightSky(track, terrain, seed, !opts.noCity);
   group.add(sky.group);
+  mirrorHide.push(...sky.mirrorHide);
   const gates = buildGateView(course, track);
   group.add(gates.group);
   const hazards = buildHazardView(track);
@@ -146,6 +154,10 @@ function buildTouge(course: CourseDef, track: Track, opts: CourseViewOptions): C
     group,
     gates,
     groundAt: (x, z) => terrain.heightAt(x, z),
+    mirrorHide,
+    setWeather(look) {
+      sky.setWeather(look);
+    },
     checkpointGlow(i) {
       if (i >= 0 && i < glowAt.length) glowAt[i] = now;
     },
@@ -208,6 +220,8 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
 
   const lamps = lampPlacements(track);
   const culler = new FogCuller<THREE.Object3D>();
+  const mirrorHide: THREE.Object3D[] = [];
+  let towers: THREE.Object3D | null = null;
   if (opts.noCity) {
     group.add(buildGround(groundBounds, null));
     group.add(buildProps({ trees: [], lamps, cones: [] }, course.scenery.seed));
@@ -215,16 +229,22 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
     const layout = generateHighwayCity(track, course.scenery, cityCatalog());
     group.add(buildGround(groundBounds, layout.sea));
     if (layout.sea) group.add(buildSea(layout.sea));
-    group.add(buildSkylineTowers(layout.towers));
+    towers = buildSkylineTowers(layout.towers);
+    group.add(towers);
     const models = buildHighwayCityModels(layout, lamps);
     group.add(models.group);
+    mirrorHide.push(towers, models.group);
     const box = new THREE.Box3();
     const sphere = new THREE.Sphere();
     for (const chunk of models.group.children) {
       box.setFromObject(chunk).getBoundingSphere(sphere);
       culler.add(chunk, { x: sphere.center.x, y: sphere.center.y, z: sphere.center.z, r: sphere.radius });
     }
-    if (models.fallbackLots.length) group.add(buildBuildings(models.fallbackLots, course.scenery.seed));
+    if (models.fallbackLots.length) {
+      const b = buildBuildings(models.fallbackLots, course.scenery.seed);
+      group.add(b);
+      mirrorHide.push(b);
+    }
     if (models.fallbackLamps.length) {
       group.add(buildProps({ trees: [], lamps: models.fallbackLamps, cones: [] }, course.scenery.seed));
     }
@@ -236,6 +256,10 @@ function build(course: CourseDef, track: Track, opts: CourseViewOptions): Course
   return {
     group,
     gates,
+    mirrorHide,
+    setWeather(look) {
+      if (towers) towers.visible = look.towers;
+    },
     checkpointGlow(i) {
       if (i >= 0 && i < glowAt.length) glowAt[i] = now;
     },

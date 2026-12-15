@@ -17,6 +17,7 @@ import { JumpProfile } from '../../physics/track/JumpProfile';
 import { createTrackPoint, type Track } from '../../physics/track/Track';
 import { merge, painted, place } from '../geometry';
 import { asphaltTexture, checkerTexture, curveSignTexture, signPanelTexture } from '../textures';
+import { fogResist, registerRoad } from '../weather/fogResist';
 
 /** One cross-section station along a swept strip. */
 export interface Ring {
@@ -307,8 +308,8 @@ let mats: DeckMaterials | null = null;
 function materials(): DeckMaterials {
   if (!mats) {
     mats = {
-      road: lambert({ color: '#ffffff', map: asphaltTexture() }),
-      lines: lambert({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      road: registerRoad(lambert({ color: '#ffffff', map: asphaltTexture() })),
+      lines: fogResist(lambert({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'mark'),
       structure: lambert({ vertexColors: true, side: THREE.DoubleSide }),
     };
   }

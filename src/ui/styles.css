@@ -3108,3 +3108,234 @@ body.touch-ui .select-help {
   font-weight: 700;
   pointer-events: none;
 }
+
+/* ---- v1.7: weather tabs (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.6) ---- */
+.select-weathers {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.select-weather {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 30px;
+  min-width: 96px;
+  box-sizing: border-box;
+  padding: 4px 12px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(16, 22, 34, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  opacity: 0.6;
+  touch-action: manipulation;
+}
+.select-weather.sel {
+  opacity: 1;
+}
+.select-weather.weather-clear.sel {
+  background: rgba(220, 160, 40, 0.85);
+}
+.select-weather.weather-rain.sel {
+  background: rgba(60, 110, 190, 0.85);
+}
+.select-weather.weather-fog.sel {
+  background: rgba(130, 145, 160, 0.85);
+}
+.select-weather-icon {
+  position: absolute;
+  top: 8px;
+  right: 34px;
+  font-size: 13px;
+  opacity: 0.8;
+}
+.settings-row.locked .settings-val {
+  opacity: 0.45;
+  font-size: 0.85em;
+}
+@media (max-height: 500px) {
+  .select-weathers {
+    margin-top: 4px;
+  }
+  .select-weather {
+    min-height: 26px;
+    min-width: 80px;
+    padding: 2px 10px;
+    font-size: 11px;
+  }
+  .select-weather-icon {
+    top: 5px;
+    right: 26px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 600px) {
+  .select-weather {
+    min-width: 0;
+    flex: 1;
+  }
+  .select-weathers {
+    width: calc(100% - 24px);
+  }
+}
+
+/* ---- v1.7: rear radar in the cockpit view (docs/SPEC_WEATHER_AND_REAR_VIEW.md 2.3) ---- */
+.hud-rear-slot {
+  position: relative;
+  margin-top: 8px;
+  width: 160px;
+  height: 50px;
+  pointer-events: none;
+}
+.touch-ui .hud-rear-slot {
+  width: 128px;
+  height: 40px;
+}
+@media (max-height: 500px) {
+  .hud-rear-slot {
+    width: 128px;
+    height: 40px;
+    margin-top: 6px;
+  }
+}
+.hud-rear-slot.mirror {
+  /* the mirror quad (WebGL) is drawn here: only a frame */
+  width: min(200px, 30vw);
+  height: calc(min(200px, 30vw) / 3.33);
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px rgba(14, 18, 28, 0.7);
+}
+.rear-panel {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(20% 0, 80% 0, 100% 100%, 0 100%);
+  background: rgba(14, 18, 28, 0.42);
+  transition: opacity 0.3s;
+}
+.rear-panel.idle {
+  opacity: 0.35;
+}
+.rear-panel.danger.on {
+  background: rgba(200, 30, 30, 0.5);
+}
+.rear-lane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+.rear-lane.l {
+  left: 36%;
+  transform: skewX(14deg);
+  transform-origin: bottom;
+}
+.rear-lane.r {
+  right: 36%;
+  transform: skewX(-14deg);
+  transform-origin: bottom;
+}
+.rear-label {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  opacity: 0.55;
+}
+.rear-self {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  margin-left: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid #fff;
+}
+.rear-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+.rear-box.hidden {
+  display: none;
+}
+.rear-dot {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+}
+.rear-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--blip, #b8bec6);
+}
+.kind-traffic .rear-dot::after {
+  background: #b8bec6;
+}
+.kind-bosozoku .rear-dot::after {
+  background: #ff4fd8;
+}
+.kind-ghost .rear-dot::after,
+.kind-topGhost .rear-dot::after {
+  inset: 2px;
+  border-radius: 1px;
+  background: transparent;
+  border: 2px solid #7fd6ff;
+  transform: rotate(45deg);
+}
+.kind-topGhost .rear-dot::after {
+  box-shadow: 0 0 0 1px #ffd54a;
+}
+.lv-caution .rear-dot::after {
+  box-shadow: 0 0 0 2px #ffd54a;
+}
+.lv-danger .rear-dot::after {
+  box-shadow: 0 0 0 2px #ff3b3b;
+}
+.hud-rear-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.rear-edge {
+  position: absolute;
+  top: 46%;
+  height: 18%;
+  width: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 900;
+  color: #fff;
+}
+.rear-edge.left {
+  left: var(--sal);
+  background: linear-gradient(90deg, var(--edge, #ffd54a), transparent);
+}
+.rear-edge.right {
+  right: var(--sar);
+  background: linear-gradient(270deg, var(--edge, #ffd54a), transparent);
+}
+.rear-edge.lv-caution {
+  --edge: rgba(255, 213, 74, 0.85);
+}
+.rear-edge.lv-danger {
+  --edge: rgba(255, 59, 59, 0.95);
+}
+.rear-edge.dim {
+  opacity: 0.35;
+}

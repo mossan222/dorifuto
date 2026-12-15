@@ -1,7 +1,10 @@
 // Course select (SPEC 9.5): one card per course (name, difficulty, length, PB, medal, plays),
 // ← → / Enter, or tap a card (tap the selected card again to start). Mode tabs on top (SPEC 12):
 // TIME ATTACK / SURVIVAL (HP), ↑ ↓ / M or tap; the cards show the records of the selected mode.
+// v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.6): weather tabs under the mode tabs (T or tap), shared by every
+// course; the demo run behind previews it at once and each card shows its icon.
 import { MODE } from '../config/mode';
+import { WEATHER_ICON, WEATHER_TAB_LABEL, WEATHERS, type Weather } from '../config/weather';
 import { GAME_MODES, type GameMode } from '../gameplay/GameMode';
 import { actionButton, el, medalBadge } from './dom';
 import { fmtTime } from './format';
@@ -28,6 +31,8 @@ export interface CourseSelectActions {
   garage(): void;
   /** A mode tab was tapped. */
   mode(mode: GameMode): void;
+  /** v1.7: a weather tab was tapped. */
+  weather?(w: Weather): void;
 }
 
 export class CourseSelect {
@@ -35,6 +40,8 @@ export class CourseSelect {
   private cards: HTMLDivElement;
   private cardEls: HTMLDivElement[] = [];
   private tabs = new Map<GameMode, HTMLDivElement>();
+  private weatherTabs = new Map<Weather, HTMLDivElement>();
+  private weather: Weather = 'clear';
   private rankBtn: HTMLDivElement;
   /** Online ranking (SPEC 15.7): 🏆 on each card / [L]; null = online off (no buttons). */
   private onRanking: ((index: number) => void) | null = null;
@@ -53,13 +60,17 @@ export class CourseSelect {
     for (const m of GAME_MODES) {
       this.tabs.set(m, actionButton(tabs, MODE.TAB_LABEL[m], () => this.actions.mode(m), `select-mode mode-${m}`));
     }
+    const wtabs = el(this.root, 'select-weathers');
+    for (const w of WEATHERS) {
+      this.weatherTabs.set(w, actionButton(wtabs, WEATHER_TAB_LABEL[w], () => this.actions.weather?.(w), `select-weather weather-${w}`));
+    }
     this.cards = el(this.root, 'select-cards');
     const bar = el(this.root, 'result-actions');
     actionButton(bar, '◀ タイトル <small>[Esc]</small>', () => this.actions.back());
     actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
     actionButton(bar, '🚗 ガレージ <small>[C]</small>', () => this.actions.garage());
     this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(this.selected), 'result-btn hidden');
-    el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　Enter / Space でスタート');
+    el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　T で天候　Enter / Space でスタート');
   }
 
   /** Show the ranking buttons (online on) or hide them (null). */
@@ -68,8 +79,9 @@ export class CourseSelect {
     this.rankBtn.classList.toggle('hidden', onTap === null);
   }
 
-  show(cards: readonly CourseCard[], selected: number, mode: GameMode): void {
+  show(cards: readonly CourseCard[], selected: number, mode: GameMode, weather: Weather = this.weather): void {
     for (const [m, tab] of this.tabs) tab.classList.toggle('sel', m === mode);
+    this.setWeather(weather);
     this.cards.innerHTML = '';
     this.cardEls = cards.map((c, i) => {
       const card = el(this.cards, 'select-card');
@@ -84,7 +96,8 @@ export class CourseSelect {
         <div class="select-info">${c.info}</div>
         <div class="select-pb"><span class="dim">PB</span> <b class="mono">${pb}</b> ${medalBadge(c.medal, false)}</div>
         <div class="select-medals mono"><span class="medal-gold">●</span>${fmtTime(m.gold)} <span class="medal-silver">●</span>${fmtTime(m.silver)} <span class="medal-bronze">●</span>${fmtTime(m.bronze)}</div>
-        <div class="select-plays dim">PLAYS ${c.plays}</div>`;
+        <div class="select-plays dim">PLAYS ${c.plays}</div>
+        <div class="select-weather-icon">${WEATHER_ICON[weather]}</div>`;
       if (this.onRanking) {
         const trophy = actionButton(card, '🏆', () => this.onRanking?.(i), 'select-trophy');
         trophy.title = 'ランキング [L]';
@@ -98,6 +111,13 @@ export class CourseSelect {
     });
     this.select(selected);
     this.root.classList.remove('hidden');
+  }
+
+  /** v1.7: the selected weather tab and the cards' icons (no rebuild). */
+  setWeather(w: Weather): void {
+    this.weather = w;
+    for (const [k, tab] of this.weatherTabs) tab.classList.toggle('sel', k === w);
+    for (const icon of this.cards.querySelectorAll('.select-weather-icon')) icon.textContent = WEATHER_ICON[w];
   }
 
   select(i: number): void {

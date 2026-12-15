@@ -247,6 +247,18 @@ export class MpSession implements MpRace {
     return this.order.find((s) => s.uid === uid)?.rank ?? 0;
   }
 
+  /**
+   * v1.7 rear radar (docs/SPEC_WEATHER_AND_REAR_VIEW.md 2.2): the remotes still racing, connected and shown
+   * (read only; nothing is sent).
+   */
+  forEachRacing(fn: (slot: number, sU: number, d: number) => void): void {
+    for (const r of this.remotes.values()) {
+      const p = this.room.players[r.uid];
+      if (!p || p.connected === false || !r.pose.visible || r.pose.outcome !== 'running') continue;
+      fn(r.slot, r.pose.sU, r.pose.d);
+    }
+  }
+
   frame(realDt: number): void {
     if (this.disposed) return;
     const room = this.room;

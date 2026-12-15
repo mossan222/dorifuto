@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { ENVIRONMENTS } from '../../config/environment';
 import { NIGHT_SKY } from '../../config/touge';
+import type { WeatherLook } from '../../config/weather';
 import { mulberry32 } from '../../physics/math2d';
 import type { Track } from '../../physics/track/Track';
 import { glowTexture } from '../textures';
@@ -14,9 +15,14 @@ export interface NightSkyView {
   group: THREE.Group;
   /** Keep the sky parts around the camera, billboards facing it. */
   update(camera: THREE.Camera): void;
+  /** v1.7 weather: stars / moon / ridges shown or not, the town lights faded or hidden. */
+  setWeather(look: WeatherLook): void;
+  /** Heavy far parts the rear mirror skips (stars, ridges, town). */
+  readonly mirrorHide: THREE.Object3D[];
 }
 
 const camPos = new THREE.Vector3();
+const TOWN_OPACITY = 0.9;
 
 export function buildNightSky(track: Track, terrain: TougeTerrainLayout, seed: number, withTown = true): NightSkyView {
   const c = NIGHT_SKY;
@@ -25,6 +31,9 @@ export function buildNightSky(track: Track, terrain: TougeTerrainLayout, seed: n
   group.name = 'night-sky';
   const follow = new THREE.Group();
   group.add(follow);
+  let starsObj: THREE.Object3D | null = null;
+  let ridgeObj: THREE.Object3D | null = null;
+  let townObj: THREE.Points | null = null;
 
   // stars: upper hemisphere, varied brightness
   {
@@ -45,6 +54,7 @@ export function buildNightSky(track: Track, terrain: TougeTerrainLayout, seed: n
     const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: c.STAR_SIZE, sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false }));
     stars.frustumCulled = false; // drawn after the sky dome (renderOrder −1), behind everything that writes depth
     follow.add(stars);
+    starsObj = stars;
   }
 
   // moon + halo (billboards)
@@ -83,6 +93,7 @@ export function buildNightSky(track: Track, terrain: TougeTerrainLayout, seed: n
     const ridge = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c.RIDGE_COLOR, fog: false, side: THREE.DoubleSide }));
     ridge.frustumCulled = false;
     follow.add(ridge);
+    ridgeObj = ridge;
   }
 
   // the town in the valley: warm points on the terrain, downhill of the course centre
@@ -121,11 +132,23 @@ export function buildNightSky(track: Track, terrain: TougeTerrainLayout, seed: n
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.computeBoundingSphere();
-    group.add(new THREE.Points(g, new THREE.PointsMaterial({ size: c.CITY_SIZE, sizeAttenuation: false, vertexColors: true, fog: false, transparent: true, opacity: 0.9, depthWrite: false })));
+    townObj = new THREE.Points(g, new THREE.PointsMaterial({ size: c.CITY_SIZE, sizeAttenuation: false, vertexColors: true, fog: false, transparent: true, opacity: TOWN_OPACITY, depthWrite: false }));
+    group.add(townObj);
   }
 
+  const mirrorHide = [starsObj, ridgeObj, townObj].filter((o): o is THREE.Object3D => o !== null);
   return {
     group,
+    mirrorHide,
+    setWeather(look) {
+      if (starsObj) starsObj.visible = look.stars;
+      moon.visible = halo.visible = look.moon;
+      if (ridgeObj) ridgeObj.visible = look.ridges;
+      if (townObj) {
+        townObj.visible = look.townOpacity > 0;
+        (townObj.material as THREE.PointsMaterial).opacity = TOWN_OPACITY * look.townOpacity;
+      }
+    },
     update(camera) {
       camera.getWorldPosition(camPos);
       follow.position.copy(camPos);

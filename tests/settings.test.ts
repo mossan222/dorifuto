@@ -10,7 +10,7 @@ import { applySettings, type SettingsTargets } from '../src/core/settingsApply';
 import { createCarState, resetCarState } from '../src/physics/CarPhysics';
 import type { RenderPose } from '../src/render/CarView';
 import { SpeedLines } from '../src/render/fx/SpeedLines';
-import { DEFAULT_SETTINGS, SaveStore, type Settings, type StorageLike } from '../src/save/SaveStore';
+import { DEFAULT_SETTINGS, SAVE_KEY, SAVE_VERSION, SaveStore, type Settings, type StorageLike } from '../src/save/SaveStore';
 
 class MemStorage implements StorageLike {
   map = new Map<string, string>();
@@ -70,9 +70,32 @@ describe('settings: saved values (SaveStore)', () => {
     const s = new SaveStore(st);
     expect(s.getSettings()).toEqual(DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS.topGhost).toBe(true);
-    const all: Settings = { volume: 0.3, showGhost: false, topGhost: false, shake: 0, fovFx: false, speedLines: false, autoAccel: false, cameraView: 'cockpit', introCam: false };
+    const all: Settings = { volume: 0.3, showGhost: false, topGhost: false, shake: 0, fovFx: false, speedLines: false, autoAccel: false, cameraView: 'cockpit', introCam: false, weather: 'fog', rearView: 'mirror' };
     s.setSettings(all);
     expect(new SaveStore(st).getSettings()).toEqual(all);
+  });
+
+  it('v1.7 weather / rearView: defaults clear / radar, bad values sanitised, unknown fields kept, same data version', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    expect(DEFAULT_SETTINGS.weather).toBe('clear');
+    expect(DEFAULT_SETTINGS.rearView).toBe('radar');
+    s.setSettings({ weather: 'rain' });
+    const raw = JSON.parse(st.getItem(SAVE_KEY)!);
+    expect(raw.version).toBe(SAVE_VERSION);
+    expect(raw.settings.weather).toBe('rain');
+    expect(new SaveStore(st).getSettings().weather).toBe('rain');
+    // saved for every course: not under the records
+    expect(JSON.stringify(raw.records)).not.toContain('rain');
+    raw.settings.weather = 'snow';
+    raw.settings.rearView = 42;
+    raw.settings.future = 'x';
+    st.setItem(SAVE_KEY, JSON.stringify(raw));
+    const re = new SaveStore(st);
+    expect(re.getSettings().weather).toBe('clear');
+    expect(re.getSettings().rearView).toBe('radar');
+    re.setSettings({ rearView: 'off' });
+    expect(JSON.parse(st.getItem(SAVE_KEY)!).settings.future).toBe('x');
   });
 });
 
@@ -83,6 +106,13 @@ describe('settings: applySettings reaches every target', () => {
     expect(log).toEqual(['vol 0.4', 'ghost false', 'top false']);
     expect(t.camera).toEqual({ shakeScale: 0.25, fovFx: false });
     expect(t.speedLines.enabled).toBe(false);
+  });
+
+  it('v1.7 weather and rear view go to their setters', () => {
+    const { t, log } = targets({ setWeather: (w) => log.push(`weather ${w}`), setRearView: (v) => log.push(`rear ${v}`) });
+    applySettings({ ...DEFAULT_SETTINGS, weather: 'fog', rearView: 'mirror' }, t);
+    expect(log).toContain('weather fog');
+    expect(log).toContain('rear mirror');
   });
 
   it('without Web Audio (no setVolume) the rest still applies', () => {

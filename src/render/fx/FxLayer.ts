@@ -19,6 +19,7 @@ import { Smoke } from './Smoke';
 import { SpeedLines } from './SpeedLines';
 import { CourseOutFall, WreckFx } from './WreckFx';
 import { FALL_DUST, WRECK_FX } from '../../config/fx';
+import { RAIN, RAIN_SPRAY } from '../../config/weather';
 
 export interface FxFrame {
   pose: RenderPose;
@@ -39,6 +40,8 @@ export interface FxFrame {
   /** Viewport aspect (w / h) and drawing-buffer height (px). */
   aspect: number;
   viewportH: number;
+  /** v1.7 rain: tyre spray on (wet road). */
+  wet?: boolean;
 }
 
 export class FxLayer {
@@ -55,6 +58,8 @@ export class FxLayer {
   /** v1.1 course-out (SPEC 11.3): the visual fall (driven by Game) and the dust where the car disappears. */
   readonly fall = new CourseOutFall();
   readonly dust = new Smoke(FALL_DUST);
+  /** v1.7 rain: water spray from the rear wheels (SPEC_WEATHER_AND_REAR_VIEW 3.3 R-3). */
+  readonly spray = new Smoke(RAIN_SPRAY);
   private crashPending = false;
   /** Full-screen overlay: hand to Renderer.overlay. */
   readonly speedLines = new SpeedLines();
@@ -66,7 +71,7 @@ export class FxLayer {
     this.contactSparks = new ContactSparks(this.particles);
     this.afterfire = new Afterfire(car.exhausts);
     this.wreck = new WreckFx(this.particles);
-    this.root.add(this.skidMarks.mesh, this.smoke.points, this.damageSmoke.smoke.points, this.dust.points, this.wreck.mesh, this.particles.mesh, this.driftSparks.root);
+    this.root.add(this.skidMarks.mesh, this.smoke.points, this.spray.points, this.damageSmoke.smoke.points, this.dust.points, this.wreck.mesh, this.particles.mesh, this.driftSparks.root);
 
     bus.on('driftLevel', (e) => this.driftSparks.levelUp(e.level));
     bus.on('contact', (e) => {
@@ -101,6 +106,7 @@ export class FxLayer {
     this.wreck.reset();
     this.fall.reset();
     this.dust.clear();
+    this.spray.clear();
     this.crashPending = false;
   }
 
@@ -138,6 +144,8 @@ export class FxLayer {
     this.damageSmoke.update(f.damaged, f.pose, car.vx, car.vz, f.dt, f.viewportH);
     const smokeOn = car.drifting && !f.airborne;
     this.smoke.update(smokeOn, wheels, car.vx, car.vz, f.dt, f.viewportH);
+    const sprayOn = !!f.wet && speed > RAIN.SPRAY_FROM && !f.airborne;
+    this.spray.update(sprayOn, wheels, car.vx, car.vz, f.dt, f.viewportH, car.drifting ? RAIN.SPRAY_DRIFT_MUL : 1);
     if (f.dt > 0) {
       const skid = car.drifting && speed > 1 && !f.airborne;
       this.skidMarks.update(skid, wheels, skid ? car.vx / speed : 0, skid ? car.vz / speed : 0);

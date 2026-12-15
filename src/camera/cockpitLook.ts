@@ -25,6 +25,23 @@ export function windshieldZ(st: CockpitStyle, y: number): number {
   return c.baseZ + ((c.topZ - c.baseZ) * (y - c.baseY)) / (c.topY - c.baseY);
 }
 
+/**
+ * v1.7 windshield drops (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.3 R-4): the inner face of the windshield, moved
+ * `inset` along the glass normal into the cabin. Body-local [x, y, z] in the order bottom-left, bottom-right,
+ * top-right, top-left as the driver sees it (driver's left = +x).
+ */
+export function glassCorners(st: CockpitStyle, inset: number): [number, number, number][] {
+  const c = st.cabin;
+  const gy = c.topY - c.baseY;
+  const gz = c.topZ - c.baseZ;
+  const gl = Math.hypot(gy, gz);
+  // the glass leans back: its inward normal points back (−z) and down (as cockpitInterior onGlass)
+  const ny = gz / gl;
+  const nz = -(gy / gl);
+  const on = (x: number, y: number, z: number): [number, number, number] => [x, y + ny * inset, z + nz * inset];
+  return [on(c.hwB, c.baseY, c.baseZ), on(-c.hwB, c.baseY, c.baseZ), on(-c.hwT, c.topY, c.topZ), on(c.hwT, c.topY, c.topZ)];
+}
+
 /** Dash lip (body-local z, y): on the sight line to the windshield base, so the dash top is never seen. */
 export function dashLip(st: CockpitStyle, cfg: CockpitConfig = COCKPIT): { z: number; y: number } {
   const back = cfg.interior.DASH_BACK;

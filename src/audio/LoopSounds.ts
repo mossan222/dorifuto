@@ -1,6 +1,7 @@
 // Continuous sounds (SPEC 7.2): turbo whine, wind, tyre squeal, mini-turbo charge tone and wall
 // scrape. Parameters follow the game state every frame via setTargetAtTime; retry fades them out.
 import { AUDIO, LOOPS } from '../config/audio';
+import { RAIN_AUDIO } from '../config/weather';
 import { clamp01 } from '../physics/math2d';
 import type { AudioEngine } from './AudioEngine';
 
@@ -22,6 +23,9 @@ export interface LoopState {
   bosoPan?: number;
   /** v1.3 air time of the current flight (s; 0 on the ground): the wind swells after WIND_AIR_FROM. */
   airTime?: number;
+  /** v1.7 rain density 0..1 (0 = dry) and the cockpit view (rain on the roof: muffled, louder). */
+  rain?: number;
+  cabin?: boolean;
 }
 
 interface Loop {
@@ -41,6 +45,9 @@ export class LoopSounds {
   private bosoSaw: Loop;
   private bosoNoise: Loop;
   private bosoPan: StereoPannerNode | null = null;
+  /** v1.7 rain: noise → bandpass → lowpass (muffled in the cabin) → gain. */
+  private rain: Loop;
+  private rainLow: BiquadFilterNode;
 
   constructor(private a: AudioEngine) {
     const ctx = a.ctx;
@@ -109,6 +116,27 @@ export class LoopSounds {
       a.noiseLoop().connect(f).connect(ng).connect(out);
       this.bosoNoise = { gain: ng, filter: f };
     }
+    // v1.7 rain
+    {
+      const g = gain();
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = RAIN_AUDIO.Q;
+      f.frequency.value = RAIN_AUDIO.F;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = RAIN_AUDIO.OPEN_LOWPASS;
+      a.noiseLoop().connect(f).connect(low).connect(g);
+      this.rain = { gain: g, filter: f };
+      this.rainLow = low;
+    }
+  }
+
+  /** v1.7 rain loop gain for a state (0 when dry). */
+  static rainGain(s: Pick<LoopState, 'rain' | 'cabin' | 'speed'>): number {
+    const r = clamp01(s.rain ?? 0);
+    if (r <= 0) return 0;
+    return (RAIN_AUDIO.GAIN * r + RAIN_AUDIO.GAIN_V * r * clamp01(s.speed / 60)) * (s.cabin ? RAIN_AUDIO.CABIN_GAIN : 1);
   }
 
   update(s: LoopState): void {
@@ -146,6 +174,9 @@ export class LoopSounds {
     set(this.bosoSaw.gain.gain, L.BOSO_SAW_GAIN * bk);
     set(this.bosoNoise.gain.gain, L.BOSO_NOISE_GAIN * bk);
     if (this.bosoPan) set(this.bosoPan.pan, Math.max(-1, Math.min(1, s.bosoPan ?? 0)));
+
+    set(this.rain.gain.gain, LoopSounds.rainGain(s));
+    set(this.rainLow.frequency, s.cabin ? RAIN_AUDIO.CABIN_LOWPASS : RAIN_AUDIO.OPEN_LOWPASS);
   }
 
   /** Retry: every loop out within ~30 ms (crash: a slower tau, SPEC 7.2). */

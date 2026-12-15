@@ -9,6 +9,7 @@ import type { SkinDef } from '../config/skins';
 import { clamp01, DEG } from '../physics/math2d';
 import { steeringGeometry, cockpitStyle } from '../camera/cockpitLook';
 import { buildCockpit, type CockpitParts } from './car/cockpitInterior';
+import { Windshield } from './fx/Windshield';
 
 const STAGE = [PALETTE.mt1, PALETTE.mt2, PALETTE.mt3].map((c) => new THREE.Color(c));
 const OFF = new THREE.Color(COCKPIT.mt.LED_OFF);
@@ -37,6 +38,8 @@ export class CockpitView {
   private shown = false;
   private key = '';
   private compact = false;
+  /** v1.7: rain drops and the wiper on the inside of the windshield (cockpit view + rain only). */
+  readonly windshield = new Windshield();
 
   /** (Re)build for a skin on the given body. */
   attach(body: THREE.Object3D, skin: SkinDef): void {
@@ -45,6 +48,8 @@ export class CockpitView {
     this.parts = buildCockpit(skin.style, skin.cockpit);
     this.parts.group.visible = this.shown;
     body.add(this.parts.group);
+    this.windshield.setStyle(cockpitStyle(skin.style));
+    body.add(this.windshield.mesh);
     this.key = '';
     this.compact = false;
   }
@@ -53,6 +58,7 @@ export class CockpitView {
     const p = this.parts;
     if (!p) return;
     p.group.removeFromParent();
+    this.windshield.mesh.removeFromParent();
     p.dispose();
     this.parts = null;
   }
@@ -60,6 +66,7 @@ export class CockpitView {
   setVisible(on: boolean): void {
     this.shown = on;
     if (this.parts) this.parts.group.visible = on;
+    this.windshield.setShown(on);
   }
 
   get visible(): boolean {

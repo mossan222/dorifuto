@@ -5,6 +5,9 @@
 // reused with the fixed steps of PLAYING following the shared clock (16.5), no pause / retry / ghost.
 // v1.6 (docs/SPEC_COCKPIT_AND_INTRO_CAM.md): the camera goes through CameraDirector — chase / cockpit view
 // (V, the touch VIEW button, saved) and the start intro during READY (full / short on retry / room race).
+// v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md): weather (clear / rain / fog: visual and sound only, all courses,
+// course select tab T + settings) and the cockpit rear view (approach radar by default, optional mirror).
+import * as THREE from 'three';
 import { AudioFocus, bindAudioFocus } from '../audio/AudioFocus';
 import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { bosoHornGap } from '../audio/Sfx';
@@ -19,7 +22,8 @@ import { DAMAGE } from '../config/damage';
 import { WRECK_FX } from '../config/fx';
 import { GAP } from '../config/jump';
 import { GHOST } from '../config/ghost';
-import { envFor } from '../config/environment';
+import { MIRROR, type RearViewSetting } from '../config/rearView';
+import { RAIN, type Weather, type WeatherLook } from '../config/weather';
 import { RACE } from '../config/race';
 import { MODE } from '../config/mode';
 import { getSkin, SKINS, type SkinId } from '../config/skins';
@@ -33,6 +37,7 @@ import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import type { BosozokuMode, BosozokuPattern } from '../gameplay/Bosozoku';
 import { modeHasDamage, type GameMode } from '../gameplay/GameMode';
 import { evaluateSkinUnlocks } from '../gameplay/SkinUnlock';
+import { RearRadar, type RadarSubject } from '../gameplay/RearRadar';
 import type { TrafficPose } from '../gameplay/Traffic';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import type { RunStats } from '../gameplay/RunSession';
@@ -51,6 +56,11 @@ import { NameTags, nearFade } from '../render/NameTags';
 import type { ScrapeInfo } from '../render/fx/ContactSparks';
 import { FxLayer } from '../render/fx/FxLayer';
 import { HeadlightPool } from '../render/fx/HeadlightPool';
+import { RainStreaks } from '../render/fx/RainStreaks';
+import { MirrorFallback } from '../render/mirrorFallback';
+import { RearMirror } from '../render/RearMirror';
+import { composeWeather, nextWeather } from '../render/weather/weatherEnv';
+import { wiperTurns } from '../render/weather/wiper';
 import { ViewFade } from '../render/fx/ViewFade';
 import { Renderer } from '../render/Renderer';
 import { SaveStore, type CameraViewSetting, type CourseBest, type Medal, type RunOutcome, type Settings } from '../save/SaveStore';
@@ -67,6 +77,7 @@ import { CourseSelect, type CourseCard } from '../ui/CourseSelect';
 import { GarageScreen, unlockConditionText, unlockProgressText, type GarageItem } from '../ui/GarageScreen';
 import { Hud } from '../ui/Hud';
 import { PauseMenu } from '../ui/PauseMenu';
+import { RearRadarHud } from '../ui/RearRadarHud';
 import { ResultScreen, type ResultSplit } from '../ui/ResultScreen';
 import { SettingsMenu, type SettingsPatch } from '../ui/SettingsMenu';
 import { TitleScreen } from '../ui/TitleScreen';
@@ -133,6 +144,9 @@ export interface GameOptions {
   view?: CameraViewSetting | null;
   /** v1.6 ?intro=0: no start intro this session (not saved). */
   intro?: boolean;
+  /** v1.7 ?weather= / ?rear=: this session only (not saved); null = the saved setting. */
+  weather?: Weather | null;
+  rear?: RearViewSetting | null;
 }
 
 /** Outcome of the last run (FINISH / RESULT). */
@@ -202,6 +216,8 @@ export interface MpRace {
   visibility(hidden: boolean): void;
   /** Esc while spectating (FINISH / WRECKED): leave the room. */
   leave(): void;
+  /** v1.7 rear radar: every remote still racing (slot, sU, d). */
+  forEachRacing?(fn: (slot: number, sU: number, d: number) => void): void;
 }
 
 /** The last finished run (goal / DNF), for the online ranking (SPEC 15.6). */
@@ -294,6 +310,23 @@ export class Game {
   private nextIntro: IntroKind = 'full';
   private readonly introObstacles: { x: number; z: number }[] = [];
   private readonly introEnvObj: IntroEnv;
+  /** v1.7 weather (saved setting, or ?weather= this session) and its look. */
+  private weather: Weather = 'clear';
+  private weatherOverride: Weather | null;
+  private readonly rain: RainStreaks;
+  private wiperT = 0;
+  /** v1.7 cockpit rear view: setting (or ?rear=), the radar, its HUD, the optional mirror and its fallback. */
+  private rearView: RearViewSetting = 'radar';
+  private rearOverride: RearViewSetting | null;
+  private readonly radar = new RearRadar();
+  private readonly radarHud: RearRadarHud;
+  private readonly radarSubjects: RadarSubject[] = [];
+  private readonly mirror: RearMirror;
+  private readonly mirrorFallback = new MirrorFallback();
+  private mirrorHide: THREE.Object3D[] = [];
+  private readonly mirrorEye = new THREE.Vector3();
+  private mirrorWasOn = false;
+  private readonly radarFrame = createTrackFrame();
 
   courseIndex = 0;
   course: CourseDef = COURSES[0];
@@ -389,6 +422,8 @@ export class Game {
     this.bosoPattern = opts.bosozokuPattern;
     this.viewOverride = opts.view ?? null;
     this.introOverride = opts.intro === false ? false : null;
+    this.weatherOverride = opts.weather ?? null;
+    this.rearOverride = opts.rear ?? null;
     this.debugFlags.noDamage = opts.noDamage ?? false;
     if (opts.mode) this.mode = opts.mode;
     this.ghostAllowed = opts.ghost;
@@ -409,7 +444,12 @@ export class Game {
     this.fx = new FxLayer(this.events, this.carView.model);
     this.renderer.scene.add(this.fx.root);
     this.renderer.scene.add(this.headlights.mesh); // visible through the warm-up (compiled), then per environment
-    this.renderer.overlays.push(this.fx.speedLines, this.viewFade);
+    this.rain = new RainStreaks(opts.mobile ? RAIN.COUNT_MOBILE : RAIN.COUNT);
+    this.renderer.scene.add(this.rain.mesh); // visible through the warm-up (compiled), then per weather
+    this.mirror = new RearMirror(opts.mobile ? MIRROR.EVERY : MIRROR.EVERY_DESKTOP);
+    this.renderer.overlays.push(this.fx.speedLines, this.mirror, this.viewFade);
+    this.renderer.prePass = (gl) => this.mirrorPass(gl);
+    window.addEventListener('resize', () => this.layoutMirror());
     this.director.subscribe(this.events);
     this.audio = GameAudio.tryCreate(this.events);
     if (this.audio) {
@@ -419,6 +459,7 @@ export class Game {
       bindAudioFocus(this.audioFocus);
     }
     this.hud = new Hud(ui);
+    this.radarHud = new RearRadarHud(this.hud.rearSlot, this.hud.rearEdges);
     this.topTags = new NameTags(ui);
     // on-screen buttons go through Input, so the states see them exactly like R / Enter
     const press = (code: string) => this.input.pressVirtual(code);
@@ -439,6 +480,7 @@ export class Game {
       settings: () => press('KeyO'),
       garage: () => press('KeyC'),
       mode: (m) => this.setMode(m),
+      weather: (w) => this.pickWeather(w),
     });
     this.garage = new GarageScreen(ui, {
       preview: (id, locked) => this.carView.setSkin(getSkin(id), locked),
@@ -603,8 +645,9 @@ export class Game {
     if (this.courseView) this.renderer.scene.remove(this.courseView.group);
     this.courseView = getCourseView(this.course, sim.track, { noCity: this.noCity });
     this.renderer.scene.add(this.courseView.group);
-    // SPEC_TOUGE_COURSE 3.5: day / night (uniforms only: no shader recompile on the switch)
-    this.renderer.setEnvironment(envFor(this.course.scenery.env));
+    // SPEC_TOUGE_COURSE 3.5: day / night, v1.7 × the weather (uniforms only: no shader recompile on the switch)
+    this.applyWeather();
+    this.mirrorHide = [this.carView.root, this.headlights.mesh, this.rain.mesh, this.fx.root, ...this.courseView.mirrorHide];
     const span = sim.goal - this.course.startS;
     this.hud.setCourse(
       this.course.name,
@@ -814,7 +857,38 @@ export class Game {
 
   /** Open the settings modal (TITLE / COURSE_SELECT / PAUSED, SPEC 5.6). */
   openSettings(): void {
-    this.settingsMenu.show(this.save.getSettings());
+    // v1.7: the weather is not changed during a run (READY / PLAYING / PAUSED): course select only
+    const st = this.fsm.current;
+    this.settingsMenu.show(this.save.getSettings(), st === 'paused' || st === 'ready' || st === 'playing');
+  }
+
+  /** v1.7 course select: next weather (T). */
+  cycleWeather(): void {
+    this.pickWeather(nextWeather(this.weather));
+  }
+
+  /** v1.7 course select tab / T: saved for every course, previewed on the demo at once. */
+  pickWeather(w: Weather): void {
+    this.weatherOverride = null;
+    this.changeSettings({ weather: w });
+  }
+
+  /** v1.7: the course environment × the weather on the renderer, the course scenery, rain, windshield, lights. */
+  private applyWeather(): void {
+    if (!this.course) return;
+    const { env, look } = composeWeather(this.course.scenery.env, this.weather);
+    this.renderer.setEnvironment(env);
+    this.renderer.setWeatherLook(look);
+    this.courseView?.setWeather(look);
+    this.rain.setWeather(look);
+    this.headlights.setWeather(look.headlightMul, look.headlightFarMul);
+    this.carView.cockpit.windshield.setWeather(look);
+    this.courseSelect.setWeather(this.weather);
+  }
+
+  /** Current weather look (debug / tests). */
+  get weatherLook(): WeatherLook {
+    return this.renderer.look;
   }
 
   private changeSettings(p: SettingsPatch): void {
@@ -845,6 +919,18 @@ export class Game {
       },
       setIntroCam: (on) => {
         this.director.introEnabled = this.introOverride ?? on;
+      },
+      setWeather: (w) => {
+        const next = this.weatherOverride ?? w;
+        if (next === this.weather && this.renderer.look.weather === next) return;
+        this.weather = next;
+        this.applyWeather();
+      },
+      setRearView: (v) => {
+        const next = this.rearOverride ?? v;
+        if (next === this.rearView) return;
+        this.rearView = next;
+        this.mirrorFallback.reset(); // chosen again: the mirror gets another chance
       },
     });
   }
@@ -966,6 +1052,7 @@ export class Game {
     }
     this.trafficView.setSim(sim.traffic);
     sim.mode = this.mode;
+    this.radar.reset();
     this.runBest = this.save.getBest(this.course.id, this.course.version, this.mode);
     this.pbMs = this.runBest.bestMs;
     sim.timing.setReference(this.runBest.bestSplitsMs);
@@ -1396,7 +1483,15 @@ export class Game {
     const mode = this.carView.viewMode;
     this.carView.setViewMode('cockpit');
     this.viewFade.ensure(this.renderer.gl);
+    // v1.7: the rain, the windshield drops and the spray compile now too (hidden until it rains)
+    const ws = this.carView.cockpit.windshield;
+    ws.setForce(true);
+    this.rain.mesh.visible = true;
+    this.fx.spray.points.visible = true;
     await this.renderer.warmup(groups);
+    ws.setForce(false);
+    this.rain.setWeather(this.renderer.look);
+    this.fx.spray.points.visible = false;
     this.carView.setViewMode(mode);
     this.lastNow = performance.now();
     this.frame(this.lastNow); // dt 0
@@ -1490,6 +1585,7 @@ export class Game {
       viewportH: this.renderer.gl.domElement.height,
       damaged: modeHasDamage(this.mode) && sim.damage.hp < DAMAGE.HP_MAX,
       airborne: sim.air.airborne,
+      wet: this.renderer.look.rain,
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
     this.updateGhost(alpha, realDt);
@@ -1498,12 +1594,14 @@ export class Game {
     this.renderer.camera.updateMatrixWorld();
     this.placeTopTag();
     this.mpRace?.frame(realDt);
-    this.courseView?.cull(this.renderer.camera, this.renderer.fogFar);
+    this.courseView?.cull(this.renderer.camera, this.renderer.cullFar);
     this.updateHeadlights();
     this.updateAudio();
     this.visualTime += realDt;
     this.courseView?.update(this.visualTime, this.renderer.camera);
+    this.updateWeather(realDt);
     this.updateHud();
+    this.updateRear(realDt, simDt);
     this.renderer.render();
 
     if (this.debug) this.updateDebug(realDt, steps);
@@ -1650,7 +1748,100 @@ export class Game {
     a.pinK = pin.active && this.fsm.current === 'playing' ? Math.max(0, Math.min(1, 1 - pin.gap / WALL_PIN.PIN_GAP)) : 0;
     a.pinSide = pin.side;
     this.bosozokuAudio(a);
+    const look = this.renderer.look;
+    a.rain = look.rain ? look.rainDensity : 0;
+    a.cabin = this.director.cockpitShown;
     this.audio.update(a);
+  }
+
+  /** v1.7: rain streaks around the camera, the windshield drops / wiper and its squeak (cockpit view). */
+  private updateWeather(realDt: number): void {
+    const car = this.car;
+    if (this.rain.mesh.visible) {
+      const env = this.renderer.env;
+      const head = env.headlights && this.carView.root.visible
+        ? { x: this.pose.x, y: this.pose.y + 0.7, z: this.pose.z, dx: Math.sin(this.pose.heading), dz: Math.cos(this.pose.heading) }
+        : null;
+      this.rain.update({ camera: this.renderer.camera, vx: car.vx, vz: car.vz, time: this.visualTime, fog: this.renderer.scene.fog as THREE.Fog, head });
+    }
+    const ws = this.carView.cockpit.windshield;
+    const t = this.visualTime;
+    if (ws.active) {
+      ws.update(t, carSpeed(car), realDt);
+      if (this.audio && wiperTurns(this.wiperT, t) > 0) this.audio.sfx.wiper();
+    }
+    this.wiperT = t;
+  }
+
+  /**
+   * v1.7 cockpit rear view (docs/SPEC_WEATHER_AND_REAR_VIEW.md 2): the radar from the along-road positions of
+   * traffic, ghosts and room-race remotes; the mirror instead when chosen (until its fallback trips).
+   */
+  private updateRear(realDt: number, simDt: number): void {
+    const st = this.fsm.current;
+    const under = st === 'paused' ? this.fsm.underneath : st;
+    const driving = under === 'ready' || under === 'playing' || under === 'finish' || under === 'wrecked';
+    const show = driving && this.director.cockpitShown && this.rearView !== 'off';
+    const mirrorOn = show && this.rearView === 'mirror' && !this.mirrorFallback.tripped;
+    this.mirror.setActive(mirrorOn);
+    this.hud.rearSlot.classList.toggle('mirror', mirrorOn);
+    this.radarHud.setVisible(show, !mirrorOn);
+    if (mirrorOn && !this.mirrorWasOn) this.layoutMirror();
+    this.mirrorWasOn = mirrorOn;
+    if (this.mirrorFallback.update(realDt * 1000, mirrorOn && st === 'playing')) {
+      this.hud.popup('ミラーを軽量表示（レーダー）に切替えました', 'gate');
+    }
+    if (!show) {
+      this.radar.reset();
+      return;
+    }
+    const sim = this.sim;
+    const active = under === 'playing' && !sim.run.finished;
+    const subs = this.radarSubjects;
+    let n = 0;
+    const push = (kind: RadarSubject['kind'], id: number, sU: number, d: number, color?: string) => {
+      let s = subs[n];
+      if (!s) subs.push((s = { kind, id, sU, d, color }));
+      s.kind = kind;
+      s.id = id;
+      s.sU = sU;
+      s.d = d;
+      s.color = color;
+      n++;
+    };
+    if (active) {
+      const self = sim.tracker.sU;
+      const tr = sim.traffic;
+      const p = this.bosoPose;
+      for (let i = 0; i < tr.count; i++) {
+        if (!tr.isActive(i)) continue;
+        tr.poseAt(i, sim.t, p);
+        if (!p.active) continue;
+        push(tr.cars[i].type === 'bosozoku' ? 'bosozoku' : 'traffic', i, self + tr.deltaS(p, self), p.d);
+      }
+      const track = sim.track;
+      const ghostD = (s: GhostSample) => track.project(s.x, s.z, track.wrapS(s.sU), this.radarFrame).d;
+      if (this.ghostView.visible) push('ghost', 0, this.ghostDraw.sU, ghostD(this.ghostDraw));
+      if (this.topGhostView.visible) push('topGhost', 1, this.topDraw.sU, ghostD(this.topDraw));
+      this.mpRace?.forEachRacing?.((slot, sU, d) => push('remote', slot, sU, d, MP.MP_SLOT_COLORS[slot % MP.MP_SLOT_COLORS.length]));
+    }
+    this.radar.update({ sU: sim.tracker.sU, d: sim.tracker.d }, { length: sim.track.length, closed: sim.track.closed }, subs, n, simDt, active);
+    this.radarHud.update({ blips: this.radar.blips, edges: this.radar.edgeLevels() }, realDt, this.visualTime);
+  }
+
+  /** Renderer.prePass: the rear mirror's pass (every few frames while it is on). */
+  private mirrorPass(gl: THREE.WebGLRenderer): void {
+    if (!this.mirror.active) return;
+    this.renderer.camera.getWorldPosition(this.mirrorEye);
+    this.mirror.render(gl, this.renderer.scene, { eye: this.mirrorEye, heading: this.pose.heading, fogFar: this.renderer.fogFar }, this.mirrorHide);
+  }
+
+  /** Put the mirror quad over its HUD slot (on turning on and on resize). */
+  private layoutMirror(): void {
+    if (!this.mirror.active) return;
+    const canvas = this.renderer.gl.domElement.getBoundingClientRect();
+    const r = this.hud.rearSlot.getBoundingClientRect();
+    this.mirror.layout({ left: r.left - canvas.left, top: r.top - canvas.top, width: r.width, height: r.height }, canvas.width, canvas.height);
   }
 
   /** v1.1 bosozoku exhaust loop (nearest gang car: 1/(1 + Δs/30), panned) and the horn every 3–5 s within 200 m. */
@@ -1752,6 +1943,7 @@ export class Game {
         `nearMiss ${this.sim.run.nearMissCount} combo ${this.sim.nearMiss.combo} (max ${this.sim.run.maxCombo})  gates ${this.sim.run.gatesHit}/${this.sim.gates.count}`,
         `${this.mode} HP ${this.sim.damage.hp}${this.sim.damage.disabled ? ' (nodamage)' : ''} iframe ${this.sim.damage.invuln.toFixed(2)}  outcome ${this.sim.run.outcome}  air ${this.sim.air.airborne ? 1 : 0} h ${this.sim.air.h.toFixed(2)} vy ${this.sim.air.vy.toFixed(2)} jumps ${this.sim.run.jumps}/${this.sim.run.cleanLandings}`,
         this.thrillDebugLine(),
+        `weather ${this.weather}${this.weatherOverride ? ' (url)' : ''} fog ${this.renderer.env.fogNear}/${this.renderer.env.fogFar} cull ${this.renderer.cullFar.toFixed(0)}  rear ${this.rearView}${this.mirrorFallback.tripped ? ' → radar (fallback)' : ''} blips ${this.radar.blips.length}  programs ${this.renderer.gl.info.programs?.length ?? 0}`,
         '-- events --',
         ...this.eventLog,
       ].join('\n'),

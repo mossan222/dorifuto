@@ -13,6 +13,7 @@ import { getCarGeometries, carWheelPositions } from './car/proceduralCar';
 import type { CarModelOptions } from './car/CarMesh';
 import { merge, painted } from './geometry';
 import { glowTexture } from './textures';
+import { fogResist } from './weather/fogResist';
 
 const OPTS: CarModelOptions = { length: TUNING.CAR_LENGTH, width: TUNING.CAR_WIDTH, wheelbase: TUNING.WHEELBASE, castShadow: false };
 const DRIFT_COLORS = [PALETTE.sparkDust, PALETTE.mt1, PALETTE.mt2, PALETTE.mt3];
@@ -68,7 +69,7 @@ export class RemoteCarView {
     this.bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, flatShading: true });
     const body = new THREE.Mesh(bodyGeometry(color, skinId), this.bodyMat);
     body.renderOrder = 2;
-    this.tailMat = new THREE.MeshBasicMaterial({ color: TAIL_IDLE, transparent: true, depthWrite: false });
+    this.tailMat = fogResist(new THREE.MeshBasicMaterial({ color: TAIL_IDLE, transparent: true, depthWrite: false }));
     const tail = new THREE.Mesh(getCarGeometries({ ...OPTS, style: getSkin(skinId).style }).tail, this.tailMat);
     tail.renderOrder = 2;
     this.root.add(body, tail);

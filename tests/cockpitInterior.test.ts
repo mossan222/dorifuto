@@ -3,7 +3,7 @@
 // cockpit view (−7 draw calls net), skin colours, and the mini-turbo LEDs (colour + count, Lv3 blink).
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { cockpitStyle, interiorTopDeg, steeringGeometry, windshieldZ } from '../src/camera/cockpitLook';
+import { cockpitStyle, glassCorners, interiorTopDeg, steeringGeometry, windshieldZ } from '../src/camera/cockpitLook';
 import { COCKPIT } from '../src/config/cockpit';
 import { INTRO } from '../src/config/introCam';
 import { PALETTE } from '../src/config/palette';
@@ -152,5 +152,25 @@ describe('mini-turbo LEDs and pillar strips (2.9)', () => {
     for (const r of p.ledRanges) expect(same(at(r), off)).toBe(true);
     view.detach();
     expect(body.children.length).toBe(0);
+  });
+});
+
+describe('v1.7 windshield drops quad (glassCorners)', () => {
+  it('every style: the four corners sit just inside the glass, its base ahead of the eye', () => {
+    for (const id of ['sport', 'hearse', 'panda'] as const) {
+      const st = COCKPIT.styles[id];
+      const on = glassCorners(st, 0);
+      const inside = glassCorners(st, 0.02);
+      for (let i = 0; i < 4; i++) {
+        if (i < 2) expect(inside[i][2]).toBeGreaterThan(st.eye.z); // the base is ahead of the eye
+        expect(inside[i][1]).toBeGreaterThan(st.cabin.baseY - 0.05);
+        expect(inside[i][2]).toBeLessThan(on[i][2]); // moved toward the cabin
+        expect(Math.hypot(inside[i][1] - on[i][1], inside[i][2] - on[i][2])).toBeCloseTo(0.02, 6);
+      }
+      // bottom-left on the driver's left (+x), bottom-right on the right
+      expect(on[0][0]).toBeGreaterThan(0);
+      expect(on[1][0]).toBeLessThan(0);
+      expect(on[2][1]).toBeGreaterThan(on[1][1]);
+    }
   });
 });

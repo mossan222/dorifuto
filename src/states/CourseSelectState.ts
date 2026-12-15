@@ -1,6 +1,6 @@
 // COURSE_SELECT (SPEC 1.2 / 9.5): course cards over the demo run. ← → choose, ↑ ↓ / M switch the game
 // mode (SPEC 12), Enter / Space start (READY), Esc back to TITLE, O settings, L online ranking (SPEC 15.7),
-// C garage (v1.5 skins).
+// C garage (v1.5 skins), T weather (v1.7, docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.6).
 import type { Game, StateName } from '../core/Game';
 import type { State } from '../core/StateMachine';
 import { otherMode } from '../gameplay/GameMode';
@@ -22,6 +22,7 @@ export const CourseSelectState: State<Game, StateName> = {
     if (inp.wasPressed('ArrowUp') || inp.wasPressed('ArrowDown') || inp.wasPressed('KeyW') || inp.wasPressed('KeyS') || inp.wasPressed('KeyM')) {
       g.setMode(otherMode(g.mode));
     }
+    if (inp.wasPressed('KeyT')) g.cycleWeather();
     if (inp.wasPressed('KeyO')) g.openSettings();
     else if (inp.wasPressed('KeyC')) g.openGarage();
     else if (g.online && inp.wasPressed('KeyL')) g.online.openRanking(cs.selected, g.mode);

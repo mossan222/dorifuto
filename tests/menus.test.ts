@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { StateMachine, type State } from '../src/core/StateMachine';
 import { autoRange } from '../src/debug/DebugPanel';
 import { statsLines } from '../src/ui/ResultScreen';
-import { stepLevel } from '../src/ui/SettingsMenu';
+import { DEFAULT_SETTINGS } from '../src/save/SaveStore';
+import { nextChoice, settingsChange, stepLevel } from '../src/ui/SettingsMenu';
 
 type K = 'ready' | 'playing' | 'paused';
 
@@ -119,5 +120,23 @@ describe('debug panel ranges (TASKS 4-8)', () => {
     expect(min).toBe(-54);
     expect(max).toBe(54);
     expect(autoRange(0)).toEqual([0, 1, 0.01]);
+  });
+});
+
+describe('settings: v1.7 weather / rear view rows', () => {
+  it('choice rows cycle both ways', () => {
+    expect(nextChoice(['a', 'b', 'c'], 'c', 1)).toBe('a');
+    expect(nextChoice(['a', 'b', 'c'], 'a', -1)).toBe('c');
+    expect(settingsChange(DEFAULT_SETTINGS, 'weather', 1)).toEqual({ weather: 'rain' });
+    expect(settingsChange({ ...DEFAULT_SETTINGS, weather: 'fog' }, 'weather', 1)).toEqual({ weather: 'clear' });
+    expect(settingsChange(DEFAULT_SETTINGS, 'rearView', 1)).toEqual({ rearView: 'mirror' });
+    expect(settingsChange(DEFAULT_SETTINGS, 'rearView', -1)).toEqual({ rearView: 'off' });
+    expect(settingsChange(DEFAULT_SETTINGS, 'cameraView', 1)).toEqual({ cameraView: 'cockpit' });
+  });
+
+  it('the weather row does not change during a run (locked); the others still do', () => {
+    expect(settingsChange(DEFAULT_SETTINGS, 'weather', 1, true)).toBeNull();
+    expect(settingsChange(DEFAULT_SETTINGS, 'rearView', 1, true)).toEqual({ rearView: 'mirror' });
+    expect(settingsChange(DEFAULT_SETTINGS, 'fovFx', 1, true)).toEqual({ fovFx: false });
   });
 });

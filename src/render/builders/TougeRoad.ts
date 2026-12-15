@@ -17,6 +17,7 @@ import { merge, painted, place } from '../geometry';
 import { asphaltTexture, checkerTexture, curveSignTexture, glowTexture } from '../textures';
 import { addChecker, addRoad, endWall, gantry, MeshBuf, ringRuns, type Profile, type Ring } from './HighwayDeck';
 import type { TougeTerrainLayout } from './TougeTerrainLayout';
+import { fogResist, registerPool, registerRoad } from '../weather/fogResist';
 
 export interface TougeRoadView {
   group: THREE.Group;
@@ -42,12 +43,12 @@ function materials(): TougeMaterials {
   if (!mats) {
     const R = TOUGE_ROAD;
     mats = {
-      road: new THREE.MeshLambertMaterial({ color: R.ASPHALT_COLOR, map: asphaltTexture(), emissive: R.ASPHALT_EMISSIVE }),
-      lines: new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      road: registerRoad(new THREE.MeshLambertMaterial({ color: R.ASPHALT_COLOR, map: asphaltTexture(), emissive: R.ASPHALT_EMISSIVE })),
+      lines: fogResist(new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'mark'),
       structure: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
-      glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide }),
-      chevrons: new THREE.MeshBasicMaterial({ map: curveSignTexture(), side: THREE.DoubleSide }),
-      pools: new THREE.MeshBasicMaterial({
+      glow: fogResist(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide })),
+      chevrons: fogResist(new THREE.MeshBasicMaterial({ map: curveSignTexture(), side: THREE.DoubleSide })),
+      pools: registerPool(fogResist(new THREE.MeshBasicMaterial({
         map: glowTexture(),
         color: R.POOL_COLOR,
         transparent: true,
@@ -57,7 +58,7 @@ function materials(): TougeMaterials {
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
-      }),
+      }))),
       checker: new THREE.MeshLambertMaterial({ map: checkerTexture(), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
       solid: new THREE.MeshLambertMaterial({ vertexColors: true }),
     };

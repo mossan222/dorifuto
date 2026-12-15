@@ -72,6 +72,10 @@ export class Hud {
   /** v1.3 room race (SPEC 16.8): the order panel (top right, where the ghost difference is in solo) and the
    * other racers' markers on the progress bar. */
   readonly mpLayer: HTMLDivElement;
+  /** v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md 2.3): the REAR panel / mirror frame under the progress bar, and
+   * the layer of the screen-edge warnings (ui/RearRadarHud.ts fills them). */
+  readonly rearSlot: HTMLDivElement;
+  readonly rearEdges: HTMLDivElement;
   private readonly progressMarks: HTMLDivElement;
   private marks: HTMLDivElement[] = [];
   private last = new Map<HTMLElement, string>();
@@ -93,6 +97,8 @@ export class Hud {
     this.progressGhost = el(this.progress, 'hud-progress-ghost hidden');
     this.progressMarks = el(this.progress, 'hud-progress-marks');
     this.progressCar = el(this.progress, 'hud-progress-car');
+    this.rearSlot = el(tl, 'hud-rear-slot hidden');
+    this.rearEdges = el(this.root, 'hud-rear-edges hidden');
 
     const top = el(this.root, 'hud-top');
     this.timer = el(top, 'hud-timer mono');

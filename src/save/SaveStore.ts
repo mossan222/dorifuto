@@ -1,7 +1,8 @@
 // Save data (SPEC 5.6 / 12). Pure TS (storage is injected). Key `hda.v1.save`, data version 2:
 //   records[mode][courseId]: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
 //   mode: the last selected game mode (SPEC 12)
-//   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel, cameraView, introCam (v1.6)
+//   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel, cameraView, introCam (v1.6),
+//     weather, rearView (v1.7, docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.7: same data version)
 //   skins (v1.5, SPEC_DRIFT_AND_SKINS 3.6): { selected, unlocked } — unknown ids dropped, 'default' always
 //   unlocked, a selected skin that is not unlocked falls back to 'default'
 // Ghosts live under their own key `hda.v1.ghost.<mode>.<courseId>` (SPEC 5.5). A courseVersion that
@@ -11,6 +12,8 @@
 // Storage exceptions (quota, private mode) and broken JSON are swallowed: the store keeps working
 // from memory. Unknown fields are preserved when writing back.
 import { GHOST } from '../config/ghost';
+import { REAR_VIEWS, type RearViewSetting } from '../config/rearView';
+import { WEATHERS, type Weather } from '../config/weather';
 import { DEFAULT_SKIN, isSkinId, SKIN_IDS, type SkinId } from '../config/skins';
 import { DEFAULT_MODE, GAME_MODES, isGameMode, type GameMode } from '../gameplay/GameMode';
 
@@ -58,6 +61,10 @@ export interface Settings {
   cameraView: CameraViewSetting;
   /** v1.6 start intro camera on / off. */
   introCam: boolean;
+  /** v1.7 weather (all courses; visual / sound only — records are shared). */
+  weather: Weather;
+  /** v1.7 rear view in the cockpit view: off / approach radar / small mirror. */
+  rearView: RearViewSetting;
 }
 
 export const CAMERA_VIEWS = ['chase', 'cockpit'] as const;
@@ -73,6 +80,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoAccel: true,
   cameraView: 'chase',
   introCam: true,
+  weather: 'clear',
+  rearView: 'radar',
 };
 
 /** Skin choice and unlocks (v1.5). */
@@ -381,6 +390,8 @@ export class SaveStore {
       autoAccel: bool('autoAccel'),
       cameraView: (CAMERA_VIEWS as readonly unknown[]).includes(s.cameraView) ? (s.cameraView as CameraViewSetting) : DEFAULT_SETTINGS.cameraView,
       introCam: bool('introCam'),
+      weather: (WEATHERS as readonly unknown[]).includes(s.weather) ? (s.weather as Weather) : DEFAULT_SETTINGS.weather,
+      rearView: (REAR_VIEWS as readonly unknown[]).includes(s.rearView) ? (s.rearView as RearViewSetting) : DEFAULT_SETTINGS.rearView,
     };
   }
 

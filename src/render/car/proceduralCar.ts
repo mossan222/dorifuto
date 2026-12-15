@@ -7,6 +7,7 @@ import { PALETTE } from '../../config/palette';
 import { hexahedron, merge, place } from '../geometry';
 import type { CarLights, CarModel, CarModelOptions, CarStyle, CarWheel } from './CarMesh';
 import { buildSkinGeometries } from './proceduralSkins';
+import { fogResist } from '../weather/fogResist';
 
 export const WHEEL_R = 0.34;
 const WHEEL_W = 0.26;
@@ -262,11 +263,13 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
     flatShading: true,
   });
   const headMat = new THREE.MeshBasicMaterial({ color: PALETTE.headlight });
-  const tailMat = new THREE.MeshLambertMaterial({
-    color: PALETTE.taillight,
-    emissive: PALETTE.taillightOn,
-    emissiveIntensity: 0.15,
-  });
+  const tailMat = fogResist(
+    new THREE.MeshLambertMaterial({
+      color: PALETTE.taillight,
+      emissive: PALETTE.taillightOn,
+      emissiveIntensity: 0.15,
+    }),
+  );
   const reverseMat = new THREE.MeshBasicMaterial({ color: '#8a8f96' });
   const tireMat = new THREE.MeshLambertMaterial({ color: PALETTE.tire, flatShading: true });
   const rimMat = new THREE.MeshPhongMaterial({ color: PALETTE.rim, shininess: 50, flatShading: true });

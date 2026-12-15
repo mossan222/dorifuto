@@ -15,6 +15,7 @@ import { getBosozokuGeometries } from './car/proceduralBosozoku';
 import { getTruckGeometries, truckBlinkerPositions } from './car/proceduralTruck';
 import { merge, place } from './geometry';
 import { glowTexture } from './textures';
+import { fogResist } from './weather/fogResist';
 
 type PartKind = 'shadow' | 'paint' | 'cargo' | 'trim' | 'glass' | 'head' | 'tail' | 'tire' | 'rim';
 
@@ -233,8 +234,8 @@ export class TrafficView {
       cargo: new THREE.MeshLambertMaterial({ color: PALETTE.truckCargo, flatShading: true }),
       trim: new THREE.MeshLambertMaterial({ color: PALETTE.truckChassis, flatShading: true }),
       glass: new THREE.MeshPhongMaterial({ color: PALETTE.glass, shininess: 120, specular: '#9fb8d6', flatShading: true }),
-      head: new THREE.MeshBasicMaterial({ color: PALETTE.headlight }),
-      tail: new THREE.MeshBasicMaterial({ color: PALETTE.trafficTail }),
+      head: fogResist(new THREE.MeshBasicMaterial({ color: PALETTE.headlight })),
+      tail: fogResist(new THREE.MeshBasicMaterial({ color: PALETTE.trafficTail })),
       tire: new THREE.MeshLambertMaterial({ color: PALETTE.tire, flatShading: true }),
       rim: new THREE.MeshPhongMaterial({ color: PALETTE.rim, shininess: 50, flatShading: true }),
     };

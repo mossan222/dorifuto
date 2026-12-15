@@ -18,6 +18,9 @@ export interface SettingsTargets {
   /** v1.6 driving view (chase / cockpit) and the start intro (docs/SPEC_COCKPIT_AND_INTRO_CAM.md 2.10). */
   setCameraView?(v: CameraViewSetting): void;
   setIntroCam?(on: boolean): void;
+  /** v1.7 weather (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.1) and the cockpit rear view (2). */
+  setWeather?(w: Settings['weather']): void;
+  setRearView?(v: Settings['rearView']): void;
 }
 
 export function applySettings(s: Settings, t: SettingsTargets): void {
@@ -29,4 +32,6 @@ export function applySettings(s: Settings, t: SettingsTargets): void {
   t.setTopGhost(s.topGhost);
   t.setCameraView?.(s.cameraView);
   t.setIntroCam?.(s.introCam);
+  t.setWeather?.(s.weather);
+  t.setRearView?.(s.rearView);
 }

@@ -1,12 +1,17 @@
 // WebGL renderer (ACES Filmic), scene, lighting (sun with stable follow shadows + hemisphere),
 // gradient sky dome with sun glow, distance fog matching the horizon, and full-screen overlay passes after
 // the scene (speed lines, SPEC 6.4; the view-switch crossfade, v1.6: autoClear off, one extra draw each).
+// v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md): the weather look (shared fog-resist uniforms, wet road tint) and an
+// optional pass before the scene (the rear mirror's render target).
 import * as THREE from 'three';
 import { CAMERA } from '../config/camera';
 import { ENVIRONMENTS, type EnvPreset } from '../config/environment';
 import { LIGHTING } from '../config/lighting';
 import { PALETTE } from '../config/palette';
 import { DISPLAY } from '../config/touch';
+import { CLEAR_LOOK, type WeatherLook } from '../config/weather';
+import { applyWeatherMaterials } from './weather/fogResist';
+import { cullFarOf } from './weather/weatherEnv';
 import { clamp } from '../physics/math2d';
 
 const SUN_DIR = new THREE.Vector3(...LIGHTING.sunDirection).normalize(); // towards the sun
@@ -58,6 +63,10 @@ export class Renderer {
   private lightUp = new THREE.Vector3();
   /** Drawn after the scene in order when visible (speed lines, view crossfade). */
   readonly overlays: OverlayPass[] = [];
+  /** v1.7: drawn before the scene each frame (the rear mirror's render target pass), counted in gl.info. */
+  prePass: ((gl: THREE.WebGLRenderer) => void) | null = null;
+  /** v1.7 weather look applied last (fog-resist multipliers, road tint). */
+  look: WeatherLook = { ...CLEAR_LOOK, weather: 'clear', night: false };
 
   constructor(container: HTMLElement, opts: RendererOptions = {}) {
     const maxRatio = opts.maxPixelRatio ?? DISPLAY.PIXEL_RATIO_MAX;
@@ -159,9 +168,23 @@ export class Renderer {
     this.gl.toneMappingExposure = env.exposure;
   }
 
-  /** Far end of the current fog (fog culling). */
+  /**
+   * v1.7 weather: the fog-resist multipliers and the weather-tinted materials (uniform values only; the
+   * environment itself goes through setEnvironment).
+   */
+  setWeatherLook(look: WeatherLook): void {
+    this.look = look;
+    applyWeatherMaterials(look);
+  }
+
+  /** Far end of the current fog. */
   get fogFar(): number {
     return this.env.fogFar;
+  }
+
+  /** Fog culling distance: lights / markings cut through the fog up to fogFar × their multiplier (v1.7). */
+  get cullFar(): number {
+    return cullFarOf(this.env, this.look);
   }
 
   private setShadowHalf(half: number): void {
@@ -230,6 +253,7 @@ export class Renderer {
     // info counts both passes (debug draw calls)
     this.gl.info.autoReset = false;
     this.gl.info.reset();
+    this.prePass?.(this.gl);
     this.gl.render(this.scene, this.camera);
     for (const o of this.overlays) {
       if (!o.visible) continue;

@@ -6,6 +6,8 @@ import { InstallController } from './pwa/install';
 import { setupPwa } from './pwa/setup';
 import { preloadCityAssets } from './render/builders/CityModels';
 import { setupFullscreen } from './ui/FullscreenUi';
+import { parseRearView } from './gameplay/RearRadar';
+import { parseWeather } from './render/weather/weatherEnv';
 import './ui/styles.css';
 
 // URL parameters (SPEC 9.6): ?course=N (1-based, ?stage=N is an alias), ?debug=1, ?bot=1, ?city=0,
@@ -48,6 +50,9 @@ const mode = parseGameMode(params.get('mode'));
 const viewParam = params.get('view');
 const view = viewParam === 'cockpit' || viewParam === 'chase' ? viewParam : null;
 const intro = params.get('intro') !== '0';
+// v1.7 (docs/SPEC_WEATHER_AND_REAR_VIEW.md 3.6): ?weather=clear|rain|fog, ?rear=off|radar|mirror (session only)
+const weather = parseWeather(params.get('weather'));
+const rear = parseRearView(params.get('rear'));
 const bosoParam = params.get('bosozoku');
 const bosozoku = bosoParam === '0' ? 'off' : bosoParam === '1' || bosoParam === 'snake' || bosoParam === 'trio' ? 'on' : 'auto';
 const bosozokuPattern = bosoParam === 'snake' || bosoParam === 'trio' ? bosoParam : undefined;
@@ -93,7 +98,7 @@ ui.classList.add('is-booting');
 preloadCityAssets((loaded, total) => {
   bar.style.width = `${total ? (loaded / total) * 100 : 100}%`;
 }).then(async () => {
-  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone, view, intro });
+  const game = new Game(document.getElementById('app')!, ui, { courseNumber, debug, bot, noCity, traffic, trafficSeed, touch, mobile, ghost, title: !directCourse, noDamage, mode, bosozoku, bosozokuPattern, standalone: install.standalone, view, intro, weather, rear });
   setupPwa(game, ui, install);
   setupFullscreen(game, ui);
   // all courses, shaders, textures and the first frame, behind the loading screen

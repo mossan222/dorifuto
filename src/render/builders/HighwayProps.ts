@@ -8,6 +8,7 @@ import { PALETTE } from '../../config/palette';
 import { TRACK } from '../../config/track';
 import type { Track } from '../../physics/track/Track';
 import { asphaltTexture, sidewalkTexture } from '../textures';
+import { registerRoad } from '../weather/fogResist';
 import { deckGapAt, MeshBuf, ringAt, type Ring } from './HighwayDeck';
 import { yawToward, type PropPlacement } from './layoutUtils';
 import { otherDeck, pillarStations } from './StackedLayout';
@@ -65,7 +66,7 @@ function buildGroundStreet(track: Track): THREE.Group {
     curbs.strip(rings, () => -half, swY, () => -half, 0, curb);
     curbs.strip(rings, () => half, 0, () => half, swY, curb);
     for (const [buf, mat] of [
-      [road, layer(roadMat)],
+      [road, registerRoad(layer(roadMat))],
       [walk, layer(walkMat)],
       [curbs, curbMat],
     ] as const) {

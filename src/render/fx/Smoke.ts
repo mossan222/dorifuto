@@ -81,12 +81,12 @@ export class Smoke {
 
   /**
    * @param wheels world positions of the rear wheels ([x, y, z] × 2), emitting while `on`
-   * @param dt game time; viewportH = drawing buffer height (px)
+   * @param dt game time; viewportH = drawing buffer height (px); rateMul: emission rate multiplier (v1.7 spray)
    */
-  update(on: boolean, wheels: Float32Array, vx: number, vz: number, dt: number, viewportH: number): void {
+  update(on: boolean, wheels: Float32Array, vx: number, vz: number, dt: number, viewportH: number, rateMul = 1): void {
     const c = this.cfg;
     if (on && dt > 0) {
-      this.acc += c.RATE * 2 * dt;
+      this.acc += c.RATE * 2 * dt * rateMul;
       let w = 0;
       while (this.acc >= 1) {
         this.acc -= 1;
