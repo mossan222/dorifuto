@@ -113,11 +113,15 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   const showLine = (v: ResultOnlineView | null) => {
     lastView = v;
     if (game.fsm.current !== 'result') return;
+    game.resultScreen.setShareRank(v?.kind === 'ranked' ? v.rank : null);
     if (!v) game.resultScreen.setOnline(null);
     else game.resultScreen.setOnline(onlineLineHtml(v), `is-${v.kind}`);
   };
 
-  const refreshName = () => game.settingsMenu.setPlayerName(store.get().name, () => askName(store.get().name !== null));
+  const refreshName = () => {
+    game.settingsMenu.setPlayerName(store.get().name, () => askName(store.get().name !== null));
+    game.resultScreen.setPlayerName(store.get().name); // share image / text
+  };
 
   function askName(change: boolean): void {
     if (nameDialog.open) return;

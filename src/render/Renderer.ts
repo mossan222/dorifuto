@@ -189,4 +189,24 @@ export class Renderer {
       this.gl.autoClear = true;
     }
   }
+
+  /**
+   * A copy of the current frame (share image background): renders now and copies the drawing buffer in the
+   * same task, so preserveDrawingBuffer is not needed. Null when the canvas cannot be read.
+   */
+  snapshot(): HTMLCanvasElement | null {
+    try {
+      this.render();
+      const src = this.gl.domElement;
+      const out = document.createElement('canvas');
+      out.width = src.width;
+      out.height = src.height;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(src, 0, 0);
+      return out;
+    } catch {
+      return null;
+    }
+  }
 }

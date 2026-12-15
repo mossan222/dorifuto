@@ -388,6 +388,7 @@ export class Game {
       next: () => press('Enter'),
       ghost: () => press('KeyG'),
       title: () => press('Escape'),
+      capture: () => this.renderer.snapshot(),
     });
     this.titleScreen = new TitleScreen(ui, () => press('Enter'));
     this.courseSelect = new CourseSelect(ui, {

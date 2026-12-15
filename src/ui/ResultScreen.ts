@@ -4,8 +4,11 @@
 import type { GameMode } from '../gameplay/GameMode';
 import type { RunStats } from '../gameplay/RunSession';
 import type { ResultOnlineView } from '../online/ranking/Ranking';
-import { actionButton, medalBadge, modeBadge } from './dom';
+import { SHARE } from '../config/share';
+import { actionButton, el, medalBadge, modeBadge } from './dom';
 import { deltaClass, fmtDelta, fmtKmh, fmtTime } from './format';
+import { renderShareImage, type ShareImageInput } from './ShareImage';
+import { buildShareText, lineShareUrl, nativeShareText, xIntentUrl } from './shareText';
 
 export interface ResultSplit {
   label: string; // CP1 … / GOAL
@@ -39,6 +42,8 @@ export interface ResultActions {
   next(): void;
   ghost(): void;
   title(): void;
+  /** Copy of the current 3D frame for the share image (null = none). */
+  capture?(): HTMLCanvasElement | null;
 }
 
 /**
@@ -94,7 +99,19 @@ export function onlineLineHtml(v: ResultOnlineView): string {
 
 export class ResultScreen {
   private root: HTMLDivElement;
+  /** Course / time / NEW RECORD / medal: above the share buttons, so they show without scrolling. */
   private body: HTMLDivElement;
+  /** BEST, splits, statistics (below the share buttons). */
+  private detail: HTMLDivElement;
+  private shareNote!: HTMLDivElement;
+  private noteTimer = 0;
+  private readonly capture: (() => HTMLCanvasElement | null) | undefined;
+  /** The run being shown (with rank / name as they arrive) and its share image. */
+  private share: ShareImageInput | null = null;
+  private shareBg: HTMLCanvasElement | null = null;
+  private shareBlob: Blob | null = null;
+  private shareSeq = 0;
+  private playerName: string | null = null;
   /** ONLINE line (SPEC 15.7 / 9.4), outside the body so it survives show(). */
   private onlineEl: HTMLDivElement;
   private rankBtn: HTMLDivElement;
@@ -104,8 +121,12 @@ export class ResultScreen {
   constructor(ui: HTMLElement, actions: ResultActions) {
     this.root = document.createElement('div');
     this.root.className = 'result hidden';
+    this.capture = actions.capture;
     this.body = document.createElement('div');
     this.root.appendChild(this.body);
+    this.buildShareRow();
+    this.detail = document.createElement('div');
+    this.root.appendChild(this.detail);
     this.onlineEl = document.createElement('div');
     this.onlineEl.className = 'result-online hidden';
     this.root.appendChild(this.onlineEl);
@@ -172,11 +193,137 @@ export class ResultScreen {
       <div class="result-course">${r.courseName}${r.mode ? ` ${modeBadge(r.mode)}` : ''}</div>
       <div class="result-time mono">${time}</div>
       <div class="result-line">${rec}${delta}</div>
-      ${medal}
+      ${medal}`;
+    this.detail.innerHTML = `
       ${bestLine}
       ${table}
       ${stats}`;
     this.root.classList.remove('hidden');
+    this.showNote(null);
+    this.share = {
+      courseName: r.courseName,
+      mode: r.mode,
+      timeS: r.timeS,
+      dnf: r.dnf,
+      newRecord: r.newRecord,
+      deltaS: r.deltaS,
+      medal: r.medal,
+      stats: r.stats,
+      rank: null,
+      playerName: this.playerName,
+      date: new Date(),
+    };
+    this.shareBg = this.capture?.() ?? null;
+    this.prepareShareImage();
+  }
+
+  /** Player name for the share text / image (null = none registered). */
+  setPlayerName(name: string | null): void {
+    this.playerName = name;
+    this.setShareInfo({ playerName: name });
+  }
+
+  /** Online rank of the shown run (`24` / `1000+`, null = unknown): redraws the share image when it changes. */
+  setShareRank(rank: string | null): void {
+    this.setShareInfo({ rank });
+  }
+
+  private setShareInfo(info: { rank?: string | null; playerName?: string | null }): void {
+    if (!this.share || this.root.classList.contains('hidden')) return;
+    const next = { ...this.share, ...info };
+    if (next.rank === this.share.rank && next.playerName === this.share.playerName) return;
+    this.share = next;
+    this.prepareShareImage();
+  }
+
+  private buildShareRow(): void {
+    const row = el(this.root, 'result-share');
+    actionButton(row, '<b>X</b> で共有', () => this.shareX(), 'result-btn share-btn share-x');
+    actionButton(row, 'LINE', () => this.shareLine(), 'result-btn share-btn share-line');
+    if (typeof navigator.share === 'function') actionButton(row, '共有…', () => this.shareNative(), 'result-btn share-btn');
+    actionButton(row, '画像を保存', () => this.saveImage(true), 'result-btn share-btn');
+    this.shareNote = el(this.root, 'result-share-note hidden');
+  }
+
+  /** Builds the share image ahead of the tap, so sharing needs no await (keeps the user activation). */
+  private prepareShareImage(): void {
+    const data = this.share;
+    if (!data) return;
+    const seq = ++this.shareSeq;
+    this.shareBlob = null;
+    renderShareImage(data, this.shareBg)
+      .then((b) => {
+        if (seq === this.shareSeq) this.shareBlob = b;
+      })
+      .catch(() => {});
+  }
+
+  private shareText(): string {
+    return this.share ? buildShareText(this.share) : '';
+  }
+
+  private shareFile(): File | null {
+    return this.shareBlob ? new File([this.shareBlob], SHARE.FILE_NAME, { type: 'image/png' }) : null;
+  }
+
+  /** The device share sheet takes the image file. */
+  private canShareFile(file: File | null): file is File {
+    try {
+      return file !== null && typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private shareX(): void {
+    const text = this.shareText();
+    if (!text) return;
+    const file = this.shareFile();
+    // phones: image + text through the share sheet (X is picked there)
+    if (matchMedia('(pointer: coarse)').matches && this.canShareFile(file)) {
+      navigator.share({ files: [file], text: nativeShareText(text) }).catch(() => {});
+      return;
+    }
+    // PC: save the image to attach, then open the X compose window
+    this.saveImage(false);
+    window.open(xIntentUrl(text), '_blank', 'noopener');
+  }
+
+  private shareLine(): void {
+    const text = this.shareText();
+    if (text) window.open(lineShareUrl(text), '_blank', 'noopener');
+  }
+
+  private shareNative(): void {
+    const text = this.shareText();
+    if (!text) return;
+    const file = this.shareFile();
+    const data: ShareData = this.canShareFile(file)
+      ? { files: [file], text: nativeShareText(text) }
+      : { text: nativeShareText(text, '', []), url: SHARE.SITE_URL };
+    navigator.share(data).catch(() => {});
+  }
+
+  /** Downloads the share image; `alone`: the save button itself (the note then does not mention the post). */
+  private saveImage(alone: boolean): void {
+    const blob = this.shareBlob;
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = SHARE.FILE_NAME;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), SHARE.SAVED_NOTE_MS);
+    this.showNote(alone ? SHARE.SAVED_NOTE_ALONE : SHARE.SAVED_NOTE);
+  }
+
+  private showNote(text: string | null): void {
+    clearTimeout(this.noteTimer);
+    this.shareNote.textContent = text ?? '';
+    this.shareNote.classList.toggle('hidden', text === null);
+    if (text !== null) this.noteTimer = window.setTimeout(() => this.showNote(null), SHARE.SAVED_NOTE_MS);
   }
 
   hide(): void {
