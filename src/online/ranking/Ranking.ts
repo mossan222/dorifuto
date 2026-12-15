@@ -1,5 +1,6 @@
 // Ranking reads and the RESULT flow (SPEC 15.6 / 15.7).
-//   - rankRows: top list → rows with tied ranks (1, 2, 2, 4), ties shown by `at` (earlier first)
+//   - rankRows: top list → best row per player name (trim / case-insensitive) → rows with tied ranks
+//     (1, 2, 2, 4), ties shown by `at` (earlier first)
 //   - RankingClient: top RANK_TOP_N per board (RANK_CACHE_TTL memory cache, kept for the offline view) and
 //     the own rank (in the top list, else count of faster entries + 1, `1000+` at RANK_COUNT_CAP)
 //   - RankingService: RESULT → eligibility → validation → queue → flush → own rank, as a view for the
@@ -25,9 +26,19 @@ export interface RankRow {
   me: boolean;
 }
 
-/** Sort by timeMs then `at`; equal times share the rank (1, 2, 2, 4). */
-export function rankRows(entries: ReadonlyArray<[string, Partial<LbEntry>]>, myUid: string | null): RankRow[] {
-  const rows = entries
+/** Same-player key for display dedupe: trimmed, case-insensitive name (no / blank name → per uid). */
+export function nameKey(name: unknown, uid: string): string {
+  const n = typeof name === 'string' ? name.trim().toLowerCase() : '';
+  return n ? `n:${n}` : `u:${uid}`;
+}
+
+/**
+ * Sort by timeMs then `at`, keep only the best row per name (nameKey: one player on several devices),
+ * then rank; equal times share the rank (1, 2, 2, 4). A kept row is `me` when its name group holds
+ * myUid, or (no such group) when its name equals myName.
+ */
+export function rankRows(entries: ReadonlyArray<[string, Partial<LbEntry>]>, myUid: string | null, myName: string | null = null): RankRow[] {
+  const sorted = entries
     .filter(([, e]) => typeof e?.timeMs === 'number')
     .map(([uid, e]) => ({
       uid,
@@ -36,8 +47,21 @@ export function rankRows(entries: ReadonlyArray<[string, Partial<LbEntry>]>, myU
       at: typeof e.at === 'number' ? e.at : 0,
       rank: 0,
       me: uid === myUid,
+      key: nameKey(e.name, uid),
     }))
     .sort((a, b) => a.timeMs - b.timeMs || a.at - b.at);
+  const best = new Map<string, (typeof sorted)[number]>();
+  for (const r of sorted) {
+    const kept = best.get(r.key);
+    if (!kept) best.set(r.key, r);
+    else if (r.me) kept.me = true; // own uid hidden behind a faster same-name record
+  }
+  const rows: RankRow[] = [...best.values()].map((r) => ({ uid: r.uid, name: r.name, timeMs: r.timeMs, at: r.at, rank: 0, me: r.me }));
+  if (myName !== null && !rows.some((r) => r.me)) {
+    const k = nameKey(myName, '');
+    const same = rows.find((r) => nameKey(r.name, r.uid) === k);
+    if (same && k !== 'u:') same.me = true;
+  }
   rows.forEach((r, i) => {
     r.rank = i > 0 && rows[i - 1].timeMs === r.timeMs ? rows[i - 1].rank : i + 1;
   });
@@ -91,7 +115,8 @@ export class RankingClient {
     const top = await this.online.run((b) => b.queryOrdered<Partial<LbEntry>>(path, 'timeMs', { limitFirst: RANK.RANK_TOP_N }));
     if (!top.ok) return { ok: false, reason: top.reason, cached: hit };
     const uid = this.online.uid;
-    const rows = rankRows(top.value, uid);
+    const myName = this.store.get().name ?? null;
+    const rows = rankRows(top.value, uid, myName);
     const mine = rows.find((r) => r.me) ?? null;
     let myRank: string | null = mine ? String(mine.rank) : null;
     let myBestMs: number | null = mine ? mine.timeMs : null;
@@ -104,9 +129,14 @@ export class RankingClient {
         if (t !== null) {
           myBestMs = t;
           const faster = await this.online.run((b) =>
-            b.queryOrdered<unknown>(path, 'timeMs', { endBefore: t, limitFirst: RANK.RANK_COUNT_CAP }),
+            b.queryOrdered<Partial<LbEntry>>(path, 'timeMs', { endBefore: t, limitFirst: RANK.RANK_COUNT_CAP }),
           );
-          if (faster.ok) myRank = rankLabel(faster.value.length);
+          if (faster.ok) {
+            // faster distinct names (same dedupe as the list; own name excluded)
+            const names = new Set(faster.value.map(([u, e]) => nameKey(e?.name, u)));
+            if (myName !== null) names.delete(nameKey(myName, uid));
+            myRank = rankLabel(faster.value.length >= RANK.RANK_COUNT_CAP ? RANK.RANK_COUNT_CAP : names.size);
+          }
         }
       }
     }

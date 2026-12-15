@@ -156,6 +156,47 @@ describe('rank computation (SPEC 15.5 / 15.7)', () => {
     ]);
   });
 
+  it('same name (trim / case-insensitive): only the best row, ranks renumbered', () => {
+    const rows = rankRows(
+      [
+        ['pc', { name: 'Taro', timeMs: 47_000, at: 1 }],
+        ['x', { name: 'X', timeMs: 46_000, at: 1 }],
+        ['sp', { name: '  taro ', timeMs: 45_000, at: 2 }],
+        ['tab', { name: 'TARO', timeMs: 49_000, at: 3 }],
+        ['y', { name: 'Y', timeMs: 48_000, at: 1 }],
+        ['n1', { timeMs: 50_000, at: 1 }],
+        ['n2', { name: '  ', timeMs: 51_000, at: 1 }],
+      ],
+      null,
+    );
+    expect(rows.map((r) => [r.uid, r.rank])).toEqual([
+      ['sp', 1],
+      ['x', 2],
+      ['y', 3],
+      ['n1', 4], // nameless rows are never merged
+      ['n2', 5],
+    ]);
+  });
+
+  it('own uid behind a faster same-name record: the kept row is me', () => {
+    const rows = rankRows(
+      [
+        ['other', { name: 'A', timeMs: 44_000, at: 1 }],
+        ['phone', { name: 'me', timeMs: 45_000, at: 1 }],
+        ['pc', { name: 'ME', timeMs: 46_000, at: 1 }],
+      ],
+      'pc',
+    );
+    expect(rows.map((r) => [r.uid, r.rank, r.me])).toEqual([
+      ['other', 1, false],
+      ['phone', 2, true],
+    ]);
+    // own uid not in the list at all: matched by the own name
+    const byName = rankRows([['phone', { name: 'Me ', timeMs: 45_000, at: 1 }]], 'pc', ' me');
+    expect(byName[0].me).toBe(true);
+    expect(rankRows([['phone', { name: 'Me', timeMs: 45_000, at: 1 }]], 'pc', 'You')[0].me).toBe(false);
+  });
+
   it('outside the top: faster count + 1, capped at 1000+', () => {
     expect(rankLabel(0)).toBe('1');
     expect(rankLabel(22)).toBe('23');
@@ -282,6 +323,37 @@ describe('ranking on MemoryBackend (send → top → own rank)', () => {
       ['BOB', 1, false],
       ['ALICE', 2, true],
     ]);
+  });
+
+  for (const mode of ['timeattack', 'survival'] as const) {
+    it(`${mode}: same name on two devices shows one row (the best), ranks without gaps, own rank consistent`, async () => {
+      const db = new MemoryDb();
+      const e = (name: string, timeMs: number, at = 1) => ({ name, timeMs, at, appVersion: 'dev' });
+      db.root = {
+        v1: {
+          config: { boards: boardConfigs(COURSES) },
+          lb: { bayside_v2: { [mode]: { a: e('A', 50_000), phone: e('ME', 51_000), me: e(' me ', 53_000), b: e('B', 52_000), c: e('c', 54_000), c2: e('C', 55_000) } } },
+        },
+      };
+      const { ranking } = client(db, 'me');
+      const top = await ranking.client.board('bayside_v2', mode, true);
+      expect(top.ok && top.view.rows.map((r) => [r.uid, r.rank, r.me])).toEqual([
+        ['a', 1, false],
+        ['phone', 2, true],
+        ['b', 3, false],
+        ['c', 4, false],
+      ]);
+      expect(top.ok && [top.view.myRank, top.view.myBestMs]).toEqual(['2', 51_000]);
+    });
+  }
+
+  it('outside the top: faster same-name duplicates count once', async () => {
+    const db = seededDb(RANK.RANK_TOP_N + 10, (i) => 45_000 + i * 100);
+    // a second device of P0 (slower than its best) inside the faster range
+    (db.root as any).v1.lb.bayside_v2.survival.dup = { name: 'p0', timeMs: 45_050, at: 1, appVersion: 'dev' };
+    const { ranking } = client(db, 'me');
+    const views = await finish(ranking, 52_000);
+    expect(views.at(-1)).toMatchObject({ kind: 'ranked', rank: String(RANK.RANK_TOP_N + 10 + 1) });
   });
 
   it('the cache serves the list for RANK_CACHE_TTL and the offline view', async () => {
