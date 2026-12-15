@@ -1,10 +1,11 @@
 // Fullscreen buttons + F key + hint toast. Buttons sit on menu screens only (title corner, course select
 // top right, pause menu, settings footer), never over a run. The label always follows the real state
-// (fullscreenchange, so Esc / the browser UI are covered); each switch re-measures the renderer (the
+// (fullscreenchange, so Esc / the browser UI are covered). Installed PC / Android apps in a window keep the
+// button and F (core/Fullscreen.ts fullscreenMode); each switch re-measures the renderer (the
 // cockpit layout and the HUD follow from the new size on the next frame).
 import { FULLSCREEN } from '../config/fullscreen';
 import type { Game } from '../core/Game';
-import { FullscreenController, isTypingTarget, type FsDocument, type FullscreenView } from '../core/Fullscreen';
+import { FullscreenController, isFullscreenKey, type FsDocument, type FullscreenView } from '../core/Fullscreen';
 import { isIOS } from '../pwa/install';
 import { actionButton, el } from './dom';
 
@@ -91,9 +92,7 @@ export function setupFullscreen(game: Game, ui: HTMLElement): FullscreenUi {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== FULLSCREEN.KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (isTypingTarget(e.target)) return;
-    fs.toggle();
+    if (isFullscreenKey(e, FULLSCREEN.KEY)) fs.toggle();
   });
   return fs;
 }

@@ -1,7 +1,9 @@
 // Fullscreen state (Fullscreen API with the webkit-prefixed fallback, PC / Android). No DOM globals: the
 // document and the display-mode probes are passed in, so the state logic runs in tests/fullscreen.test.ts.
-// An installed PWA (display-mode standalone / fullscreen, iOS navigator.standalone) already fills the
-// screen: no button. iPhone Safari has no element fullscreen: the button stays and the UI shows a hint.
+// An installed PWA in a window (display-mode standalone: PC, Android) can still go fullscreen through the API,
+// so it keeps the button. No button only when the screen is already full (display-mode fullscreen, F11) or
+// for an app without the API (iPhone home-screen PWA). iPhone Safari (no API, not installed): the button
+// stays and the UI shows a hint.
 
 export interface FsElement {
   requestFullscreen?: (options?: { navigationUI?: 'auto' | 'hide' | 'show' }) => Promise<void> | void;
@@ -28,7 +30,10 @@ export interface DisplayProbe {
   onChange?(cb: () => void): void;
 }
 
-/** available: API usable (or in API fullscreen now). standalone: launched as an app, no button. */
+/**
+ * available: API usable (or in API fullscreen now). standalone: no button (already fullscreen, or an
+ * installed app without the API). unsupported: no API in a browser tab (button → hint).
+ */
 export type FullscreenMode = 'available' | 'standalone' | 'unsupported';
 
 export interface FullscreenEnv {
@@ -44,8 +49,12 @@ export interface FullscreenEnv {
 export function fullscreenMode(e: FullscreenEnv): FullscreenMode {
   // in API fullscreen (Chromium then also matches display-mode: fullscreen): always offer the way out
   if (e.active) return 'available';
-  if (e.displayStandalone || e.navigatorStandalone || e.displayFullscreen) return 'standalone';
-  return e.apiSupported ? 'available' : 'unsupported';
+  // already full (fullscreen PWA / the browser's F11) — nothing to toggle
+  if (e.displayFullscreen) return 'standalone';
+  // the API works in a windowed app too (PC / Android PWA in display-mode standalone)
+  if (e.apiSupported) return 'available';
+  // no API: an installed app (iPhone home screen) is as full as it gets; a browser tab gets the hint
+  return e.displayStandalone || e.navigatorStandalone ? 'standalone' : 'unsupported';
 }
 
 export interface FullscreenView {
@@ -77,6 +86,20 @@ export function isTypingTarget(t: unknown): boolean {
   const e = t as { tagName?: unknown; isContentEditable?: unknown };
   const tag = typeof e.tagName === 'string' ? e.tagName.toUpperCase() : '';
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isContentEditable === true;
+}
+
+export interface FsKeyEvent {
+  code: string;
+  repeat: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  target: unknown;
+}
+
+/** The fullscreen shortcut: `key` alone, not repeated, not typed into a text field. */
+export function isFullscreenKey(e: FsKeyEvent, key: string): boolean {
+  return e.code === key && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target);
 }
 
 /** What a toggle did: asked to enter / exit, or nothing (installed app, or no API → the UI shows a hint). */

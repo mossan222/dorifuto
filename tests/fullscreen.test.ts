@@ -8,6 +8,7 @@ import {
   fullscreenApiSupported,
   fullscreenMode,
   fullscreenView,
+  isFullscreenKey,
   isTypingTarget,
   type DisplayProbe,
   type FsDocument,
@@ -100,8 +101,20 @@ describe('fullscreenMode / fullscreenView', () => {
     expect(fullscreenView('available', false)).toEqual({ visible: true, active: false });
   });
 
-  it('installed PWA (standalone / fullscreen display, iOS navigator.standalone): no button', () => {
-    for (const e of [env({ displayStandalone: true }), env({ displayFullscreen: true }), env({ navigatorStandalone: true, apiSupported: false })]) {
+  it('PC / Android PWA in a window (display-mode standalone + API): available, button shown', () => {
+    const m = fullscreenMode(env({ displayStandalone: true }));
+    expect(m).toBe('available');
+    expect(fullscreenView(m, false)).toEqual({ visible: true, active: false });
+  });
+
+  it('no button when already full (fullscreen PWA / F11) or an installed app without the API (iPhone)', () => {
+    const cases = [
+      env({ displayFullscreen: true }),
+      env({ displayFullscreen: true, displayStandalone: true }),
+      env({ navigatorStandalone: true, apiSupported: false }),
+      env({ displayStandalone: true, apiSupported: false }),
+    ];
+    for (const e of cases) {
       expect(fullscreenMode(e)).toBe('standalone');
       expect(fullscreenView(fullscreenMode(e), false).visible).toBe(false);
     }
@@ -182,16 +195,37 @@ describe('FullscreenController', () => {
     expect(c.toggle()).toBe('unsupported');
   });
 
-  it('installed app: hidden and toggle does nothing; a display-mode change re-renders', () => {
+  it('PC PWA window (standalone + API): button shown, toggle enters and exits', async () => {
     const doc = new FakeDoc('standard');
-    const p = probe({ standalone: true });
+    const c = new FullscreenController(doc, probe({ standalone: true }));
+    expect(c.view).toEqual({ visible: true, active: false });
+    expect(c.toggle()).toBe('enter');
+    await flush();
+    expect(c.view).toEqual({ visible: true, active: true });
+    expect(c.toggle()).toBe('exit');
+    await flush();
+    expect(doc.requests).toBe(1);
+    expect(doc.exits).toBe(1);
+    expect(c.active).toBe(false);
+  });
+
+  it('iPhone home-screen app (no API): hidden and toggle does nothing', () => {
+    const doc = new FakeDoc('none');
+    const c = new FullscreenController(doc, probe({ nav: true, standalone: true }));
+    expect(c.view.visible).toBe(false);
+    expect(c.toggle()).toBe('standalone');
+  });
+
+  it('already full (display-mode fullscreen): hidden and toggle does nothing; a display-mode change re-renders', () => {
+    const doc = new FakeDoc('standard');
+    const p = probe({ fullscreen: true });
     const c = new FullscreenController(doc, p);
     expect(c.view.visible).toBe(false);
     expect(c.toggle()).toBe('standalone');
     expect(doc.requests).toBe(0);
     const seen: FullscreenView[] = [];
     c.onChange((v) => seen.push(v));
-    p.state.standalone = false;
+    p.state.fullscreen = false;
     p.fire();
     expect(seen.at(-1)).toEqual({ visible: true, active: false });
   });
@@ -209,6 +243,34 @@ describe('FullscreenController', () => {
 });
 
 describe('F key', () => {
+  const ev = (o: Partial<Parameters<typeof isFullscreenKey>[0]> = {}) => ({ code: FULLSCREEN.KEY, repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: 'BODY' }, ...o });
+
+  it('PC PWA window (standalone + API): F enters and F again exits', async () => {
+    const doc = new FakeDoc('standard');
+    const c = new FullscreenController(doc, probe({ standalone: true }));
+    const press = (e = ev()) => {
+      if (isFullscreenKey(e, FULLSCREEN.KEY)) c.toggle();
+    };
+    press();
+    await flush();
+    expect(c.active).toBe(true);
+    press(ev({ repeat: true })); // auto-repeat does not flip it back
+    press(ev({ ctrlKey: true })); // Ctrl+F is the browser's find
+    await flush();
+    expect(c.active).toBe(true);
+    press();
+    await flush();
+    expect(c.active).toBe(false);
+    expect(doc.requests).toBe(1);
+    expect(doc.exits).toBe(1);
+  });
+
+  it('F typed into a text field is not the shortcut; other keys are not either', () => {
+    expect(isFullscreenKey(ev({ target: { tagName: 'INPUT' } }), FULLSCREEN.KEY)).toBe(false);
+    expect(isFullscreenKey(ev({ code: 'KeyG' }), FULLSCREEN.KEY)).toBe(false);
+    expect(isFullscreenKey(ev(), FULLSCREEN.KEY)).toBe(true);
+  });
+
   it('ignored while typing in a text field', () => {
     expect(isTypingTarget({ tagName: 'INPUT' })).toBe(true);
     expect(isTypingTarget({ tagName: 'textarea' })).toBe(true);
