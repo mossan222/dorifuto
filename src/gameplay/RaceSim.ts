@@ -526,7 +526,8 @@ export class RaceSim {
     if (!ended) {
       tr.update(car.x, car.z); // 11
       this.driftEndLevel = this.miniTurbo.level;
-      const lv = this.miniTurbo.update(car, dt, this.wallHit.scraping, air.airborne); // 12
+      // 12 (v1.5): a wall hit of step 6 drains the charge instead of cancelling the drift
+      const lv = this.miniTurbo.update(car, dt, this.wallHit.scraping, air.airborne, this.wallHit.sev);
       this.firedLevel = lv;
       if (lv) {
         this.boost.apply(MT_SOURCES[lv - 1], car, 1, air.airborne);

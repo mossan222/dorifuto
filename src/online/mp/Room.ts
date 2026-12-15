@@ -7,7 +7,7 @@
 //   meta    { hostUid, state, visibility, protocol, appVersion, course, courseVersion, mode, bosozoku,
 //             trafficSeed, round, startAt, createdAt, expiresAt }
 //   slots   { "0".."3": uid }                    (the 4-seat limit: first come, first served)
-//   players { uid: { name, slot, ready, connected, joinedAt } }
+//   players { uid: { name, slot, ready, connected, joinedAt, skinId? } }   (skinId: v1.5, looks only)
 //   state   { uid: frame }                        (racing only, overwritten, StateCodec)
 //   results { round: { uid: { outcome, timeMs, sU, at } } }
 // v1.3 quick match (SPEC 16.15): the public index /v1/lobbies/{code} is kept in step with the room (listed
@@ -16,6 +16,7 @@
 // onDisconnect). Public lobbies and rematches start by themselves (autoStartLeft / hostTick).
 import { MP } from '../../config/mp';
 import { ONLINE } from '../../config/online';
+import { isSkinId, type SkinId } from '../../config/skins';
 import type { GameMode } from '../../gameplay/GameMode';
 import { fail, ok, SERVER_TIMESTAMP, withTimeout, type Backend, type FailReason, type OnlineStatus, type Result } from '../backend/Backend';
 import { boardKey } from '../ranking/boardKey';
@@ -54,6 +55,8 @@ export interface RoomPlayer {
   ready: boolean;
   connected: boolean;
   joinedAt: number;
+  /** v1.5: the racer's car skin (other clients sanitise it; absent = old client → default). */
+  skinId?: string;
 }
 
 /** What the host chooses (create / lobby). */
@@ -76,6 +79,13 @@ export interface RoomEnv {
   codeRand?: RandomU32;
   seedRand?: RandomU32;
   log?: (msg: string) => void;
+  /** v1.5: own car skin written to players/$uid/skinId (omitted when unknown). */
+  skinId?: SkinId;
+}
+
+/** The skinId field of the own player node (nothing for a missing / unknown id). */
+function skinField(env: RoomEnv): { skinId?: SkinId } {
+  return isSkinId(env.skinId) ? { skinId: env.skinId } : {};
 }
 
 export type CreateFail = FailReason | 'exhausted';
@@ -244,7 +254,7 @@ export class Room {
       // a minute of margin: the rule caps it at server now + 2 h and our clock may be ahead
       expiresAt: now + MP.ROOM_TTL - 60_000,
     };
-    const me: RoomPlayer = { name, slot: 0, ready: false, connected: true, joinedAt: Date.now() };
+    const me: RoomPlayer = { name, slot: 0, ready: false, connected: true, joinedAt: Date.now(), ...skinField(env) };
     const node = { meta, slots: { '0': uid }, players: { [uid]: { ...me, joinedAt: SERVER_TIMESTAMP } } };
     let claimed: RoomMeta | null = null;
     const c = await claimRoomCode(async (code) => {
@@ -298,7 +308,7 @@ export class Room {
       if (t.value.committed) slot = i;
     }
     if (slot < 0) return { ok: false, reason: 'full' };
-    const me: RoomPlayer = { name, slot, ready: opts.ready ?? false, connected: true, joinedAt: Date.now() };
+    const me: RoomPlayer = { name, slot, ready: opts.ready ?? false, connected: true, joinedAt: Date.now(), ...skinField(env) };
     const p = await withTimeout(b.set(`${base}/players/${uid}`, { ...me, joinedAt: SERVER_TIMESTAMP }), timeout);
     if (!p.ok) {
       void b.remove(`${base}/slots/${slot}`);

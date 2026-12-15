@@ -5,6 +5,7 @@
 // fades out MP_GOAL_HIDE after the frames stop; disconnected: hidden at once.
 import type * as THREE from 'three';
 import { MP } from '../../config/mp';
+import { sanitizeSkinId } from '../../config/skins';
 import type { Game } from '../../core/Game';
 import { createTrackPoint } from '../../physics/track/Track';
 import { NameTags } from '../../render/NameTags';
@@ -38,7 +39,8 @@ export class MpViews implements RemoteViews {
   private look(r: RemoteDraw): Look {
     let l = this.looks.get(r.uid);
     if (!l) {
-      const view = new RemoteCarView(MP.MP_SLOT_COLORS[r.slot % MP.MP_SLOT_COLORS.length]);
+      // v1.5: the racer's skin; unknown / invalid ids → the default car (sanitizeSkinId)
+      const view = new RemoteCarView(MP.MP_SLOT_COLORS[r.slot % MP.MP_SLOT_COLORS.length], sanitizeSkinId(r.skinId));
       this.scene.add(view.root);
       l = { view, fallT: 0, goalT: 0, waitK: 0 };
       this.looks.set(r.uid, l);

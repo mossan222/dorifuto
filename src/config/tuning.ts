@@ -47,6 +47,8 @@ export interface Tuning {
   WALL_ALIGN: number;
   WALL_FULL_IMPACT: number;
   WALL_DRIFT_CANCEL_SEV: number;
+  /** v1.5: true = the old rule (a hit ≥ WALL_DRIFT_CANCEL_SEV cancels the drift); false = MiniTurbo drains the charge. */
+  WALL_DRIFT_CANCEL_ENABLED: boolean;
   WALL_SCRAPE_MIN_SPEED: number;
   WALL_BREACH_IMPACT: number;
   WALL_BREACH_MIN_SPEED: number;
@@ -111,7 +113,8 @@ export const TUNING: Tuning = {
   WALL_FRICTION: 0.2,
   WALL_ALIGN: 0.6,
   WALL_FULL_IMPACT: 12, // m/s
-  WALL_DRIFT_CANCEL_SEV: 0.5,
+  WALL_DRIFT_CANCEL_SEV: 0.5, // only with WALL_DRIFT_CANCEL_ENABLED
+  WALL_DRIFT_CANCEL_ENABLED: false, // v1.5 (SPEC_DRIFT_AND_SKINS 2): walls drain the mini-turbo, the drift goes on
   WALL_SCRAPE_MIN_SPEED: 5, // m/s
   WALL_BREACH_IMPACT: 30, // m/s inbound normal speed that breaks through the rail (v1.1, SPEC 11.3)
   WALL_BREACH_MIN_SPEED: 48, // m/s: … only this fast (≈ 37° at 50 m/s, 30° at 60, 24° at 75)

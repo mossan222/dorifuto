@@ -21,6 +21,12 @@ export interface MiniTurboConfig {
   LV1_THRESHOLD: number;
   LV2_THRESHOLD: number;
   LV3_THRESHOLD: number;
+  /** v1.5 (SPEC_DRIFT_AND_SKINS 2.2): a wall hit while drifting drains the charge (the drift goes on). */
+  WALL_DRAIN_MIN_SEV: number;
+  WALL_DRAIN_BASE: number;
+  WALL_DRAIN_PER_SEV: number;
+  WALL_DRAIN_MAX: number;
+  WALL_DRAIN_COOLDOWN: number;
 }
 
 export const MINI_TURBO: MiniTurboConfig = {
@@ -34,6 +40,11 @@ export const MINI_TURBO: MiniTurboConfig = {
   LV1_THRESHOLD: 1.0,
   LV2_THRESHOLD: 2.1,
   LV3_THRESHOLD: 3.4,
+  WALL_DRAIN_MIN_SEV: 0.15, // lighter kisses drain nothing (the scrape ×0.5 still applies)
+  WALL_DRAIN_BASE: 0.3, // drain of one hit = BASE + PER_SEV · sev …
+  WALL_DRAIN_PER_SEV: 0.9,
+  WALL_DRAIN_MAX: 1.2, // … at most this
+  WALL_DRAIN_COOLDOWN: 0.4, // s: hits within this window drain only the largest one
 };
 
 export interface BoostConfig {

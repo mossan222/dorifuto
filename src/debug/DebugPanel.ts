@@ -40,6 +40,15 @@ const WALL_BREACH = {
     TUNING.WALL_BREACH_ENABLED = v;
   },
 };
+/** v1.5 wall × drift (SPEC_DRIFT_AND_SKINS 2): ON = the old cancel rule, OFF = drain (default). */
+const WALL_DRIFT = {
+  get WALL_DRIFT_CANCEL_ENABLED() {
+    return TUNING.WALL_DRIFT_CANCEL_ENABLED;
+  },
+  set WALL_DRIFT_CANCEL_ENABLED(v: boolean) {
+    TUNING.WALL_DRIFT_CANCEL_ENABLED = v;
+  },
+};
 type Group = { title: string; open?: boolean; target: object; keys: [string, Range][] };
 
 const GROUPS: Group[] = [
@@ -108,6 +117,11 @@ const GROUPS: Group[] = [
       ['LV1_THRESHOLD', [0.1, 6, 0.05]],
       ['LV2_THRESHOLD', [0.1, 6, 0.05]],
       ['LV3_THRESHOLD', [0.1, 8, 0.05]],
+      ['WALL_DRAIN_MIN_SEV', [0, 1, 0.01]],
+      ['WALL_DRAIN_BASE', [0, 3, 0.05]],
+      ['WALL_DRAIN_PER_SEV', [0, 3, 0.05]],
+      ['WALL_DRAIN_MAX', [0, 4, 0.05]],
+      ['WALL_DRAIN_COOLDOWN', [0, 2, 0.05]],
     ],
   },
   {
@@ -175,7 +189,7 @@ const AUTO_GROUPS: { title: string; parts: [string, object][] }[] = [
   },
   { title: 'オーディオ', parts: [['AUDIO', AUDIO], ['ENGINE', ENGINE], ['LOOPS', LOOPS], ['SFX', SFX]] },
   { title: '自動走行', parts: [['AUTOPILOT', AUTOPILOT]] },
-  { title: '耐久・コースアウト', parts: [['DAMAGE', DAMAGE], ['WALL_BREACH', WALL_BREACH]] },
+  { title: '耐久・コースアウト', parts: [['DAMAGE', DAMAGE], ['WALL_BREACH', WALL_BREACH], ['WALL_DRIFT', WALL_DRIFT]] },
   { title: 'ジャンプ', parts: [['JUMP', JUMP], ['JUMP_VIEW', JUMP_VIEW]] },
   { title: 'ギャップ', parts: [['GAP', GAP], ['GAP_VIEW', GAP_VIEW]] }, // v1.3 (SPEC 13.4; geometry applies on the next course load)
   { title: 'ニアピン', parts: [['WALL_PIN', WALL_PIN]] },

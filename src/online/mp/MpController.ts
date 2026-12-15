@@ -124,6 +124,7 @@ export class MpController {
       appVersion: this.d.appVersion,
       courseVersion: (id) => this.d.courses.find((c) => c.id === id)?.version ?? null,
       log: this.d.log,
+      skinId: this.d.game.skinId, // v1.5: synced to players/$uid/skinId
     };
   }
 

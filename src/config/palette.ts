@@ -40,6 +40,13 @@ export const PALETTE = {
   coneBase: '#2b2f36',
 
   carPaint: '#ff4d3d',
+  // v1.5 skins (config/skins.ts): REQUIEM (hearse) / TOUGE PANDA; the locked preview silhouette
+  skinHearsePaint: '#0d0e12',
+  skinHearseCurtain: '#3b3444',
+  skinChrome: '#dfe5ec',
+  skinPandaWhite: '#f3f3ef',
+  skinPandaBlack: '#15161a',
+  skinSilhouette: '#08090c',
   // traffic (SPEC 4.1): bright, high contrast on the dark asphalt; no red (the player's colour)
   trafficPaints: ['#ffffff', '#ffd23f', '#5cc8ff', '#ff9f43', '#5fe3b0', '#c7a6ff'],
   truckCargo: '#fbfaf4',

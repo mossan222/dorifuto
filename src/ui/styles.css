@@ -2731,3 +2731,156 @@ body.touch-ui .select-help {
     gap: 8px;
   }
 }
+
+/* ---- v1.5 garage (skins, SPEC_DRIFT_AND_SKINS 3.8): bottom panel, the demo car stays visible above ---- */
+.garage-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  box-sizing: border-box;
+  padding: calc(8px + var(--sat)) 0 calc(10px + var(--sab));
+  pointer-events: none;
+}
+.garage-box {
+  pointer-events: auto;
+  width: min(720px, calc(100% - 24px));
+  box-sizing: border-box;
+  max-height: calc(100% - 16px - var(--sat) - var(--sab));
+  max-height: calc(100dvh - 16px - var(--sat) - var(--sab));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px 10px;
+  border-radius: 12px;
+  background: rgba(16, 22, 34, 0.86);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+  text-shadow: none;
+  text-align: center;
+}
+.garage-title {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.3em;
+}
+.garage-cards {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  padding: 8px 4px;
+}
+/* centred while they fit, scrollable from the first card when they do not */
+.garage-cards > :first-child {
+  margin-left: auto;
+}
+.garage-cards > :last-child {
+  margin-right: auto;
+}
+.garage-card {
+  flex: 0 0 150px;
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.garage-card.sel {
+  box-shadow: inset 0 0 0 3px var(--boost);
+  background: rgba(51, 230, 255, 0.12);
+}
+.garage-card.locked .garage-card-name {
+  opacity: 0.6;
+}
+.garage-card-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.garage-card-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.garage-card.equipped .garage-card-sub {
+  color: var(--gold);
+  opacity: 1;
+}
+.garage-info {
+  min-height: 2.4em;
+  font-size: 13px;
+}
+.garage-cond {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #ffd27a;
+}
+.garage-actions {
+  margin-top: 6px;
+}
+.skin-toast {
+  position: absolute;
+  top: calc(14px + var(--sat));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(16, 22, 34, 0.94);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 210, 63, 0.5);
+  text-shadow: none;
+  text-align: center;
+  font-size: 14px;
+  pointer-events: none;
+}
+.skin-toast small {
+  font-size: 11px;
+  opacity: 0.75;
+}
+/* phones in landscape (height ≈ 360–430 px): ≈ 170 px tall in all */
+@media (max-height: 500px) {
+  .garage-box {
+    padding: 6px 10px 6px;
+  }
+  .garage-title {
+    font-size: 13px;
+  }
+  .garage-cards {
+    gap: 6px;
+    padding: 5px 2px;
+  }
+  .garage-card {
+    flex-basis: 124px;
+    min-height: 42px;
+    padding: 5px 8px;
+  }
+  .garage-card-name {
+    font-size: 13px;
+  }
+  .garage-info {
+    font-size: 12px;
+  }
+  .garage-desc,
+  .garage-cond {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .garage-actions {
+    margin-top: 4px;
+  }
+  .skin-toast {
+    top: calc(6px + var(--sat));
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+}

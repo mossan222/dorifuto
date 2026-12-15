@@ -34,8 +34,11 @@ export interface CarModel {
   setLights(lights: CarLights): void;
 }
 
-/** Body style of the procedural car: player hatchback or the taller traffic van. */
-export type CarStyle = 'sport' | 'van';
+/**
+ * Body style of the procedural car: player hatchback or the taller traffic van; v1.5 skins
+ * (config/skins.ts): 'hearse' (REQUIEM) / 'panda' (TOUGE PANDA) — same footprint, wheels and exhausts.
+ */
+export type CarStyle = 'sport' | 'van' | 'hearse' | 'panda';
 
 export interface CarModelOptions {
   style?: CarStyle;
@@ -43,6 +46,10 @@ export interface CarModelOptions {
   width: number;
   wheelbase: number;
   paint?: string;
+  /** Second paint of a skin body (hearse curtains / panda lower half). */
+  paint2?: string;
+  /** Chrome parts of a skin body (hearse). */
+  chrome?: string;
   castShadow?: boolean;
 }
 

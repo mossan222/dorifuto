@@ -1,5 +1,6 @@
 // COURSE_SELECT (SPEC 1.2 / 9.5): course cards over the demo run. ← → choose, ↑ ↓ / M switch the game
-// mode (SPEC 12), Enter / Space start (READY), Esc back to TITLE, O settings, L online ranking (SPEC 15.7).
+// mode (SPEC 12), Enter / Space start (READY), Esc back to TITLE, O settings, L online ranking (SPEC 15.7),
+// C garage (v1.5 skins).
 import type { Game, StateName } from '../core/Game';
 import type { State } from '../core/StateMachine';
 import { otherMode } from '../gameplay/GameMode';
@@ -22,6 +23,7 @@ export const CourseSelectState: State<Game, StateName> = {
       g.setMode(otherMode(g.mode));
     }
     if (inp.wasPressed('KeyO')) g.openSettings();
+    else if (inp.wasPressed('KeyC')) g.openGarage();
     else if (g.online && inp.wasPressed('KeyL')) g.online.openRanking(cs.selected, g.mode);
     else if (inp.wasPressed('Escape')) g.fsm.change('title');
     else if (inp.wasPressed('Enter') || inp.wasPressed('NumpadEnter') || inp.wasPressed('Space')) g.startCourse(cs.selected);

@@ -17,6 +17,8 @@ import { GHOST } from '../config/ghost';
 import { LIGHTING } from '../config/lighting';
 import { DECK } from '../config/highwayCity';
 import { RACE } from '../config/race';
+import { MODE } from '../config/mode';
+import { getSkin, SKINS, type SkinId } from '../config/skins';
 import { MP } from '../config/mp';
 import { TOP_GHOST } from '../config/online';
 import { DISPLAY, TOUCH } from '../config/touch';
@@ -26,6 +28,7 @@ import type { CourseDef } from '../courses/CourseTypes';
 import { autopilot, type AutopilotTrafficCar } from '../gameplay/Autopilot';
 import type { BosozokuMode, BosozokuPattern } from '../gameplay/Bosozoku';
 import { modeHasDamage, type GameMode } from '../gameplay/GameMode';
+import { evaluateSkinUnlocks } from '../gameplay/SkinUnlock';
 import type { TrafficPose } from '../gameplay/Traffic';
 import { RaceSim, randomTrafficSeed } from '../gameplay/RaceSim';
 import type { RunStats } from '../gameplay/RunSession';
@@ -55,6 +58,7 @@ import { ResultState } from '../states/ResultState';
 import { TitleState } from '../states/TitleState';
 import { WreckedState } from '../states/WreckedState';
 import { CourseSelect, type CourseCard } from '../ui/CourseSelect';
+import { GarageScreen, unlockConditionText, unlockProgressText, type GarageItem } from '../ui/GarageScreen';
 import { Hud } from '../ui/Hud';
 import { PauseMenu } from '../ui/PauseMenu';
 import { ResultScreen, type ResultSplit } from '../ui/ResultScreen';
@@ -240,6 +244,8 @@ export class Game {
   readonly resultScreen: ResultScreen;
   readonly titleScreen: TitleScreen;
   readonly courseSelect: CourseSelect;
+  /** v1.5 skin select over the course-select demo (SPEC_DRIFT_AND_SKINS 3.8). */
+  readonly garage: GarageScreen;
   readonly pauseMenu: PauseMenu;
   readonly settingsMenu: SettingsMenu;
   readonly touchUi: TouchControls;
@@ -363,7 +369,7 @@ export class Game {
       maxPixelRatio: opts.mobile ? DISPLAY.PIXEL_RATIO_MAX_MOBILE : DISPLAY.PIXEL_RATIO_MAX,
     });
     this.cameraRig = new CameraRig(this.renderer.camera);
-    this.carView = new CarView(opts.debug);
+    this.carView = new CarView(opts.debug, getSkin(this.save.getSkins().selected));
     this.renderer.scene.add(this.carView.root);
     this.renderer.scene.add(this.trafficView.root);
     this.renderer.scene.add(this.ghostView.root);
@@ -398,7 +404,18 @@ export class Game {
       },
       back: () => press('Escape'),
       settings: () => press('KeyO'),
+      garage: () => press('KeyC'),
       mode: (m) => this.setMode(m),
+    });
+    this.garage = new GarageScreen(ui, {
+      preview: (id, locked) => this.carView.setSkin(getSkin(id), locked),
+      equip: (id) => {
+        if (this.save.setSelectedSkin(id)) this.carView.setSkin(getSkin(id));
+      },
+      closed: () => {
+        this.carView.setSkin(getSkin(this.skinId));
+        if (this.fsm.current === 'courseSelect') this.courseSelect.show(this.courseCards(), this.courseSelect.selected, this.mode);
+      },
     });
     this.hud.setMode(this.mode);
     this.pauseMenu = new PauseMenu(ui, press);
@@ -432,6 +449,47 @@ export class Game {
       if (document.hidden && (st === 'ready' || st === 'playing')) this.fsm.suspend('paused');
     });
     this.loadCourse(opts.courseNumber - 1, opts.title ? 'title' : 'ready');
+    // v1.5: players whose saved PBs already meet a skin condition get it now (toast once)
+    this.checkSkinUnlocks();
+  }
+
+  /** The equipped skin (v1.5; synced to room races). */
+  get skinId(): SkinId {
+    return this.save.getSkins().selected;
+  }
+
+  /**
+   * v1.5 (SPEC_DRIFT_AND_SKINS 3.5): unlock every skin whose condition the saved PBs (current course
+   * versions) meet, save it and toast the new ones. At start-up and after a new record.
+   */
+  checkSkinUnlocks(): SkinId[] {
+    const added = this.save.unlockSkins(evaluateSkinUnlocks((id, mode) => this.bestMsOf(id, mode), this.save.getSkins().unlocked));
+    if (added.length) this.garage.toast(added.map((id) => getSkin(id).name));
+    return added;
+  }
+
+  private bestMsOf(courseId: string, mode: GameMode): number | null {
+    const c = COURSES.find((x) => x.id === courseId);
+    return c ? this.save.getBest(c.id, c.version, mode).bestMs : null;
+  }
+
+  /** COURSE_SELECT [C]: the garage over the demo run (the course cards hide meanwhile). */
+  openGarage(): void {
+    const s = this.save.getSkins();
+    const items: GarageItem[] = SKINS.map((k) => {
+      const r = k.unlock;
+      const course = r ? COURSES.find((c) => c.id === r.courseId) : undefined;
+      return {
+        id: k.id,
+        name: k.name,
+        description: k.description,
+        locked: !s.unlocked.includes(k.id),
+        condition: r ? unlockConditionText(course?.name ?? r.courseId, MODE.LABEL[r.mode], r.maxMs) : null,
+        progress: r ? unlockProgressText(this.bestMsOf(r.courseId, r.mode), r.maxMs) : null,
+      };
+    });
+    this.courseSelect.hide();
+    this.garage.show(items, s.selected);
   }
 
   get car() {
@@ -1012,6 +1070,7 @@ export class Game {
       const data = this.ghostRec.encode(meta);
       this.save.setGhost(c.id, this.mode, data);
       this.ghosts.set(`${this.mode}.${c.id}`, GhostPlayer.decode(data, meta));
+      this.checkSkinUnlocks(); // v1.5: a new PB may meet a skin condition
     }
     this.lastRun = {
       courseIndex: this.courseIndex,
@@ -1202,6 +1261,10 @@ export class Game {
       this.input.clearPressed();
     } else if (this.settingsMenu.open) {
       this.settingsMenu.handle(this.input);
+      this.input.clearPressed();
+    } else if (this.garage.open) {
+      if (this.fsm.current !== 'courseSelect') this.garage.close();
+      else this.garage.handle(this.input);
       this.input.clearPressed();
     }
     const st = this.fsm.current;

@@ -6,6 +6,7 @@ import { AFTERFIRE } from '../../config/fx';
 import { PALETTE } from '../../config/palette';
 import { hexahedron, merge, place } from '../geometry';
 import type { CarLights, CarModel, CarModelOptions, CarStyle, CarWheel } from './CarMesh';
+import { buildSkinGeometries } from './proceduralSkins';
 
 export const WHEEL_R = 0.34;
 const WHEEL_W = 0.26;
@@ -30,6 +31,9 @@ export interface CarGeometries {
   reverse: THREE.BufferGeometry;
   tire: THREE.BufferGeometry;
   rim: THREE.BufferGeometry;
+  /** v1.5 skin bodies only: second paint / chrome parts. */
+  paint2?: THREE.BufferGeometry;
+  chrome?: THREE.BufferGeometry;
 }
 
 const geoCache = new Map<string, CarGeometries>();
@@ -44,7 +48,7 @@ export function pn(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return ng;
 }
 
-function box(w: number, h: number, d: number, x: number, y: number, z: number, rotX = 0): THREE.BufferGeometry {
+export function box(w: number, h: number, d: number, x: number, y: number, z: number, rotX = 0): THREE.BufferGeometry {
   return pn(place(new THREE.BoxGeometry(w, h, d), x, y, z, 0, rotX));
 }
 
@@ -184,7 +188,11 @@ export function getCarGeometries(opts: CarModelOptions): CarGeometries {
   const key = `${opts.length}:${opts.width}:${opts.wheelbase}:${style}`;
   let geo = geoCache.get(key);
   if (!geo) {
-    geo = buildGeometries(opts.length, opts.width, opts.wheelbase, style);
+    geo =
+      style === 'sport' || style === 'van'
+        ? buildGeometries(opts.length, opts.width, opts.wheelbase, style)
+        : // skin bodies share the hatchback's wheels and reverse lamps (same positions)
+          buildSkinGeometries(opts.length, opts.width, opts.wheelbase, style, getCarGeometries({ ...opts, style: 'sport' }));
     geoCache.set(key, geo);
   }
   return geo;
@@ -200,6 +208,41 @@ export function carWheelPositions(opts: CarModelOptions): [number, number, numbe
     [wx, WHEEL_R, -axle],
     [-wx, WHEEL_R, -axle],
   ];
+}
+
+const pipeCache = new Map<number, THREE.BufferGeometry>();
+
+/** Both exhaust pipes (cached per car length; shared by every model, never disposed). */
+function pipeGeometry(length: number): THREE.BufferGeometry {
+  let g = pipeCache.get(length);
+  if (!g) {
+    const zTip = -length / 2 - EXHAUST_OUT;
+    g = merge(
+      EXHAUST_X.map((x) =>
+        pn(
+          new THREE.CylinderGeometry(EXHAUST_R, EXHAUST_R, EXHAUST_LEN, 8)
+            .rotateX(Math.PI / 2)
+            .translate(x, EXHAUST_Y, zTip + EXHAUST_LEN / 2),
+        ),
+      ),
+    );
+    pipeCache.set(length, g);
+  }
+  return g;
+}
+
+/** Every geometry of the car models is cached and shared: dispose only the materials. */
+export function disposeCarModelMaterials(root: THREE.Object3D): void {
+  const seen = new Set<THREE.Material>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      m.dispose();
+    }
+  });
 }
 
 export function createProceduralCar(opts: CarModelOptions): CarModel {
@@ -245,21 +288,21 @@ export function createProceduralCar(opts: CarModelOptions): CarModel {
   add(geo.head, headMat, body, false);
   add(geo.tail, tailMat, body, false);
   add(geo.reverse, reverseMat, body, false);
+  if (geo.paint2) {
+    const paint2Mat = new THREE.MeshPhongMaterial({ color: opts.paint2 ?? PALETTE.carTrim, shininess: 60, specular: '#444444', flatShading: true });
+    add(geo.paint2, paint2Mat, body);
+  }
+  if (geo.chrome) {
+    const chromeMat = new THREE.MeshPhongMaterial({ color: opts.chrome ?? PALETTE.rim, shininess: 140, specular: '#ffffff', flatShading: true });
+    add(geo.chrome, chromeMat, body, false);
+  }
 
   // exhaust pipes + afterfire anchors (SPEC 6.5: x = ±0.35, y = 0.32, z = −L/2)
   const exhausts: THREE.Object3D[] = [];
-  if ((opts.style ?? 'sport') === 'sport') {
+  if ((opts.style ?? 'sport') !== 'van') {
+    // the player's bodies (sport + skins) all have the same pipes / afterfire anchors
     const zTip = -opts.length / 2 - EXHAUST_OUT;
-    const pipe = merge(
-      EXHAUST_X.map((x) =>
-        pn(
-          new THREE.CylinderGeometry(EXHAUST_R, EXHAUST_R, EXHAUST_LEN, 8)
-            .rotateX(Math.PI / 2)
-            .translate(x, EXHAUST_Y, zTip + EXHAUST_LEN / 2),
-        ),
-      ),
-    );
-    add(pipe, pipeMat, body, false);
+    add(pipeGeometry(opts.length), pipeMat, body, false);
     for (const x of EXHAUST_X) {
       const tip = new THREE.Object3D();
       tip.position.set(x, EXHAUST_Y, zTip);

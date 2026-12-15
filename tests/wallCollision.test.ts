@@ -129,14 +129,22 @@ describe('WallCollision (SPEC 2.9)', () => {
     }
   });
 
-  it('a hard hit cancels the drift, a light scrape keeps it', () => {
+  it('v1.5: a hard hit keeps the drift (the charge is drained instead); the old cancel only when enabled', () => {
     const hard = intoRightWall(straight, 100, 15, 45);
     hard.car.drifting = true;
     hard.car.driftDir = 1;
     const h1 = collideWalls(hard.car, hard.f, straight, P, createWallHit());
     expect(h1.sev).toBeGreaterThanOrEqual(P.WALL_DRIFT_CANCEL_SEV);
-    expect(hard.car.drifting).toBe(false);
-    expect(hard.car.driftEnd).toBe('cancel');
+    expect(hard.car.drifting).toBe(true);
+    expect(hard.car.driftEnd).toBe('none');
+
+    const old = intoRightWall(straight, 100, 15, 45);
+    old.car.drifting = true;
+    old.car.driftDir = 1;
+    const h0 = collideWalls(old.car, old.f, straight, { ...P, WALL_DRIFT_CANCEL_ENABLED: true }, createWallHit());
+    expect(h0.sev).toBeCloseTo(h1.sev, 9); // same severity either way
+    expect(old.car.drifting).toBe(false);
+    expect(old.car.driftEnd).toBe('cancel');
 
     const light = intoRightWall(straight, 100, 3, 45);
     light.car.drifting = true;

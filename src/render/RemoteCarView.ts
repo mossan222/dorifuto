@@ -2,10 +2,12 @@
 // slot colour, see-through (no collision, no shadow). Kept cheap: the body is one merged vertex-coloured
 // mesh and the tail lamps a second one, so a remote costs 2 draw calls (3 remotes: +6); a glow sprite
 // (drift sparks in the mini-turbo colour / afterfire while boosting) and a smoke puff (crash) only show
-// when needed. Wheels do not turn.
+// when needed. Wheels do not turn. v1.5: the racer's skin (synced skinId; unknown → the default hatchback in
+// the slot colour); a skin body keeps its own colours (the slot colour stays on the name tag / HUD).
 import * as THREE from 'three';
 import { AFTERFIRE } from '../config/fx';
 import { PALETTE } from '../config/palette';
+import { getSkin, type SkinId } from '../config/skins';
 import { TUNING } from '../config/tuning';
 import { getCarGeometries, carWheelPositions } from './car/proceduralCar';
 import type { CarModelOptions } from './car/CarMesh';
@@ -21,24 +23,30 @@ const SMOKE_COLOR = '#d8d8d8';
 
 const bodyCache = new Map<string, THREE.BufferGeometry>();
 
-/** Body + wheels of the car, merged, painted with `paint` (cached per colour). */
-function bodyGeometry(paint: string): THREE.BufferGeometry {
-  let g = bodyCache.get(paint);
+/** Body + wheels of the car, merged, painted with `paint` (cached per skin × colour). */
+function bodyGeometry(paint: string, skinId: SkinId): THREE.BufferGeometry {
+  const skin = getSkin(skinId);
+  const key = `${skin.id}:${paint}`;
+  let g = bodyCache.get(key);
   if (g) return g;
-  const geo = getCarGeometries(OPTS);
+  const geo = getCarGeometries({ ...OPTS, style: skin.style });
+  const own = skin.id !== 'default';
+  const c = skin.colors;
   const parts = [
-    painted(geo.paint.clone(), paint),
+    painted(geo.paint.clone(), own ? c.paint : paint),
     painted(geo.trim.clone(), PALETTE.carTrim),
     painted(geo.glass.clone(), PALETTE.glass),
     painted(geo.head.clone(), PALETTE.headlight),
     painted(geo.reverse.clone(), '#8a8f96'),
   ];
+  if (geo.paint2) parts.push(painted(geo.paint2.clone(), c.paint2 ?? PALETTE.carTrim));
+  if (geo.chrome) parts.push(painted(geo.chrome.clone(), c.chrome ?? PALETTE.rim));
   for (const [x, y, z] of carWheelPositions(OPTS)) {
     parts.push(painted(geo.tire.clone().translate(x, y, z), PALETTE.tire));
     parts.push(painted(geo.rim.clone().translate(x, y, z), PALETTE.rim));
   }
   g = merge(parts);
-  bodyCache.set(paint, g);
+  bodyCache.set(key, g);
   return g;
 }
 
@@ -55,12 +63,13 @@ export class RemoteCarView {
   private time = 0;
   private smokeT = 0;
 
-  constructor(color: string) {
+  /** @param skinId the racer's skin (sanitised by the caller; the default for unknown ids) */
+  constructor(color: string, skinId: SkinId = 'default') {
     this.bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, flatShading: true });
-    const body = new THREE.Mesh(bodyGeometry(color), this.bodyMat);
+    const body = new THREE.Mesh(bodyGeometry(color, skinId), this.bodyMat);
     body.renderOrder = 2;
     this.tailMat = new THREE.MeshBasicMaterial({ color: TAIL_IDLE, transparent: true, depthWrite: false });
-    const tail = new THREE.Mesh(getCarGeometries(OPTS).tail, this.tailMat);
+    const tail = new THREE.Mesh(getCarGeometries({ ...OPTS, style: getSkin(skinId).style }).tail, this.tailMat);
     tail.renderOrder = 2;
     this.root.add(body, tail);
     this.glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: DRIFT_COLORS[0], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });

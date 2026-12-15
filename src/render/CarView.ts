@@ -2,13 +2,16 @@
 // pitch, bank roll, SPEC 6.8) and adds steering, wheel spin, body roll/pitch, brake/reverse lights,
 // the drift-button hop and a soft drop shadow; v1.1 jumps: nose-up take-off, pitch following the flight
 // path and a suspension sink on landing (SPEC 11.2). Sparks / afterfire: render/fx (SPEC 6.5 / 6.6).
+// v1.5: the body follows the selected skin (setSkin, looks only — the footprint never changes).
 import * as THREE from 'three';
 import { JUMP, JUMP_VIEW } from '../config/jump';
 import { PALETTE } from '../config/palette';
+import { getSkin, type SkinDef } from '../config/skins';
 import { TUNING } from '../config/tuning';
 import type { CarState } from '../physics/CarPhysics';
 import { clamp, DEG, type Pose2 } from '../physics/math2d';
 import { createCarModel, type CarLights, type CarModel } from './car/CarMesh';
+import { disposeCarModelMaterials } from './car/proceduralCar';
 import { blobShadowTexture } from './textures';
 
 /** Interpolated draw pose: physics pose + track height, grade pitch and bank (visual only). */
@@ -32,7 +35,8 @@ export const CAR_VIEW = {
 
 export class CarView {
   readonly root = new THREE.Group();
-  readonly model: CarModel;
+  private _model: CarModel;
+  private skinKey = '';
   private roll = 0;
   private pitch = 0;
   private lastVF = 0;
@@ -42,11 +46,12 @@ export class CarView {
   private sinkLeft = 0;
   private sinkDepth = 0;
 
-  constructor(debug: boolean) {
+  constructor(debug: boolean, skin: SkinDef = getSkin('default')) {
     const L = TUNING.CAR_LENGTH;
     const W = TUNING.CAR_WIDTH;
-    this.model = createCarModel({ length: L, width: W, wheelbase: TUNING.WHEELBASE, paint: PALETTE.carPaint });
-    this.root.add(this.model.root);
+    this._model = this.build(skin, false);
+    this.skinKey = `${skin.id}:0`;
+    this.root.add(this._model.root);
     this.root.rotation.order = 'YXZ';
 
     const blob = new THREE.Mesh(
@@ -79,6 +84,49 @@ export class CarView {
         ),
       );
     }
+  }
+
+  get model(): CarModel {
+    return this._model;
+  }
+
+  private build(skin: SkinDef, silhouette: boolean): CarModel {
+    const c = skin.colors;
+    const dark = PALETTE.skinSilhouette;
+    return createCarModel({
+      style: skin.style,
+      length: TUNING.CAR_LENGTH,
+      width: TUNING.CAR_WIDTH,
+      wheelbase: TUNING.WHEELBASE,
+      paint: silhouette ? dark : c.paint,
+      paint2: silhouette ? dark : c.paint2,
+      chrome: silhouette ? dark : c.chrome,
+    });
+  }
+
+  /**
+   * Show another skin (garage preview / selection). `silhouette`: a locked skin, all dark. The afterfire
+   * attached to the exhaust tips moves to the new model (every skin has the same tips), the pose is kept.
+   */
+  setSkin(skin: SkinDef, silhouette = false): void {
+    const key = `${skin.id}:${silhouette ? 1 : 0}`;
+    if (key === this.skinKey) return;
+    this.skinKey = key;
+    const old = this._model;
+    const next = this.build(skin, silhouette);
+    old.exhausts.forEach((tip, i) => {
+      const to = next.exhausts[i];
+      if (to) for (const ch of [...tip.children]) to.add(ch);
+    });
+    next.body.rotation.copy(old.body.rotation);
+    next.wheels.forEach((w, i) => {
+      w.pivot.rotation.copy(old.wheels[i].pivot.rotation);
+      w.spin.rotation.copy(old.wheels[i].spin.rotation);
+    });
+    this.root.remove(old.root);
+    disposeCarModelMaterials(old.root);
+    this.root.add(next.root);
+    this._model = next;
   }
 
   /** Clear suspension state (instant retry). */

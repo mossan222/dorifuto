@@ -25,6 +25,8 @@ export interface RemoteDraw {
   slot: number;
   name: string;
   rank: number;
+  /** v1.5: the racer's skinId as synced (unvalidated; the view falls back to the default). */
+  skinId?: string;
   /** Still in the room and connected (false → hide at once, SPEC 16.10). */
   connected: boolean;
   pose: RemotePose;
@@ -261,7 +263,7 @@ export class MpSession implements MpRace {
       this.draws.length = 0;
       for (const r of this.remotes.values()) {
         const p = room.players[r.uid];
-        this.draws.push({ uid: r.uid, slot: r.slot, name: r.name, rank: this.rankOf(r.uid), connected: p !== undefined && p.connected !== false, pose: r.pose });
+        this.draws.push({ uid: r.uid, slot: r.slot, name: r.name, rank: this.rankOf(r.uid), skinId: p?.skinId, connected: p !== undefined && p.connected !== false, pose: r.pose });
       }
       views.update(this.draws, realDt);
     }

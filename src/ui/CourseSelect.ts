@@ -24,6 +24,8 @@ export interface CourseSelectActions {
   pick(index: number): void;
   back(): void;
   settings(): void;
+  /** v1.5: open the garage (skins). */
+  garage(): void;
   /** A mode tab was tapped. */
   mode(mode: GameMode): void;
 }
@@ -52,6 +54,7 @@ export class CourseSelect {
     const bar = el(this.root, 'result-actions');
     actionButton(bar, '◀ タイトル <small>[Esc]</small>', () => this.actions.back());
     actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
+    actionButton(bar, '🚗 ガレージ <small>[C]</small>', () => this.actions.garage());
     this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(this.selected), 'result-btn hidden');
     el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　Enter / Space でスタート');
   }

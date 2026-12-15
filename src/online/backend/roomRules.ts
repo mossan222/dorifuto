@@ -3,6 +3,7 @@
 // RTDB semantics kept here: `.write` granted on any level of the path counts (the room node's "free code"
 // grant covers the whole create), `root` / `data` = before the write, `newData` = after the whole
 // (multi-path) write, `.validate` only on what exists afterwards.
+import { isSkinId } from '../../config/skins';
 import { splitPath } from './Backend';
 import { LB_RULES, type MemoryRule, type RuleCtx } from './MemoryBackend';
 
@@ -61,6 +62,7 @@ function playerValid(np: unknown, newRoom: unknown, uid: string): boolean {
   if (!has(np, ['name', 'slot'])) return false;
   const p = obj(np);
   if (typeof p.name !== 'string' || p.name.length < 1 || p.name.length > 24) return false;
+  if (p.skinId !== undefined && p.skinId !== null && !isSkinId(p.skinId)) return false; // v1.5: known skin ids only
   return at(newRoom, ['slots', String(p.slot)]) === uid;
 }
 

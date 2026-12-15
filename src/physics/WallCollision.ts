@@ -60,7 +60,8 @@ function respond(s: CarState, ox: number, oz: number, pen: number, p: Tuning, ou
   s.yawRate *= 1 - sev;
   if (vn > out.impact) out.impact = vn;
   if (sev > out.sev) out.sev = sev;
-  if (sev >= p.WALL_DRIFT_CANCEL_SEV) endDrift(s, 'cancel');
+  // v1.5: the drift goes on (MiniTurbo drains the charge by sev); the old cancel only when enabled
+  if (p.WALL_DRIFT_CANCEL_ENABLED && sev >= p.WALL_DRIFT_CANCEL_SEV) endDrift(s, 'cancel');
 }
 
 /** Breach (SPEC 11.3): inbound normal speed ≥ WALL_BREACH_IMPACT at speed ≥ WALL_BREACH_MIN_SPEED. */

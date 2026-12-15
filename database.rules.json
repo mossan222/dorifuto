@@ -132,6 +132,9 @@
               ".validate": "!newData.exists() || (newData.hasChildren(['name', 'slot']) && newData.parent().parent().child('slots/' + newData.child('slot').val()).val() === $uid)",
               "name": {
                 ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24"
+              },
+              "skinId": {
+                ".validate": "newData.isString() && newData.val().matches(/^(default|hearse|panda)$/)"
               }
             }
           },

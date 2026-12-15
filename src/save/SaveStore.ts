@@ -2,6 +2,8 @@
 //   records[mode][courseId]: courseVersion, bestMs, bestSplitsMs, bestSectorsMs (theoretical best), medal, plays
 //   mode: the last selected game mode (SPEC 12)
 //   settings: volume, showGhost, topGhost, shake, fovFx, speedLines, autoAccel
+//   skins (v1.5, SPEC_DRIFT_AND_SKINS 3.6): { selected, unlocked } — unknown ids dropped, 'default' always
+//   unlocked, a selected skin that is not unlocked falls back to 'default'
 // Ghosts live under their own key `hda.v1.ghost.<mode>.<courseId>` (SPEC 5.5). A courseVersion that
 // differs from the course data discards that course × mode's PB, splits, sectors, medal and ghost (plays stay).
 // Data version 1 (one record per course, played with HP) is migrated to records.survival, and its ghosts
@@ -9,6 +11,7 @@
 // Storage exceptions (quota, private mode) and broken JSON are swallowed: the store keeps working
 // from memory. Unknown fields are preserved when writing back.
 import { GHOST } from '../config/ghost';
+import { DEFAULT_SKIN, isSkinId, SKIN_IDS, type SkinId } from '../config/skins';
 import { DEFAULT_MODE, GAME_MODES, isGameMode, type GameMode } from '../gameplay/GameMode';
 
 export const SAVE_KEY = 'hda.v1.save';
@@ -62,6 +65,13 @@ export const DEFAULT_SETTINGS: Settings = {
   speedLines: true,
   autoAccel: true,
 };
+
+/** Skin choice and unlocks (v1.5). */
+export interface SkinSave {
+  selected: SkinId;
+  /** Always contains 'default', in SKIN_IDS order. */
+  unlocked: SkinId[];
+}
 
 /** How a run ended (SPEC 5.2 v1.1). Only 'goal' can set records; every run counts as a play. */
 export type RunOutcome = 'goal' | 'dnf' | 'crash' | 'courseOut';
@@ -361,6 +371,37 @@ export class SaveStore {
       speedLines: bool('speedLines'),
       autoAccel: bool('autoAccel'),
     };
+  }
+
+  /** Selected skin and unlocked skins (sanitised; v1.5). */
+  getSkins(): SkinSave {
+    const raw = isObj(this.data.skins) ? this.data.skins : {};
+    const list = Array.isArray(raw.unlocked) ? raw.unlocked : [];
+    const unlocked = SKIN_IDS.filter((id) => id === DEFAULT_SKIN || list.includes(id));
+    const selected = isSkinId(raw.selected) && unlocked.includes(raw.selected) ? raw.selected : DEFAULT_SKIN;
+    return { selected, unlocked };
+  }
+
+  /** Select an unlocked skin. @returns false (nothing saved) for an unknown or locked one. */
+  setSelectedSkin(id: unknown): boolean {
+    const s = this.getSkins();
+    if (!isSkinId(id) || !s.unlocked.includes(id)) return false;
+    this.putSkins({ ...s, selected: id });
+    return true;
+  }
+
+  /** Add unlocked skins (unknown ids ignored). @returns the ones that were not unlocked before. */
+  unlockSkins(ids: readonly unknown[]): SkinId[] {
+    const s = this.getSkins();
+    const added = SKIN_IDS.filter((id) => !s.unlocked.includes(id) && ids.includes(id));
+    if (added.length) this.putSkins({ selected: s.selected, unlocked: SKIN_IDS.filter((id) => s.unlocked.includes(id) || added.includes(id)) });
+    return added;
+  }
+
+  private putSkins(s: SkinSave): void {
+    const prev = isObj(this.data.skins) ? this.data.skins : {};
+    this.data.skins = { ...prev, selected: s.selected, unlocked: [...s.unlocked] };
+    this.write();
   }
 
   /** Change some settings (others, and unknown fields, are kept). */
