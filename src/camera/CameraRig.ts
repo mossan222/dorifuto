@@ -1,6 +1,7 @@
 // Chase camera (SPEC 6.1 / 6.2): exponential follow in x/y/z, velocity-blended yaw that lags while
 // drifting, sideways shift and roll during slides, part of the road bank, speed / boost FOV and a
-// minimum clearance above the road surface under the camera, FOV kick on boosts, boost dolly and
+// minimum clearance above the road surface under the camera (touge: the terrain around it and under the
+// sight line to the car too), FOV kick on boosts, boost dolly and
 // trauma shake (SPEC 6.3). v1.1: damage / crash / landing shake, a floaty height follow and +FOV in the
 // air (SPEC 11.2); v1.3: a pull-back / rise / +FOV over a gap jump, no slow motion (SPEC 13.4). Snap on
 // retry (also clears kick / dolly / shake).
@@ -12,6 +13,7 @@ import type { EventBus } from '../core/EventBus';
 import type { CarState } from '../physics/CarPhysics';
 import { clamp, clamp01, DEG, lerp, lerpAngle } from '../physics/math2d';
 import type { RenderPose } from '../render/CarView';
+import { clearCamera } from './cameraClearance';
 import { Shake } from './Shake';
 
 const tmpTarget = new THREE.Vector3();
@@ -100,10 +102,9 @@ export class CameraRig {
     out.set(pose.x + x * c + z * s, pose.y + y, pose.z - x * s + z * c);
   }
 
-  private clearance(surface: SurfaceFn | null): void {
-    if (!surface) return;
-    const y = surface(this.pos.x, this.pos.z);
-    if (y !== null) this.pos.y = Math.max(this.pos.y, y + CAMERA.chase.minClearance);
+  /** Road clearance under the camera; touge: also the ground around it and under the sight line to the car. */
+  private clearance(pose: RenderPose, surface: SurfaceFn | null, ground: SurfaceFn | null): void {
+    clearCamera(this.pos, pose, surface, ground, CAMERA.chase.minClearance);
   }
 
   private apply(pose: RenderPose): void {
@@ -141,7 +142,7 @@ export class CameraRig {
   }
 
   /** Jump to the chase position without interpolation. */
-  snap(pose: RenderPose, surface: SurfaceFn | null = null): void {
+  snap(pose: RenderPose, surface: SurfaceFn | null = null, ground: SurfaceFn | null = null): void {
     this.frozen = false;
     this.yaw = pose.heading;
     this.roll = -pose.bank * CAMERA.chase.bankFollow;
@@ -155,7 +156,7 @@ export class CameraRig {
     this.gapEnv = 0;
     this.shake.reset();
     this.computeTarget(pose, this.pos);
-    this.clearance(surface);
+    this.clearance(pose, surface, ground);
     this.apply(pose);
   }
 
@@ -192,7 +193,7 @@ export class CameraRig {
     return this.kickFov;
   }
 
-  update(pose: RenderPose, car: CarState, realDt: number, fx: CameraFx, surface: SurfaceFn | null = null): void {
+  update(pose: RenderPose, car: CarState, realDt: number, fx: CameraFx, surface: SurfaceFn | null = null, ground: SurfaceFn | null = null): void {
     const ch = CAMERA.chase;
     if (this.frozen) {
       this.frozenTime += realDt;
@@ -257,7 +258,7 @@ export class CameraRig {
     const y0 = this.pos.y;
     this.pos.lerp(tmpTarget, 1 - Math.exp(-ch.posRate * realDt));
     if (fx.airborne) this.pos.y = y0 + (tmpTarget.y - y0) * (1 - Math.exp(-JUMP.JUMP_CAM_Y_RATE * realDt));
-    this.clearance(surface);
+    this.clearance(pose, surface, ground);
     this.shake.floor(this.shake.speedFloor(speed));
     if (fx.scraping) this.shake.floor(SHAKE.SCRAPE_FLOOR);
     this.shake.update(realDt);

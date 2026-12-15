@@ -5,7 +5,7 @@
 // the road on it with rails / walls / reflectors, InstancedMesh forest, night sky — and exposes the
 // ground height (groundAt) for the camera and the course-out fall.
 import * as THREE from 'three';
-import { GROUND_BLOCKS, HIGHWAY_CITY } from '../config/highwayCity';
+import { GROUND_BLOCKS, HAIRPIN_VIEW, HIGHWAY_CITY } from '../config/highwayCity';
 import { DECK } from '../config/highwayCity';
 import { PALETTE } from '../config/palette';
 import type { CourseDef } from '../courses/CourseTypes';
@@ -138,7 +138,7 @@ function buildTouge(course: CourseDef, track: Track, opts: CourseViewOptions): C
   group.add(gates.group);
   const hazards = buildHazardView(track);
   group.add(hazards.group);
-  group.add(buildHairpinSigns(course, track, 0));
+  group.add(buildHairpinSigns(course, track, 0, HAIRPIN_VIEW.SIGN_HEIGHT_TOUGE));
 
   const glowAt = road.checkpointPanels.map(() => -Infinity);
   let now = 0;

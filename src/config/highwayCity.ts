@@ -131,6 +131,8 @@ export const HAZARD_VIEW = {
 export const HAIRPIN_VIEW = {
   SIGN_AT: 200, // m before the hairpin: overhead `HAIRPIN` + advisory speed
   SIGN_HEIGHT: 6.2, // m: panel centre above the road
+  // touge (no deck above): higher, so passing under it the panel stays above the car view / top HUD
+  SIGN_HEIGHT_TOUGE: 8.2, // m
   SIGN_W: 7, // m
   SIGN_H: 1.8, // m
   SPEED_STEP: 5, // km/h: advisory speed rounded to this

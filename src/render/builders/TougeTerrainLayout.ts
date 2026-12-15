@@ -62,6 +62,24 @@ export function sampleGrid(g: HeightGrid, x: number, z: number): number {
   return (h[k] * (1 - u) + h[k + 1] * u) * (1 - v) + (h[k + g.nx] * (1 - u) + h[k + g.nx + 1] * u) * v;
 }
 
+/**
+ * Height of the drawn mesh over a grid (clamped to its edges): each cell is split along its (i+1, j)–(i, j+1)
+ * diagonal into two triangles, exactly as TougeTerrain triangulates it.
+ */
+export function sampleMesh(g: HeightGrid, x: number, z: number): number {
+  const fx = clamp((x - g.x0) / g.cell, 0, g.nx - 1 - 1e-9);
+  const fz = clamp((z - g.z0) / g.cell, 0, g.nz - 1 - 1e-9);
+  const i = Math.floor(fx);
+  const j = Math.floor(fz);
+  const u = fx - i;
+  const v = fz - j;
+  const k = i + j * g.nx;
+  const h = g.h;
+  if (u + v <= 1) return h[k] + (h[k + 1] - h[k]) * u + (h[k + g.nx] - h[k]) * v;
+  const e = h[k + g.nx + 1];
+  return e + (h[k + g.nx] - e) * (1 - u) + (h[k + 1] - e) * (1 - v);
+}
+
 export interface TougeTerrainInput {
   track: Track;
   hairpins: readonly HairpinInfo[];
@@ -165,6 +183,7 @@ export class TougeTerrainLayout {
     const dHi = new Float32Array(N);
     const nD = new Float32Array(N).fill(Infinity);
     const cap = new Float32Array(N).fill(Infinity);
+    const hard = new Float32Array(N).fill(Infinity); // clear band: never above any nearby road − ROAD_SINK
     this.clear = new Uint8Array(N);
     const hpAt = (s: number) => input.hairpins.find((hp) => s >= hp.sStart && s <= hp.sEnd) ?? null;
     const reach = cfg.INFLUENCE;
@@ -203,8 +222,11 @@ export class TougeTerrainLayout {
           if (delta <= 0) {
             l = u = yE - cfg.ROAD_SINK;
           } else {
+            // clear band (CLEAR_MARGIN beyond the corridor) stays ROAD_SINK under the road; the cut slope
+            // starts one cell further out, so no grid triangle reaching over the road can rise through it
             l = yE - cfg.ROAD_SINK - cfg.FILL_SLOPE * delta;
-            u = yE + cfg.CUT_SLOPE * Math.max(0, delta - cell);
+            u = yE - cfg.ROAD_SINK + cfg.CUT_SLOPE * Math.max(0, delta - cfg.CLEAR_MARGIN - cell);
+            if (delta <= cfg.CLEAR_MARGIN && u < hard[i + j * nx]) hard[i + j * nx] = u;
             const w = side < 0 ? hzL : hzR;
             if (w > 0 && Math.abs(lat) > wall) {
               // hazard: no rail on this side, a ravine falls away (the course-out drops into it); it climbs back
@@ -276,6 +298,7 @@ export class TougeTerrainLayout {
       else if (!free && nLo[g] === nHi[g]) y = nLo[g]; // in a road corridor: exactly under that road
       else if (!free) y = (lo[g] * dHi[g] + hi[g] * dLo[g]) / (dLo[g] + dHi[g] || 1); // two road parts disagree: the nearer one weighs more (continuous)
       if (cap[g] < y) y = free ? cap[g] : Math.max(cap[g], nLo[g]); // never leave the nearest road floating
+      if (nLo[g] !== nHi[g] && hard[g] < y) y = hard[g]; // beside a road (not in a corridor): always below it
       h[g] = y;
     }
 
@@ -299,8 +322,19 @@ export class TougeTerrainLayout {
       }
     }
 
-    // 5. coarse outer grid: the base surface, sunk under the built tiles
+    // 5. coarse outer grid: the base surface, sunk under the built tiles. A coarse vertex there takes the
+    //    lowest near height within one coarse cell of it, so no coarse triangle (all inside that reach) can
+    //    rise through the near surface or the road (a 30 m triangle would otherwise bridge over a hairpin)
     const fc = cfg.FAR_CELL;
+    const nearMin = (x: number, z: number): number => {
+      const ia = Math.max(0, Math.floor((x - fc - x0) / cell));
+      const ib = Math.min(nx - 1, Math.ceil((x + fc - x0) / cell));
+      const ja = Math.max(0, Math.floor((z - fc - z0) / cell));
+      const jb = Math.min(nz - 1, Math.ceil((z + fc - z0) / cell));
+      let m = Infinity;
+      for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) m = Math.min(m, h[i + j * nx]);
+      return m;
+    };
     const fx0 = Math.floor((x0 - cfg.FAR_MARGIN) / fc) * fc;
     const fz0 = Math.floor((z0 - cfg.FAR_MARGIN) / fc) * fc;
     const fnx = Math.ceil((x0 + (nx - 1) * cell + cfg.FAR_MARGIN - fx0) / fc) + 1;
@@ -310,7 +344,7 @@ export class TougeTerrainLayout {
       for (let i = 0; i < fnx; i++) {
         const x = fx0 + i * fc;
         const z = fz0 + j * fc;
-        fh[i + j * fnx] = this.tileOf(x, z) >= 0 ? sampleGrid(this.near, x, z) - cfg.FAR_SINK : this.baseAt(x, z);
+        fh[i + j * fnx] = this.tileOf(x, z) >= 0 ? nearMin(x, z) - cfg.FAR_SINK : this.baseAt(x, z);
       }
     }
     this.far = { x0: fx0, z0: fz0, cell: fc, nx: fnx, nz: fnz, h: fh };
@@ -379,11 +413,10 @@ export class TougeTerrainLayout {
     return this.built[id] ? id : -1;
   }
 
-  /** Ground height at (x, z): the near tiles where built, else the coarse grid (the drawn surfaces). */
+  /** Ground height at (x, z): the near tiles where built, else the coarse grid (the drawn triangles). */
   heightAt(x: number, z: number): number {
-    return this.tileOf(x, z) >= 0 ? sampleGrid(this.near, x, z) : sampleGrid(this.far, x, z);
+    return this.tileOf(x, z) >= 0 ? sampleMesh(this.near, x, z) : sampleMesh(this.far, x, z);
   }
-
   /** Ground slope (rise / run) at (x, z) on the near grid (finite differences over one cell). */
   slopeAt(x: number, z: number): number {
     const c = this.near.cell;

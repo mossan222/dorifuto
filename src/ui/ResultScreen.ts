@@ -120,12 +120,14 @@ export class ResultScreen {
 
   constructor(ui: HTMLElement, actions: ResultActions) {
     this.root = document.createElement('div');
-    this.root.className = 'result hidden';
+    this.root.className = 'result result-main hidden';
     this.capture = actions.capture;
     this.body = document.createElement('div');
+    this.body.className = 'result-head';
     this.root.appendChild(this.body);
     this.buildShareRow();
     this.detail = document.createElement('div');
+    this.detail.className = 'result-detail';
     this.root.appendChild(this.detail);
     this.onlineEl = document.createElement('div');
     this.onlineEl.className = 'result-online hidden';
@@ -199,6 +201,7 @@ export class ResultScreen {
       ${table}
       ${stats}`;
     this.root.classList.remove('hidden');
+    this.root.scrollTop = 0; // an overflowing box always opens at the time, not where it was last scrolled
     this.showNote(null);
     this.share = {
       courseName: r.courseName,

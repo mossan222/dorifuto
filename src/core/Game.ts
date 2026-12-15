@@ -723,7 +723,7 @@ export class Game {
     this.prev.d = sim.tracker.d;
     this.prev.lift = this.lift();
     this.computePose(0);
-    this.cameraRig.snap(this.pose, this.surface);
+    this.cameraRig.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
     this.fx.reset();
   }
 
@@ -848,7 +848,7 @@ export class Game {
     this.clock.reset();
     this.lastDrive = null;
     this.computePose(0);
-    this.cameraRig.snap(this.pose, this.surface);
+    this.cameraRig.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
     this.carView.reset(0);
     this.courseView?.reset();
     this.carView.sync(this.pose, c, this.lights(), 0);
@@ -1343,7 +1343,7 @@ export class Game {
     });
     this.trafficView.update(sim.traffic, lerp(sim.twPrev, sim.tw, alpha), sim.tracker.sU, this.trafficLift);
     this.updateGhost(alpha, realDt);
-    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface);
+    this.cameraRig.update(this.pose, this.car, realDt, { boostEnv: sim.boost.env, scraping: sim.scraping, airborne: sim.air.airborne, gap: sim.air.airborne && sim.jumps.jumps[sim.air.jump]?.kind === 'gap' }, this.surface, this.courseView?.groundAt ?? null);
     this.renderer.follow(this.pose.x, this.pose.y, this.pose.z, this.pose.heading);
     this.renderer.camera.updateMatrixWorld();
     this.placeTopTag();

@@ -66,7 +66,8 @@ export const TOUGE_TERRAIN = {
   CUT_SLOPE: 1.5, // rise per m beyond the wall line on the cut side (≈ 56°)
   FILL_SLOPE: 1.2, // fall per m on the fill side
   EDGE_MARGIN: 0.6, // m beyond the wall line still at road height
-  ROAD_SINK: 0.6, // m: terrain under the road surface (the road mesh covers it)
+  ROAD_SINK: 0.8, // m: terrain under the road surface (the road mesh covers it)
+  CLEAR_MARGIN: 5, // m beyond EDGE_MARGIN still ROAD_SINK under the road (the cut slope starts one CELL further out)
   INFLUENCE: 60, // m: road samples constrain the ground this far
   SAMPLE_STEP: 2, // m between the constraining road samples
   // sight lines (playability)
@@ -136,9 +137,10 @@ export const HEADLIGHT = {
   FAR: 34,
   HALF_W_NEAR: 1.6,
   HALF_W_FAR: 5,
-  ROWS: 6,
-  COLS: 4,
+  ROWS: 12, // fine enough to follow crests / dips and the bank
+  COLS: 8,
   LIFT: 0.05, // m above the road
+  EDGE_FADE: 0.8, // m beyond the wall line over which the pool fades out (nothing lit hangs over a slope)
   COLOR: '#fff0cc',
   INTENSITY: 0.42,
   PEAK: 0.3, // 0..1 along the pool where it is brightest

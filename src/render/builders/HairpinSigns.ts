@@ -61,12 +61,12 @@ export function hairpinSignPlan(hps: readonly HairpinInfo[], inRange: (s: number
 }
 
 /** Overhead gantry with the sign panel facing the approaching car. */
-function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[], base: number): void {
+function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], panels: THREE.BufferGeometry[], base: number, signY: number): void {
   const v = HAIRPIN_VIEW;
   const psi = track.sampleAt(track.wrapS(s), tmpP).psi;
   const wl = track.wallLeft(s) - DECK.PARAPET_WIDTH / 2;
   const wr = track.wallRight(s) + DECK.PARAPET_WIDTH / 2;
-  const top = v.SIGN_HEIGHT + v.SIGN_H / 2 + 0.3;
+  const top = signY + v.SIGN_H / 2 + 0.3;
   const poleLen = top - base;
   for (const d of [wl, wr]) {
     const q = at(track, s, d, base + poleLen / 2);
@@ -74,7 +74,7 @@ function gantry(track: Track, s: number, structure: THREE.BufferGeometry[], pane
   }
   const c = at(track, s, (wl + wr) / 2, top - 0.15);
   structure.push(place(painted(new THREE.BoxGeometry(wr - wl, 0.3, 0.3), PALETTE.gantry), c.x, c.y, c.z, psi));
-  const pc = at(track, s, (wl + wr) / 2, v.SIGN_HEIGHT);
+  const pc = at(track, s, (wl + wr) / 2, signY);
   const g = new THREE.PlaneGeometry(v.SIGN_W, v.SIGN_H);
   g.rotateY(psi + Math.PI);
   g.translate(pc.x - Math.sin(psi) * 0.2, pc.y, pc.z - Math.cos(psi) * 0.2);
@@ -125,8 +125,11 @@ function curb(track: Track, sA: number, sB: number, side: -1 | 1): THREE.BufferG
   return g;
 }
 
-/** base: height the sign poles / board posts stand on (the parapet top; 0 = the ground, touge). */
-export function buildHairpinSigns(course: CourseDef, track: Track, base: number = DECK.PARAPET_HEIGHT): THREE.Group {
+/**
+ * base: height the sign poles / board posts stand on (the parapet top; 0 = the ground, touge); signY: panel
+ * centre above the road (touge: SIGN_HEIGHT_TOUGE).
+ */
+export function buildHairpinSigns(course: CourseDef, track: Track, base: number = DECK.PARAPET_HEIGHT, signY: number = HAIRPIN_VIEW.SIGN_HEIGHT): THREE.Group {
   const group = new THREE.Group();
   group.name = 'hairpins';
   const hps = findHairpins(course);
@@ -144,7 +147,7 @@ export function buildHairpinSigns(course: CourseDef, track: Track, base: number 
     const plan = plans[h];
     if (plan.sign !== null) {
       if (!panels.has(kmh)) panels.set(kmh, []);
-      gantry(track, plan.sign, structure, panels.get(kmh)!, base);
+      gantry(track, plan.sign, structure, panels.get(kmh)!, base, signY);
     }
     for (const b of plan.boards) {
       if (track.hasWall(b.s, -inner as -1 | 1)) board(track, b.s, -inner as -1 | 1, b.row, boards, base);

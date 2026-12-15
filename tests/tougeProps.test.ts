@@ -167,6 +167,38 @@ describe('HeadlightPool (SPEC_TOUGE_COURSE 3.5)', () => {
     h.update({ x: p.x, y: p.y, z: p.z, heading: p.psi + 0.5 }, track, s, null);
     expect(Math.hypot(pos.getX(pos.count - 1) - bx, pos.getZ(pos.count - 1) - bz)).toBeGreaterThan(10);
   });
+
+  it('over the whole course (slopes, curves, hairpins) it lies on the road; nothing lit floats off it', () => {
+    const h = new HeadlightPool();
+    const pos = h.mesh.geometry.attributes.position;
+    const col = h.mesh.geometry.attributes.color;
+    const f = createTrackFrame();
+    const groundAt = (x: number, z: number) => terrain.heightAt(x, z);
+    let worstOn = 0;
+    let worstLit = -Infinity;
+    for (let s = 0; s < track.length - HEADLIGHT.FAR; s += 7) {
+      const p = track.sampleAt(s, { x: 0, y: 0, z: 0, psi: 0, kappa: 0, grade: 0, bank: 0 });
+      for (const dh of [0, 0.4]) {
+        h.update({ x: p.x, y: p.y, z: p.z, heading: p.psi + dh }, track, s, groundAt);
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const z = pos.getZ(i);
+          const fwd = (x - p.x) * Math.sin(p.psi) + (z - p.z) * Math.cos(p.psi);
+          track.project(x, z, s + Math.max(0, fwd), f);
+          const wl = track.wallLeft(f.s);
+          const wr = track.wallRight(f.s);
+          const road = f.y - Math.max(wl, Math.min(wr, f.d)) * Math.sin(f.bank);
+          if (f.d >= wl && f.d <= wr) worstOn = Math.max(worstOn, Math.abs(pos.getY(i) - road - HEADLIGHT.LIFT));
+          // lit vertices are never above the road (edge) height: no glowing sheet over a shoulder / slope
+          if (col.getX(i) > 1e-4) worstLit = Math.max(worstLit, pos.getY(i) - road - HEADLIGHT.LIFT);
+          const out = Math.max(0, wl - f.d, f.d - wr);
+          if (out > HEADLIGHT.EDGE_FADE + 0.05) expect(col.getX(i)).toBeLessThan(1e-4);
+        }
+      }
+    }
+    expect(worstOn).toBeLessThan(0.01);
+    expect(worstLit).toBeLessThan(0.01);
+  });
 });
 
 describe('CourseOutFall on the touge terrain (SPEC_TOUGE_COURSE 3.6)', () => {

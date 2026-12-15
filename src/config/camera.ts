@@ -38,6 +38,15 @@ export const CAMERA = {
     back: 1.2, // m (DOLLY_BOOST)
     drop: 0.3, // m
   },
+  // terrain clearance (touge, SPEC_TOUGE_COURSE 3.6): the ground around the camera and under the sight line
+  clearance: {
+    RING: 1.5, // m: ground sampled this far around the camera too (+ minClearance)
+    LOS_TARGET_HEIGHT: 1.0, // m above the car origin: the sight line ends here
+    LOS_SAMPLES: 12, // sight line samples (car → camera)
+    LOS_MARGIN: 0.4, // m: the sight line stays this far above the ground
+    MAX_LIFT: 4, // m: a larger lift pulls the camera in toward the car instead …
+    PULL_STEPS: [0.8, 0.6, 0.45] as readonly number[], // … to these fractions of its distance, until it fits
+  },
   near: 0.1,
   far: 1200,
   FREEZE_LOOK_TIME: 1.2, // s: course-out (SPEC 11.3) — the stopped camera keeps watching the car this long
