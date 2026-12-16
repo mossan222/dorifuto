@@ -106,6 +106,14 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
     retry: async () => {
       await online.retryNow();
     },
+    // v1.8 (docs/SPEC_REPLAY_AND_PHOTO.md 2.1): the #1's run (HDAZ, own included) as a position replay
+    watchTop: async (i, mode) => {
+      const c = COURSES[i];
+      const g = await topGhosts.fetch(courseBoardKey(c), mode, { courseId: c.id, courseVersion: c.version }, true);
+      if (!g || !panel.open || !game.replay.canOpen()) return false;
+      panel.close();
+      return game.openTopReplay(i, mode, { name: g.name, timeMs: g.timeMs, player: g.player });
+    },
   });
   game.overlays.push(nameDialog, panel); // the dialog first: it opens over the ranking
 

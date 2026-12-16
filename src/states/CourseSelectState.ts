@@ -26,6 +26,7 @@ export const CourseSelectState: State<Game, StateName> = {
     if (inp.wasPressed('KeyO')) g.openSettings();
     else if (inp.wasPressed('KeyC')) g.openGarage();
     else if (g.online && inp.wasPressed('KeyL')) g.online.openRanking(cs.selected, g.mode);
+    else if (inp.wasPressed('KeyY')) g.openPbReplay(cs.selected); // v1.8 PB replay of the selected card
     else if (inp.wasPressed('Escape')) g.fsm.change('title');
     else if (inp.wasPressed('Enter') || inp.wasPressed('NumpadEnter') || inp.wasPressed('Space')) g.startCourse(cs.selected);
   },

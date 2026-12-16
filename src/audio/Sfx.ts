@@ -1,6 +1,7 @@
 // One-shot sound effects (SPEC 7.2), all procedural and EventBus driven. Every SE goes through the
 // merge gate (same kind within 0.08 s plays once) and the voice limiter (24 at once).
 import { SFX, SFX_V11 } from '../config/audio';
+import { PHOTO } from '../config/photo';
 import { RAIN_AUDIO } from '../config/weather';
 import type { EventBus } from '../core/EventBus';
 import type { AudioEngine } from './AudioEngine';
@@ -145,6 +146,15 @@ export class Sfx {
   wiper(): void {
     const r = RAIN_AUDIO;
     this.play('wiper', () => this.noise('bandpass', r.WIPER_F, r.WIPER_F, r.WIPER_Q, 0, r.WIPER_DUR, r.WIPER_GAIN));
+  }
+
+  /** v1.8 photo mode shutter: two short filtered clicks. */
+  shutter(): void {
+    const c = PHOTO.SHUTTER;
+    this.play('shutter', () => {
+      this.noise('highpass', c.F, c.F, c.Q, 0, c.CLICK, c.GAIN);
+      this.noise('highpass', c.F * 0.7, c.F * 0.7, c.Q, c.GAP, c.CLICK, c.GAIN * 0.8);
+    });
   }
 
   countdown(n: number): void {

@@ -249,12 +249,19 @@ export class Renderer {
     for (const g of extra) upload(g);
   }
 
-  render(): void {
+  /**
+   * v1.8 photo mode (docs/SPEC_REPLAY_AND_PHOTO.md 3.4): draw the scene only — no pre-pass (mirror) and no
+   * overlays (speed lines, mirror quad, view crossfade).
+   */
+  clean = false;
+
+  render(opts: { overlays?: boolean; prePass?: boolean } = {}): void {
     // info counts both passes (debug draw calls)
     this.gl.info.autoReset = false;
     this.gl.info.reset();
-    this.prePass?.(this.gl);
+    if (opts.prePass ?? !this.clean) this.prePass?.(this.gl);
     this.gl.render(this.scene, this.camera);
+    if (!(opts.overlays ?? !this.clean)) return;
     for (const o of this.overlays) {
       if (!o.visible) continue;
       this.gl.autoClear = false;
@@ -267,9 +274,9 @@ export class Renderer {
    * A copy of the current frame (share image background): renders now and copies the drawing buffer in the
    * same task, so preserveDrawingBuffer is not needed. Null when the canvas cannot be read.
    */
-  snapshot(): HTMLCanvasElement | null {
+  snapshot(opts: { overlays?: boolean; prePass?: boolean } = {}): HTMLCanvasElement | null {
     try {
-      this.render();
+      this.render(opts);
       const src = this.gl.domElement;
       const out = document.createElement('canvas');
       out.width = src.width;

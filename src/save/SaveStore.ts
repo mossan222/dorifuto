@@ -12,6 +12,7 @@
 // Storage exceptions (quota, private mode) and broken JSON are swallowed: the store keeps working
 // from memory. Unknown fields are preserved when writing back.
 import { GHOST } from '../config/ghost';
+import { REPLAY } from '../config/replay';
 import { REAR_VIEWS, type RearViewSetting } from '../config/rearView';
 import { WEATHERS, type Weather } from '../config/weather';
 import { DEFAULT_SKIN, isSkinId, SKIN_IDS, type SkinId } from '../config/skins';
@@ -65,6 +66,8 @@ export interface Settings {
   weather: Weather;
   /** v1.7 rear view in the cockpit view: off / approach radar / small mirror. */
   rearView: RearViewSetting;
+  /** v1.8 photo mode watermark (logo + course + time) on the saved PNG (docs/SPEC_REPLAY_AND_PHOTO.md 3.5). */
+  photoWatermark: boolean;
 }
 
 export const CAMERA_VIEWS = ['chase', 'cockpit'] as const;
@@ -82,6 +85,7 @@ export const DEFAULT_SETTINGS: Settings = {
   introCam: true,
   weather: 'clear',
   rearView: 'radar',
+  photoWatermark: true,
 };
 
 /** Skin choice and unlocks (v1.5). */
@@ -203,6 +207,11 @@ export function ghostKey(courseId: string, mode: GameMode): string {
   return `${GHOST.STORAGE_PREFIX}${mode}.${courseId}`;
 }
 
+/** Storage key of a course × mode PB input tape (v1.8, docs/SPEC_REPLAY_AND_PHOTO.md 2.2). */
+export function replayKey(courseId: string, mode: GameMode): string {
+  return `${REPLAY.STORAGE_PREFIX}${mode}.${courseId}`;
+}
+
 /** Data version 1 ghost key (migrated to the survival key on load). */
 export function legacyGhostKey(courseId: string): string {
   return GHOST.STORAGE_PREFIX + courseId;
@@ -212,6 +221,8 @@ export class SaveStore {
   private data: SaveData;
   /** In-memory ghosts by `mode.courseId` (also the fallback when storage fails). */
   private ghosts = new Map<string, string | null>();
+  /** v1.8 PB input tapes, the same way. */
+  private replays = new Map<string, string | null>();
 
   constructor(private storage: StorageLike | null = browserStorage()) {
     const { data, migrated } = parse(this.read(SAVE_KEY));
@@ -365,10 +376,39 @@ export class SaveStore {
 
   private dropGhost(courseId: string, mode: GameMode): void {
     this.ghosts.set(`${mode}.${courseId}`, null);
+    this.replays.set(`${mode}.${courseId}`, null);
     try {
       this.storage?.removeItem?.(ghostKey(courseId, mode));
+      this.storage?.removeItem?.(replayKey(courseId, mode));
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * v1.8: the PB run's input tape (HDAR base64) of course × mode; null if none or of another version (the
+   * same discard rule as the ghost).
+   */
+  getReplay(courseId: string, courseVersion: number, mode: GameMode): string | null {
+    const c = this.course(courseId, courseVersion, mode, false);
+    if (!c || c.bestMs === null) return null;
+    const k = `${mode}.${courseId}`;
+    if (this.replays.has(k)) return this.replays.get(k) ?? null;
+    const g = this.read(replayKey(courseId, mode));
+    this.replays.set(k, g);
+    return g;
+  }
+
+  /** Save the PB run's input tape (with setGhost, after a new record). Quota: kept in memory. */
+  setReplay(courseId: string, mode: GameMode, data: string | null): void {
+    const k = `${mode}.${courseId}`;
+    this.replays.set(k, data);
+    if (!this.storage) return;
+    try {
+      if (data === null) this.storage.removeItem?.(replayKey(courseId, mode));
+      else this.storage.setItem(replayKey(courseId, mode), data);
+    } catch {
+      // quota: the tape stays in memory for this session
     }
   }
 
@@ -392,6 +432,7 @@ export class SaveStore {
       introCam: bool('introCam'),
       weather: (WEATHERS as readonly unknown[]).includes(s.weather) ? (s.weather as Weather) : DEFAULT_SETTINGS.weather,
       rearView: (REAR_VIEWS as readonly unknown[]).includes(s.rearView) ? (s.rearView as RearViewSetting) : DEFAULT_SETTINGS.rearView,
+      photoWatermark: bool('photoWatermark'),
     };
   }
 

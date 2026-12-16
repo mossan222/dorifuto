@@ -14,7 +14,8 @@ export const PausedState: State<Game, StateName> = {
   },
   update(g) {
     const inp = g.input;
-    if (inp.wasPressed('KeyO')) g.openSettings();
+    if (inp.wasPressed('KeyX')) g.openPhoto(); // v1.8 photo mode (solo; a room race has no pause)
+    else if (inp.wasPressed('KeyO')) g.openSettings();
     else if (inp.wasPressed('Escape') || inp.wasPressed('KeyP')) g.fsm.resume();
     else if (inp.wasPressed('KeyQ')) g.toTitle();
   },

@@ -3,7 +3,7 @@
 // (theoretical best) and ghosts; per-mode records, the last mode and the v1 → v2 migration (SPEC 12).
 import { describe, expect, it } from 'vitest';
 import type { GameMode } from '../src/gameplay/GameMode';
-import { DEFAULT_SETTINGS, ghostKey, legacyGhostKey, SAVE_KEY, SaveStore, type StorageLike } from '../src/save/SaveStore';
+import { DEFAULT_SETTINGS, ghostKey, legacyGhostKey, replayKey, SAVE_KEY, SaveStore, type StorageLike } from '../src/save/SaveStore';
 
 const S: GameMode = 'survival';
 const TA: GameMode = 'timeattack';
@@ -341,5 +341,54 @@ describe('SaveStore per game mode (SPEC 12)', () => {
       expect(s.getBest('bayside', 2, S)).toEqual({ bestMs: null, bestSplitsMs: null });
       expect(s.recordRun('bayside', 2, TA, goal(50000, [1, 2, 50000])).newRecord).toBe(true);
     }
+  });
+});
+
+describe('v1.8 PB input tape (docs/SPEC_REPLAY_AND_PHOTO.md 2.2)', () => {
+  const goal = { outcome: 'goal' as const, timeMs: 60000, splitsMs: [20000, 40000, 60000], medal: null };
+
+  it('saved per mode × course, read only with a PB of the same course version', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    s.setReplay('bayside', S, 'SERBUg==');
+    expect(s.getReplay('bayside', 2, S)).toBeNull(); // no PB yet
+    s.recordRun('bayside', 2, S, goal);
+    expect(s.getReplay('bayside', 2, S)).toBe('SERBUg==');
+    expect(st.map.get(replayKey('bayside', S))).toBe('SERBUg==');
+    expect(s.getReplay('bayside', 2, 'timeattack')).toBeNull();
+    expect(new SaveStore(st).getReplay('bayside', 2, S)).toBe('SERBUg==');
+    s.setReplay('bayside', S, null); // a PB without a tape (tainted run): the old tape goes
+    expect(s.getReplay('bayside', 2, S)).toBeNull();
+    expect(st.map.has(replayKey('bayside', S))).toBe(false);
+  });
+
+  it('a new course version drops the tape with the ghost', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    s.recordRun('bayside', 2, S, goal);
+    s.setGhost('bayside', S, 'SERBRw==');
+    s.setReplay('bayside', S, 'SERBUg==');
+    const again = new SaveStore(st);
+    expect(again.getReplay('bayside', 3, S)).toBeNull();
+    expect(st.map.has(replayKey('bayside', S))).toBe(false);
+    expect(again.getGhost('bayside', 3, S)).toBeNull();
+  });
+
+  it('a storage failure (quota) keeps the tape in memory', () => {
+    const st = new MemStorage();
+    const s = new SaveStore(st);
+    s.recordRun('bayside', 2, S, goal);
+    st.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    s.setReplay('bayside', S, 'AAAA');
+    expect(s.getReplay('bayside', 2, S)).toBe('AAAA');
+  });
+
+  it('photo watermark setting defaults to ON', () => {
+    expect(DEFAULT_SETTINGS.photoWatermark).toBe(true);
+    const st = new MemStorage();
+    new SaveStore(st).setSettings({ photoWatermark: false });
+    expect(new SaveStore(st).getSettings().photoWatermark).toBe(false);
   });
 });

@@ -58,6 +58,12 @@ export class CameraDirector {
   private viewSetting: CameraView = 'chase';
   /** Start intro on / off (setting, ?intro=0). */
   introEnabled = true;
+  /**
+   * v1.8 replay / photo mode (docs/SPEC_REPLAY_AND_PHOTO.md 2.6 / 3.1): the meshes / camera to show whatever
+   * the setting and the phase (null = the setting). A camera written over the director's (TV / CINEMA /
+   * HELI / photo orbit) calls markExternal() so the chase FOV comes back afterwards.
+   */
+  forced: CameraView | null = null;
   /** The view whose meshes / camera are shown now. */
   private shown: CameraView = 'chase';
   private plan: IntroPlan | null = null;
@@ -161,6 +167,11 @@ export class CameraDirector {
     this.introT = t;
   }
 
+  /** Another camera drew this frame: the next director-only frame restores the exact chase FOV. */
+  markExternal(): void {
+    this.introDrew = true;
+  }
+
   update(f: DirectorFrame): void {
     this.phase = f.phase;
     if (f.phase !== 'ready') {
@@ -172,7 +183,8 @@ export class CameraDirector {
 
     // which view is on screen
     let want: CameraView = 'chase';
-    if (f.phase === 'ready' || f.phase === 'playing') {
+    if (this.forced) want = this.forced;
+    else if (f.phase === 'ready' || f.phase === 'playing') {
       want = this.viewSetting;
       if (plan && (plan.target === 'chase' || q < INTRO.C_END)) want = 'chase'; // the intro is outside the car
     }

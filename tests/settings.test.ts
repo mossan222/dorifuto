@@ -70,7 +70,7 @@ describe('settings: saved values (SaveStore)', () => {
     const s = new SaveStore(st);
     expect(s.getSettings()).toEqual(DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS.topGhost).toBe(true);
-    const all: Settings = { volume: 0.3, showGhost: false, topGhost: false, shake: 0, fovFx: false, speedLines: false, autoAccel: false, cameraView: 'cockpit', introCam: false, weather: 'fog', rearView: 'mirror' };
+    const all: Settings = { volume: 0.3, showGhost: false, topGhost: false, shake: 0, fovFx: false, speedLines: false, autoAccel: false, cameraView: 'cockpit', introCam: false, weather: 'fog', rearView: 'mirror', photoWatermark: false };
     s.setSettings(all);
     expect(new SaveStore(st).getSettings()).toEqual(all);
   });

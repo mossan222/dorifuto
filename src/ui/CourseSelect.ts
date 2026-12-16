@@ -20,6 +20,8 @@ export interface CourseCard {
   plays: number;
   /** Medal target times (s). */
   medals: { gold: number; silver: number; bronze: number };
+  /** v1.8: the PB run can be replayed (▶ PB). */
+  replay?: boolean;
 }
 
 export interface CourseSelectActions {
@@ -33,6 +35,8 @@ export interface CourseSelectActions {
   mode(mode: GameMode): void;
   /** v1.7: a weather tab was tapped. */
   weather?(w: Weather): void;
+  /** v1.8: ▶ PB on a card (replay of that course's PB). */
+  replay?(index: number): void;
 }
 
 export class CourseSelect {
@@ -70,7 +74,7 @@ export class CourseSelect {
     actionButton(bar, '⚙ 設定 <small>[O]</small>', () => this.actions.settings());
     actionButton(bar, '🚗 ガレージ <small>[C]</small>', () => this.actions.garage());
     this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(this.selected), 'result-btn hidden');
-    el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　T で天候　Enter / Space でスタート');
+    el(this.root, 'select-help', '← → で選択　↑ ↓ / M でモード切替　T で天候　Y で PB リプレイ　Enter / Space でスタート');
   }
 
   /** Show the ranking buttons (online on) or hide them (null). */
@@ -102,6 +106,11 @@ export class CourseSelect {
         const trophy = actionButton(card, '🏆', () => this.onRanking?.(i), 'select-trophy');
         trophy.title = 'ランキング [L]';
         trophy.addEventListener('click', (e) => e.stopPropagation()); // not a card pick
+      }
+      if (c.replay && this.actions.replay) {
+        const play = actionButton(card, '▶ PB', () => this.actions.replay?.(i), 'select-replay');
+        play.title = 'PB のリプレイ [Y]';
+        play.addEventListener('click', (e) => e.stopPropagation()); // not a card pick
       }
       card.addEventListener('click', (e) => {
         e.preventDefault();

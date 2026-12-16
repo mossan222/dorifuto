@@ -18,6 +18,8 @@ export interface RankingPanelSource {
   registerName(): void;
   /** [再試行] after an error (skips a connection backoff). */
   retry(): Promise<void>;
+  /** v1.8: replay the #1's run of course × mode (false: no #1 ghost / offline / cannot open now). */
+  watchTop?(courseIndex: number, mode: GameMode): Promise<boolean>;
 }
 
 const HTML_ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -47,6 +49,8 @@ export class RankingPanel {
   private mode: GameMode = 'survival';
   private seq = 0;
   private spinner: ReturnType<typeof setTimeout> | null = null;
+  private topBtn: HTMLDivElement | null = null;
+  private topBusy = false;
 
   constructor(
     ui: HTMLElement,
@@ -67,6 +71,7 @@ export class RankingPanel {
     this.meEl = el(box, 'ranking-me mono');
     const bar = el(box, 'result-actions');
     actionButton(bar, '↻ 更新 <small>[R]</small>', () => this.load(true));
+    if (src.watchTop) this.topBtn = actionButton(bar, '👑 1位の走り <small>[Y]</small>', () => this.watchTop(), 'result-btn ranking-top');
     actionButton(bar, '✕ 閉じる <small>[Esc]</small>', () => this.close());
     el(box, 'select-help', '← → コース　↑ ↓ / M モード');
     this.root.addEventListener('click', (e) => {
@@ -109,6 +114,24 @@ export class RankingPanel {
       this.setMode(otherMode(this.mode));
     }
     if (input.wasPressed('KeyR')) this.load(true);
+    if (input.wasPressed('KeyY')) this.watchTop();
+  }
+
+  /** v1.8 👑 1位の走り: fetch the #1 ghost and replay it (the panel closes); a note when there is none. */
+  private watchTop(): void {
+    const b = this.topBtn;
+    if (!b || this.topBusy || !this.src.watchTop) return;
+    this.topBusy = true;
+    b.classList.add('busy');
+    const seq = this.seq;
+    void this.src
+      .watchTop(this.course, this.mode)
+      .catch(() => false)
+      .then((ok) => {
+        this.topBusy = false;
+        b.classList.remove('busy');
+        if (!ok && seq === this.seq && this.open) this.stateEl.textContent = '1 位の走りはまだありません';
+      });
   }
 
   private step(dir: -1 | 1): void {

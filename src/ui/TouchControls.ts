@@ -43,6 +43,8 @@ export class TouchControls {
   /** WRECKED: a tap / click anywhere retries (SPEC 3.8). */
   private readonly wreckTap = new WreckTap();
   private wreckTapped = false;
+  private hiddenFor = false;
+  private rearmWreck = false;
 
   constructor(
     ui: HTMLElement,
@@ -93,7 +95,7 @@ export class TouchControls {
       'pointerdown',
       (e) => {
         if (!this.wreckTap.armed) return;
-        if (e.target instanceof Element && e.target.closest('.touch-btn, .lil-gui')) return; // own buttons / debug panel
+        if (e.target instanceof Element && e.target.closest('.touch-btn, .lil-gui, .no-wreck-tap')) return; // own buttons / debug panel / replay
         this.wreckTap.down(e.pointerId, performance.now() / 1000);
       },
       { capture: true },
@@ -165,8 +167,28 @@ export class TouchControls {
   /** WRECKED on / off: arms the tap-to-retry (the driving pads are hidden by setDriving). */
   setWrecked(on: boolean): void {
     this.wreckTapped = false;
+    this.rearmWreck = false;
     if (on) this.wreckTap.arm(performance.now() / 1000);
     else this.wreckTap.disarm();
+  }
+
+  /**
+   * Replay / photo mode (docs/SPEC_REPLAY_AND_PHOTO.md): the whole touch UI steps aside and a suspended
+   * WRECKED's tap-to-retry sleeps (re-armed on the way back).
+   */
+  setHidden(on: boolean): void {
+    if (on === this.hiddenFor) return;
+    this.hiddenFor = on;
+    this.root.classList.toggle('touch-suspended', on);
+    if (on) {
+      this.release();
+      this.rearmWreck = this.wreckTap.armed;
+      this.wreckTap.disarm();
+      this.wreckTapped = false;
+    } else if (this.rearmWreck) {
+      this.rearmWreck = false;
+      this.wreckTap.arm(performance.now() / 1000);
+    }
   }
 
   /** A retry tap happened since the last call. */

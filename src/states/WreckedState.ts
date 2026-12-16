@@ -34,13 +34,15 @@ export const WreckedState: State<Game, StateName> = {
     if (!shown && t >= delay) {
       shown = true;
       if (mp) g.hud.showWrecked(kind, '観戦中 — [Esc] 退出');
-      else g.hud.showWrecked(kind === 'retired' ? 'crash' : kind);
+      else g.hud.showWrecked(kind === 'retired' ? 'crash' : kind, undefined, g.lastReplay !== null);
     }
     if (mp) {
       if (g.input.wasPressed('Escape')) mp.leave();
       return;
     }
     const inp = g.input;
+    // v1.8: ▶ リプレイ (Y / the banner button) once the banner is up
+    if (shown && inp.wasPressed('KeyY') && g.openLastReplay()) return;
     const tap = g.touchUi.takeWreckTap();
     if (inp.wasPressed('Enter') || inp.wasPressed('NumpadEnter') || tap || (g.bot && t >= RACE.BOT_WRECK_RETRY)) g.retry();
   },

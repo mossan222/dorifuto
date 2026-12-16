@@ -3339,3 +3339,487 @@ body.touch-ui .select-help {
 .rear-edge.dim {
   opacity: 0.35;
 }
+
+/* ==== v1.8 replay (docs/SPEC_REPLAY_AND_PHOTO.md 2.7) ==== */
+.replay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+.replay.suspended {
+  display: none;
+}
+.replay-catch {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.replay-top {
+  position: absolute;
+  top: calc(10px + var(--sat));
+  left: calc(12px + var(--sal));
+  right: calc(12px + var(--sar));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.replay-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 40px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: rgba(14, 18, 28, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  font-size: 15px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+.replay-btn:hover {
+  background: rgba(40, 48, 66, 0.7);
+}
+.replay-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(14, 18, 28, 0.55);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+.replay-badge i {
+  font-style: normal;
+  color: var(--bad);
+  animation: blink 1.2s steps(2, start) infinite;
+}
+.replay-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.replay-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  opacity: 0.9;
+}
+.replay-toast {
+  position: absolute;
+  top: calc(58px + var(--sat));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(14, 18, 28, 0.6);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.replay-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(52px + var(--sab));
+  box-sizing: border-box;
+  padding: 0 calc(12px + var(--sar)) var(--sab) calc(12px + var(--sal));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(to top, rgba(4, 8, 16, 0.75), rgba(4, 8, 16, 0));
+  pointer-events: auto;
+}
+.replay-time {
+  flex: none;
+  min-width: 56px;
+  font-size: 14px;
+  text-align: center;
+}
+.replay-seek {
+  position: relative;
+  flex: 1;
+  min-width: 120px;
+  height: 32px;
+  cursor: pointer;
+  touch-action: none;
+}
+.replay-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.replay-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: var(--boost);
+}
+.replay-ticks i,
+.replay-ticks b {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.75);
+}
+.replay-ticks b {
+  width: 4px;
+  margin-left: -2px;
+  background: var(--gold);
+}
+.replay-knob {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+}
+.replay-seek.seeking .replay-line {
+  animation: replay-seeking 0.6s ease-in-out infinite alternate;
+}
+@keyframes replay-seeking {
+  to {
+    background: rgba(51, 230, 255, 0.55);
+  }
+}
+.replay-cam {
+  min-width: 72px;
+}
+.replay.bar-off .replay-bar,
+.replay.bar-off .replay-exit,
+.replay.bar-off .replay-title,
+.replay.bar-off .replay-note {
+  display: none;
+}
+.replay.clean .replay-top,
+.replay.clean .replay-bar,
+.replay.clean .replay-toast {
+  display: none;
+}
+@media (max-height: 500px) {
+  .replay-bar {
+    height: calc(44px + var(--sab));
+  }
+  .replay-btn {
+    height: 34px;
+  }
+  .replay-toast {
+    top: calc(48px + var(--sat));
+  }
+}
+@media (max-height: 400px) {
+  .replay-bar {
+    height: calc(40px + var(--sab));
+    gap: 6px;
+  }
+  .replay-btn {
+    height: 32px;
+    min-width: 36px;
+    padding: 0 7px;
+    font-size: 14px;
+  }
+  .replay-top {
+    top: calc(6px + var(--sat));
+  }
+}
+@media (max-width: 640px) {
+  .replay-time.end {
+    display: none;
+  }
+  .replay-bar {
+    gap: 5px;
+  }
+  .replay-cam {
+    min-width: 0;
+  }
+}
+
+/* HUD during a replay / photo mode, the WRECKED replay button, hidden touch UI / result panel */
+.hud.hud-photo > :not(.hud-debug) {
+  display: none !important;
+}
+.hud.hud-replay .hud-center,
+.hud.hud-replay .hud-finish,
+.hud.hud-replay .hud-wreck,
+.hud.hud-replay .hud-note,
+.hud.hud-replay .hud-wrong {
+  display: none !important;
+}
+.hud.hud-replay .hud-mt {
+  bottom: calc(62px + var(--sab));
+}
+@media (max-height: 500px) {
+  .hud.hud-replay .hud-mt {
+    bottom: calc(50px + var(--sab));
+  }
+}
+.hud-wreck-replay {
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-block;
+  margin-top: 12px;
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: rgba(14, 18, 28, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  font-size: 17px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.touch.touch-suspended {
+  display: none !important;
+}
+.result.result-suspended {
+  display: none !important;
+}
+.select-replay {
+  pointer-events: auto;
+  cursor: pointer;
+  position: absolute;
+  right: 54px;
+  bottom: 8px;
+  height: 36px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  background: rgba(51, 230, 255, 0.16);
+  font-size: 13px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.select-replay:hover {
+  background: rgba(51, 230, 255, 0.32);
+}
+.ranking-top.busy {
+  opacity: 0.5;
+}
+
+/* ==== v1.8 photo mode (docs/SPEC_REPLAY_AND_PHOTO.md 3.3) ==== */
+.photo {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+}
+.photo-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.photo-top {
+  position: absolute;
+  top: calc(10px + var(--sat));
+  left: calc(12px + var(--sal));
+  right: calc(12px + var(--sar));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.photo-gap {
+  flex: 1;
+}
+.photo-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(14, 18, 28, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.photo-weather {
+  display: flex;
+  gap: 4px;
+}
+.photo-w {
+  padding: 0 8px;
+  font-size: 18px;
+}
+.photo-w.sel,
+.photo-wm.sel {
+  background: rgba(51, 230, 255, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(51, 230, 255, 0.8);
+}
+.photo-side {
+  position: absolute;
+  top: 50%;
+  right: calc(14px + var(--sar));
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.photo-fov {
+  position: relative;
+  width: 28px;
+  height: 40vh;
+  border-radius: 14px;
+  background: rgba(14, 18, 28, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.photo-fov-label {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.photo-fov-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+}
+.photo-shutter {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 4px rgba(14, 18, 28, 0.55), 0 0 0 6px rgba(255, 255, 255, 0.8);
+}
+.photo-shutter:active {
+  transform: scale(0.94);
+}
+.photo-bottom {
+  position: absolute;
+  left: calc(12px + var(--sal));
+  bottom: calc(10px + var(--sab));
+  right: calc(90px + var(--sar));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.photo-reset {
+  font-size: 18px;
+}
+.photo-hint {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(14, 18, 28, 0.5);
+  font-size: 13px;
+  white-space: normal;
+}
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.photo-flash.on {
+  animation: photo-flash 0.15s ease-out forwards;
+}
+@keyframes photo-flash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.photo.ui-off .photo-chrome {
+  display: none;
+}
+.photo-sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  background: rgba(4, 8, 16, 0.7);
+}
+.photo-sheet-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px - var(--sal) - var(--sar));
+}
+.photo-sheet-img {
+  display: block;
+  max-width: min(80vw, 960px);
+  max-height: calc(100vh - 130px - var(--sat) - var(--sab));
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  -webkit-touch-callout: default;
+  user-select: auto;
+}
+.photo-sheet-note {
+  font-size: 14px;
+  text-align: center;
+}
+.photo-sheet-row {
+  display: flex;
+  gap: 10px;
+}
+@media (max-height: 430px) {
+  .photo-top {
+    top: calc(6px + var(--sat));
+  }
+  .photo-btn {
+    height: 36px;
+  }
+  .photo-fov {
+    height: 36vh;
+  }
+  .photo-hint {
+    font-size: 12px;
+  }
+  .photo-sheet-img {
+    max-height: calc(100vh - 90px - var(--sat) - var(--sab));
+  }
+}
+@media (max-width: 640px) {
+  .photo-hint {
+    display: none;
+  }
+}

@@ -1,26 +1,11 @@
 // Keyboard + touch input with analog smoothing (SPEC 3.1 / 3.8).
+// v1.8 (docs/SPEC_REPLAY_AND_PHOTO.md 2.2): the ramps live in gameplay/DriveIntent (rampDrive), shared with
+// the replay; every fixed step's intent byte is kept for the input tape.
 import type { DriveInput } from '../physics/CarPhysics';
+import { createDriveRamp, INPUT_RATES, intentOf, rampDrive, type DriveRamp, type InputRates } from '../gameplay/DriveIntent';
 import { TouchRouter } from './TouchRouter';
 
-export interface InputRates {
-  throttleUp: number; // s for 0→1
-  throttleDown: number;
-  brakeUp: number;
-  brakeDown: number;
-  steerToward: number; // units/s
-  steerReturn: number;
-  steerReverse: number;
-}
-
-export const INPUT_RATES: InputRates = {
-  throttleUp: 0.15,
-  throttleDown: 0.08,
-  brakeUp: 0.1,
-  brakeDown: 0.05,
-  steerToward: 4.0,
-  steerReturn: 6.0,
-  steerReverse: 8.0,
-};
+export { INPUT_RATES, type InputRates };
 
 const KEYS = {
   throttle: ['KeyW', 'ArrowUp'],
@@ -32,14 +17,12 @@ const KEYS = {
 
 const PREVENT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
 
-function ramp(v: number, target: number, upTime: number, downTime: number, dt: number): number {
-  if (v < target) return Math.min(target, v + dt / upTime);
-  if (v > target) return Math.max(target, v - dt / downTime);
-  return v;
-}
-
 export class Input {
-  readonly drive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false, steerDir: 0 };
+  /** Analog values and the left / right roll-over memory (rampDrive). */
+  readonly ramp: DriveRamp = createDriveRamp();
+  readonly drive: DriveInput = this.ramp.drive;
+  /** Intent byte of the last sample (the replay tape records it, gameplay/DriveIntent INTENT). */
+  intent = 0;
   /** On-screen touch buttons (fed by ui/TouchControls, tracked per pointerId). */
   readonly touch = new TouchRouter();
   /**
@@ -49,10 +32,6 @@ export class Input {
   autoAccel = false;
   private held = new Set<string>();
   private pressed = new Set<string>();
-  /** Left / right held at the last sample, and the side pressed last (left + right priority). */
-  private leftWas = false;
-  private rightWas = false;
-  private lastSide: -1 | 0 | 1 = 0;
 
   constructor(target: EventTarget = window) {
     target.addEventListener('keydown', (ev) => {
@@ -73,6 +52,11 @@ export class Input {
   private any(codes: string[]): boolean {
     for (const c of codes) if (this.held.has(c)) return true;
     return false;
+  }
+
+  /** Key currently held (replay / photo continuous controls). */
+  isHeld(code: string): boolean {
+    return this.held.has(code);
   }
 
   /** True once per key press (cleared by endFrame). */
@@ -103,32 +87,15 @@ export class Input {
 
   /** Update analog values. Call once per fixed physics step. */
   sample(dt: number, r: InputRates = INPUT_RATES): void {
-    const d = this.drive;
     const t = this.touch;
-    const braking = this.any(KEYS.brake) || t.brake;
-    // brake wins over every throttle source (key or auto-accel), so W+S and AUTO+BRAKE behave alike
-    const accel = (this.any(KEYS.throttle) || this.autoAccel) && !braking;
-    d.throttle = ramp(d.throttle, accel ? 1 : 0, r.throttleUp, r.throttleDown, dt);
-    d.brake = ramp(d.brake, braking ? 1 : 0, r.brakeUp, r.brakeDown, dt);
-    d.drift = this.any(KEYS.drift) || t.drift;
-
-    // left + right together (keyboard roll-over in an S-curve, two fingers on the pad): the side pressed
-    // last wins, so the steer heads where the player is going instead of parking at 0
-    const left = this.any(KEYS.left) || t.left;
-    const right = this.any(KEYS.right) || t.right;
-    if (left && !this.leftWas) this.lastSide = -1;
-    if (right && !this.rightWas) this.lastSide = 1;
-    this.leftWas = left;
-    this.rightWas = right;
-    const target: -1 | 0 | 1 = left && right ? this.lastSide : right ? 1 : left ? -1 : 0;
-    d.steerDir = target;
-    let rate: number;
-    if (target === 0) rate = r.steerReturn;
-    else if (d.steer !== 0 && Math.sign(target) !== Math.sign(d.steer)) rate = r.steerReverse;
-    else rate = r.steerToward;
-    const step = rate * dt;
-    if (d.steer < target) d.steer = Math.min(target, d.steer + step);
-    else if (d.steer > target) d.steer = Math.max(target, d.steer - step);
+    this.intent = intentOf(
+      this.any(KEYS.throttle) || this.autoAccel,
+      this.any(KEYS.brake) || t.brake,
+      this.any(KEYS.left) || t.left,
+      this.any(KEYS.right) || t.right,
+      this.any(KEYS.drift) || t.drift,
+    );
+    rampDrive(this.ramp, this.intent, dt, r);
   }
 
   /** Zero all analog values (retry). Keeps currently held keys. */

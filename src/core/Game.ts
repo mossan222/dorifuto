@@ -13,6 +13,7 @@ import { GameAudio, type AudioFrame } from '../audio/GameAudio';
 import { bosoHornGap } from '../audio/Sfx';
 import { LOOPS, SFX_V11 } from '../config/audio';
 import { CameraDirector, type CameraPhase, type DirectorFrame } from '../camera/CameraDirector';
+import { ReplayCamera } from '../camera/ReplayCamera';
 import type { CameraRig, SurfaceFn } from '../camera/CameraRig';
 import { trackSurfaceAt, type IntroEnv, type IntroKind } from '../camera/introPath';
 import { COCKPIT } from '../config/cockpit';
@@ -73,6 +74,11 @@ import { ReadyState } from '../states/ReadyState';
 import { ResultState } from '../states/ResultState';
 import { TitleState } from '../states/TitleState';
 import { WreckedState } from '../states/WreckedState';
+import { ReplayState } from '../states/ReplayState';
+import { decodeTape, encodeTape, TapeRecorder, type TapeOutcome } from '../gameplay/ReplayTape';
+import type { ReplaySource } from '../gameplay/ReplaySession';
+import { PhotoMode } from './PhotoMode';
+import { ReplayController } from './ReplayController';
 import { CourseSelect, type CourseCard } from '../ui/CourseSelect';
 import { GarageScreen, unlockConditionText, unlockProgressText, type GarageItem } from '../ui/GarageScreen';
 import { Hud } from '../ui/Hud';
@@ -106,6 +112,8 @@ export type StateName =
   | 'finish'
   | 'result'
   | 'wrecked'
+  // v1.8 (docs/SPEC_REPLAY_AND_PHOTO.md 2.3): suspended over RESULT / WRECKED / COURSE_SELECT
+  | 'replay'
   // v1.3 (SPEC 16.2): registered by the online layer
   | 'onlineMenu'
   | 'lobby'
@@ -282,6 +290,11 @@ export class Game {
   readonly pauseMenu: PauseMenu;
   readonly settingsMenu: SettingsMenu;
   readonly touchUi: TouchControls;
+  /** v1.8 replay (docs/SPEC_REPLAY_AND_PHOTO.md 2) and photo mode (3). */
+  readonly replay: ReplayController;
+  readonly photo: PhotoMode;
+  /** The last solo run (goal / DNF / crash / course-out) for ▶ リプレイ; null in room races. */
+  lastReplay: ReplaySource | null = null;
   readonly fsm: StateMachine<Game, StateName>;
   readonly debug: boolean;
   readonly bot: boolean;
@@ -363,6 +376,11 @@ export class Game {
   private readonly ghostDraw: GhostSample = createGhostSample();
   private readonly ghostAllowed: boolean;
   private showGhost: boolean;
+  /** v1.8 input tape of the current run; a debug tool mid-run (teleport, crash, gang…) taints it. */
+  private readonly tapeRec = new TapeRecorder();
+  private tapeTainted = false;
+  /** v1.8 photo mode: the weather of the shot (not saved), null = the normal weather. */
+  private photoWeather: Weather | null = null;
   private ghostHudTimer = 0;
   private readonly botCars: AutopilotTrafficCar[] = [];
 
@@ -373,7 +391,8 @@ export class Game {
   private prev: PrevPose = { x: 0, z: 0, heading: 0, s: 0, d: 0, lift: 0 };
   private readonly airView = { airborne: false, vy: 0 };
   private readonly trafficLift = (s: number, v: number) => this.sim.jumps.visualLift(s, v);
-  private pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
+  /** Draw pose of the car this frame (read by the replay / photo cameras). */
+  readonly pose: RenderPose = { x: 0, z: 0, heading: 0, y: 0, pitch: 0, bank: 0 };
   private lightState: CarLights = { brake: false, reverse: false, boost: false };
   private readonly scrapeInfo: ScrapeInfo = { on: false, nx: 0, nz: 0 };
   /** v1.1 bosozoku horn schedule (SPEC 7.2): index and sim time of the next horn. */
@@ -468,6 +487,7 @@ export class Game {
       next: () => press('Enter'),
       ghost: () => press('KeyG'),
       title: () => press('Escape'),
+      replay: () => press('KeyY'),
       capture: () => this.renderer.snapshot(),
     });
     this.titleScreen = new TitleScreen(ui, () => press('Enter'));
@@ -481,6 +501,7 @@ export class Game {
       garage: () => press('KeyC'),
       mode: (m) => this.setMode(m),
       weather: (w) => this.pickWeather(w),
+      replay: (i) => this.openPbReplay(i),
     });
     this.garage = new GarageScreen(ui, {
       preview: (id, locked) => this.carView.setSkin(getSkin(id), locked),
@@ -500,6 +521,9 @@ export class Game {
       autoAccel: this.save.getAutoAccel(TOUCH.AUTO_ACCEL_DEFAULT),
       onAutoAccelChange: (on) => this.save.setAutoAccel(on),
     });
+    this.hud.onWreckReplay = () => press('KeyY');
+    this.replay = new ReplayController(this, ui);
+    this.photo = new PhotoMode(this, ui);
     this.surface = (x, z) => this.surfaceY(x, z);
     this.dirFrame = {
       phase: 'menu',
@@ -543,7 +567,8 @@ export class Game {
       .add(PausedState)
       .add(FinishState)
       .add(ResultState)
-      .add(WreckedState);
+      .add(WreckedState)
+      .add(ReplayState);
     this.applySettings(this.save.getSettings());
     // leaving the tab pauses a run (SPEC 1.2); a room race goes on and may retire (SPEC 16.5)
     document.addEventListener('visibilitychange', () => {
@@ -739,6 +764,7 @@ export class Game {
         medal: rec.medal,
         plays: rec.plays,
         medals: c.medals,
+        replay: rec.bestMs !== null && (this.save.getReplay(c.id, c.version, this.mode) !== null || this.save.getGhost(c.id, c.version, this.mode) !== null),
       };
     });
   }
@@ -764,6 +790,7 @@ export class Game {
   /** Debug: traffic stop / player ↔ traffic contacts off / no damage / no course-out (SPEC 9.6). */
   setDebugFlags(f: DebugFlags): void {
     if (f.trafficFrozen || f.contactsOff || f.noDamage || f.noCourseOut) this.debugToolsUsed = true;
+    this.tapeTainted = true; // changed mid-run: the tape's flags no longer tell the whole run
     this.debugFlags.trafficFrozen = f.trafficFrozen;
     this.debugFlags.contactsOff = f.contactsOff;
     this.debugFlags.noDamage = f.noDamage;
@@ -779,6 +806,7 @@ export class Game {
     if (this.fsm.current !== 'playing') return;
     const sim = this.sim;
     if (!sim.crash('sedan', 1)) return;
+    this.tapeTainted = true;
     this.events.emit('crash', { cause: sim.crashCause, side: sim.crashSide });
     this.wreckRun();
   }
@@ -792,6 +820,7 @@ export class Game {
     const c = this.course;
     const outcome = run.outcome === 'courseOut' ? 'courseOut' : 'crash';
     this.save.recordRun(c.id, c.version, this.mode, { outcome });
+    this.keepLastReplay(outcome, run.elapsed * 1000);
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
     this.hud.setGhostProgress(null);
@@ -812,6 +841,7 @@ export class Game {
     const plan = this.sim.spawnBosozokuNow();
     if (!plan) return;
     this.debugToolsUsed = true;
+    this.tapeTainted = true;
     this.trafficView.setSim(this.sim.traffic);
     this.bosoHornN = 0;
     this.bosoHornNext = 0;
@@ -820,7 +850,9 @@ export class Game {
 
   /** Debug: move the car to s (clamped / wrapped to the course) and snap the camera (SPEC 9.6). */
   debugTeleport(s: number): void {
+    if (this.fsm.current === 'replay') return;
     this.debugToolsUsed = true;
+    this.tapeTainted = true;
     const sim = this.sim;
     sim.teleport(s);
     const c = sim.car;
@@ -876,7 +908,7 @@ export class Game {
   /** v1.7: the course environment × the weather on the renderer, the course scenery, rain, windshield, lights. */
   private applyWeather(): void {
     if (!this.course) return;
-    const { env, look } = composeWeather(this.course.scenery.env, this.weather);
+    const { env, look } = composeWeather(this.course.scenery.env, this.photoWeather ?? this.weather);
     this.renderer.setEnvironment(env);
     this.renderer.setWeatherLook(look);
     this.courseView?.setWeather(look);
@@ -884,6 +916,19 @@ export class Game {
     this.headlights.setWeather(look.headlightMul, look.headlightFarMul);
     this.carView.cockpit.windshield.setWeather(look);
     this.courseSelect.setWeather(this.weather);
+  }
+
+  /** The weather on screen (photo mode: the shot's). */
+  get currentWeather(): Weather {
+    return this.photoWeather ?? this.weather;
+  }
+
+  /** v1.8 photo mode: the weather of the shot (uniforms only, not saved); null = back to the normal one. */
+  setPhotoWeather(w: Weather | null): void {
+    const next = w === this.weather ? null : w;
+    if (next === this.photoWeather) return;
+    this.photoWeather = next;
+    this.applyWeather();
   }
 
   /** Current weather look (debug / tests). */
@@ -990,6 +1035,7 @@ export class Game {
     let st = this.fsm.current;
     if (st === 'paused') st = this.fsm.underneath ?? st;
     if (st === 'ready' || st === 'playing' || st === 'finish' || st === 'wrecked') return st;
+    if (st === 'replay') return 'playing';
     return 'menu';
   }
 
@@ -1059,6 +1105,8 @@ export class Game {
     this.runGhost = this.courseGhost();
     this.refreshTopGhost();
     this.ghostRec.clear();
+    this.tapeRec.clear();
+    this.tapeTainted = false;
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
     this.hud.setGhostProgress(null);
@@ -1123,13 +1171,55 @@ export class Game {
   beginGhostRecording(): void {
     this.ghostRec.clear();
     this.ghostRec.step(this.captureGhost());
+    // v1.8 input tape (solo runs): everything the re-simulation needs from the grid
+    this.tapeRec.clear();
+    if (this.mpRace) return;
+    const sim = this.sim;
+    const f = this.debugFlags;
+    this.tapeRec.begin({
+      courseId: this.course.id,
+      courseVersion: this.course.version,
+      mode: this.mode,
+      driver: this.bot ? 'bot' : 'human',
+      trafficSeed: sim.trafficSeed,
+      bosoMode: this.bosoMode,
+      bosoPattern: this.bosoPattern ?? null,
+      flags: { trafficFrozen: f.trafficFrozen, contactsOff: f.contactsOff, noDamage: f.noDamage, noCourseOut: f.noCourseOut, traffic: this.trafficOn },
+      skin: this.skinId,
+      ramp0: this.input.ramp,
+      carSteer0: sim.car.steer,
+    });
+  }
+
+  /** v1.8: the run that just ended, for ▶ リプレイ (tape unless tainted, positions always). */
+  private keepLastReplay(outcome: TapeOutcome, timeMs: number): void {
+    const c = this.course;
+    const tape = this.tapeRec.finish(outcome, timeMs, this.car.x, this.car.z);
+    this.ghostRec.finish(this.captureGhost());
+    if (this.mpRace) {
+      this.lastReplay = null;
+      return;
+    }
+    const record = this.ghostRec.toPlayer({ courseId: c.id, courseVersion: c.version });
+    this.lastReplay = {
+      origin: 'last',
+      course: c,
+      mode: this.mode,
+      tape: this.tapeTainted ? null : tape,
+      record,
+      timeMs: outcome === 'crash' || outcome === 'courseOut' ? null : Math.round(timeMs),
+      outcome,
+    };
   }
 
   /** One fixed step of the race with the given input (states call this). */
   stepRace(inp: DriveInput, timed: boolean): void {
     this.lastDrive = inp;
     this.sim.step(inp, FIXED_DT, timed);
-    if (timed) this.ghostRec.step(this.captureGhost());
+    if (timed) {
+      this.ghostRec.step(this.captureGhost());
+      this.tapeRec.push(this.bot ? 0 : this.input.intent);
+    }
     if (this.sim.wrongWayChanged) this.hud.setWrongWay(this.sim.run.wrongWay);
     this.emitStepEvents();
     this.mpRace?.afterStep();
@@ -1302,16 +1392,21 @@ export class Game {
     const medal = dnf ? null : medalFor(timeS, c.medals);
     const saved = this.save.recordRun(c.id, c.version, this.mode, dnf ? { outcome: 'dnf' } : { outcome: 'goal', timeMs: ms, splitsMs: splitsS.map(toMs), medal });
     const newRecord = saved.newRecord;
+    // v1.8: the run for ▶ リプレイ (finishes the ghost recording with the final pose, as a PB did before)
+    this.keepLastReplay(dnf ? 'dnf' : 'goal', dnf ? timeS * 1000 : ms);
     if (newRecord) {
       this.pbMs = ms;
       // the PB ghost (SPEC 5.5): saved now, raced from the next run on
-      this.ghostRec.finish(this.captureGhost());
       const meta = { courseId: c.id, courseVersion: c.version };
       const data = this.ghostRec.encode(meta);
       this.save.setGhost(c.id, this.mode, data);
       this.ghosts.set(`${this.mode}.${c.id}`, GhostPlayer.decode(data, meta));
+      // v1.8: and its input tape (a tainted / tuned run keeps only the ghost: position replay)
+      const tape = this.lastReplay?.tape ?? null;
+      this.save.setReplay(c.id, this.mode, tape && !this.tuningDirty ? encodeTape(tape) : null);
       this.checkSkinUnlocks(); // v1.5: a new PB may meet a skin condition
     }
+    this.resultScreen.setReplay(this.lastReplay !== null);
     this.lastRun = {
       courseIndex: this.courseIndex,
       mode: this.mode,
@@ -1511,9 +1606,13 @@ export class Game {
     const realDt = Math.max(0, Math.min((now - this.lastNow) / 1000, MAX_FRAME_DT));
     this.lastNow = now;
 
-    // a modal (name dialog / ranking, then the settings) takes the keys of this frame
+    // a modal (photo mode, name dialog / ranking, then the settings) takes the keys of this frame
     const overlay = this.overlays.find((o) => o.open);
-    if (overlay) {
+    const photo = this.photo.open;
+    if (photo) {
+      this.photo.handle(this.input, realDt);
+      this.input.clearPressed();
+    } else if (overlay) {
       overlay.handle(this.input);
       this.input.clearPressed();
     } else if (this.settingsMenu.open) {
@@ -1526,7 +1625,7 @@ export class Game {
     }
     const st = this.fsm.current;
     // R / G: solo runs only (a room race has no retry / ghost, SPEC 16.2)
-    if (st !== 'title' && st !== 'courseSelect' && st !== 'onlineMenu' && st !== 'lobby' && st !== 'mpResult' && !this.mpRace) {
+    if (st !== 'title' && st !== 'courseSelect' && st !== 'onlineMenu' && st !== 'lobby' && st !== 'mpResult' && st !== 'replay' && !this.mpRace) {
       if (this.input.wasPressed('KeyR')) this.retry();
       if (this.input.wasPressed('KeyG')) this.toggleGhost();
     }
@@ -1538,8 +1637,9 @@ export class Game {
     this.timeFx.update(realDt);
     // room race PLAYING (SPEC 16.5): as many fixed steps as the shared clock asks for, timeScale 1
     const mp = this.mpRace;
-    const mpClock = mp !== null && st === 'playing';
-    const simDt = mpClock ? realDt : realDt * this.timeFx.timeScale;
+    const mpClock = mp !== null && st === 'playing' && !this.photo.open;
+    // v1.8: a replay runs at its playback rate; photo mode stops the world
+    const simDt = this.photo.open ? 0 : mpClock ? realDt : realDt * (st === 'replay' ? this.replay.rate : this.timeFx.timeScale);
     let steps = 0;
     let alpha: number;
     if (mpClock) {
@@ -1567,6 +1667,7 @@ export class Game {
     this.hud.tick(realDt);
 
     this.computePose(alpha);
+    if (this.fsm.current === 'replay') this.replay.adjustPose(this.pose);
     const sim = this.sim;
     this.applyFall(simDt);
     this.airView.airborne = sim.air.airborne;
@@ -1583,7 +1684,7 @@ export class Game {
       realDt,
       aspect: this.renderer.camera.aspect,
       viewportH: this.renderer.gl.domElement.height,
-      damaged: modeHasDamage(this.mode) && sim.damage.hp < DAMAGE.HP_MAX,
+      damaged: modeHasDamage(sim.mode) && sim.damage.hp < DAMAGE.HP_MAX,
       airborne: sim.air.airborne,
       wet: this.renderer.look.rain,
     });
@@ -1638,6 +1739,15 @@ export class Game {
       f.roadPsi = aheadPoint.psi;
     }
     this.director.update(f);
+    // v1.8: the replay cameras (TV / CINEMA / HELI) and the photo orbit over the director's camera
+    if (this.fsm.current === 'replay') {
+      const shot = this.replay.shot(realDt, simDt);
+      if (shot) {
+        ReplayCamera.apply(this.renderer.camera, shot);
+        this.director.markExternal();
+      }
+    }
+    if (this.photo.open) this.photo.applyCamera(realDt);
     this.viewFade.update(realDt);
     if (this.director.cockpitShown) {
       const mt = sim.miniTurbo;
@@ -1701,7 +1811,7 @@ export class Game {
   private updateGhost(alpha: number, realDt: number): void {
     const g = this.runGhost;
     const sim = this.sim;
-    const racing = this.fsm.current === 'playing' || this.fsm.underneath === 'playing';
+    const racing = (this.fsm.current === 'playing' || this.fsm.underneath === 'playing') && !this.photo.open;
     const top = this.runTopGhost;
     if (top && this.topGhostOn && this.ghostAllowed && racing && !this.mpRace) {
       const s = top.player.sampleAt(lerp(sim.tPrev, sim.t, alpha), this.topDraw);
@@ -1741,7 +1851,7 @@ export class Game {
     a.scraping = sim.scraping;
     a.throttle = this.fsm.current === 'ready' ? this.input.drive.throttle : d.throttle;
     a.revving = this.fsm.current === 'ready';
-    a.timeScale = this.timeFx.timeScale;
+    a.timeScale = this.fsm.current === 'replay' ? Math.max(this.replay.rate, 0.25) : this.timeFx.timeScale;
     a.airborne = sim.air.airborne;
     a.airTime = sim.air.airborne ? sim.air.airTime : 0;
     const pin = sim.wallPin;
@@ -1876,8 +1986,95 @@ export class Game {
   private syncTouch(): void {
     const st = this.fsm.current;
     this.touchUi.setDriving(st === 'ready' || st === 'playing');
+    this.touchUi.setHidden(st === 'replay' || this.photo.open); // v1.8: replay / photo controls instead
     // READY too: the throttle is already up at GO, like a key held through the countdown (SPEC 3.8)
     this.input.autoAccel = (st === 'ready' || st === 'playing') && this.touchUi.autoAccelActive;
+  }
+
+  // ---------------------------------------------------------------- v1.8 replay / photo mode
+
+  /** ▶ リプレイ of the run that just ended (RESULT / WRECKED). */
+  openLastReplay(): boolean {
+    const src = this.lastReplay;
+    return src !== null && src.course.id === this.course.id && this.replay.open(src);
+  }
+
+  /** ▶ PB of course `index` in the current mode: its tape if saved (else positions only). */
+  openPbReplay(index: number): boolean {
+    const c = COURSES[index];
+    if (!c || !this.replay.canOpen()) return false;
+    const best = this.save.getBest(c.id, c.version, this.mode).bestMs;
+    if (best === null) return false;
+    const meta = { courseId: c.id, courseVersion: c.version };
+    const g = this.save.getGhost(c.id, c.version, this.mode);
+    const t = this.save.getReplay(c.id, c.version, this.mode);
+    const record = g ? GhostPlayer.decode(g, meta) : null;
+    const tape = t ? decodeTape(t, { ...meta, mode: this.mode }) : null;
+    return this.replay.open({ origin: 'pb', course: c, mode: this.mode, tape, record, timeMs: best, outcome: 'goal' });
+  }
+
+  /** 👑 1位の走り (ranking panel): the #1's positions (HDAZ), no traffic. */
+  openTopReplay(index: number, mode: GameMode, top: { name: string; timeMs: number; player: GhostPlayer }): boolean {
+    const c = COURSES[index];
+    if (!c) return false;
+    return this.replay.open({ origin: 'top', course: c, mode, tape: null, record: top.player, timeMs: top.timeMs, outcome: 'goal', name: top.name });
+  }
+
+  /** 📷 / X: photo mode over a replay or a paused solo run. */
+  openPhoto(): void {
+    if (this.photo.open || this.mpRace) return;
+    const st = this.fsm.current;
+    if (st === 'replay') {
+      this.replay.bar.setSuspended(true);
+      this.photo.enter(this.replay.subject);
+    } else if (st === 'paused') {
+      this.pauseMenu.hide();
+      this.photo.enter({ origin: 'pause', timeMs: null });
+    }
+  }
+
+  /** Photo mode closed: the screen it came from comes back. */
+  photoClosed(): void {
+    const st = this.fsm.current;
+    if (st === 'replay') this.replay.bar.setSuspended(false);
+    else if (st === 'paused') this.pauseMenu.show();
+  }
+
+  /** The replay's sim (or the own one back): the game draws and hears it from now on. */
+  replaySwap(sim: RaceSim): void {
+    this.sim = sim;
+    this.trafficView.setSim(sim.traffic);
+    this.lastDrive = null;
+  }
+
+  /** A cut in the replayed run (start, seek, mode switch, the end): no interpolation, camera / FX afresh. */
+  replayJump(): void {
+    this.savePrev();
+    this.computePose(0);
+    if (this.fsm.current === 'replay') this.replay.adjustPose(this.pose);
+    this.events.emit('retry', {});
+    this.director.snap(this.pose, this.surface, this.courseView?.groundAt ?? null);
+    this.viewFade.stop();
+    this.carView.reset(0);
+    this.carView.sync(this.pose, this.car, this.lights(), 0);
+    this.clock.reset();
+  }
+
+  /** A live replay step: its events, like a run's. */
+  replayStepped(drive: DriveInput): void {
+    this.lastDrive = drive;
+    this.emitStepEvents();
+  }
+
+  /** Pose playback wrote a new state: no interpolation from the last one. */
+  replayPosed(drive: DriveInput): void {
+    this.lastDrive = drive;
+    this.savePrev();
+  }
+
+  /** The #1's run shows the default skin (null: the equipped one back). */
+  replaySkin(id: SkinId | null): void {
+    this.carView.setSkin(getSkin(id ?? this.skinId));
   }
 
   private updateHud(): void {

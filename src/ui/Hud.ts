@@ -82,6 +82,9 @@ export class Hud {
   private styles = new WeakMap<HTMLElement, Record<string, string>>();
   private mtLevel = 0;
 
+  /** WRECKED banner's ▶ リプレイ button (Game wires it). */
+  onWreckReplay: (() => void) | null = null;
+
   constructor(ui: HTMLElement) {
     this.root = el(ui, 'hud');
     this.vignette = el(this.root, 'hud-vignette hidden');
@@ -154,6 +157,24 @@ export class Hud {
     if (c[prop] === v) return; // read-back of e.style is normalised by the browser, so cache instead
     c[prop] = v;
     e.style[prop] = v;
+  }
+
+  /** Photo mode: everything but the debug text steps aside (docs/SPEC_REPLAY_AND_PHOTO.md 3). */
+  setPhoto(on: boolean): void {
+    this.root.classList.toggle('hud-photo', on);
+  }
+
+  /**
+   * Replay (docs/SPEC_REPLAY_AND_PHOTO.md 2): the race HUD reads the replayed run; the countdown / finish /
+   * wreck banners and the note stay out and the MT gauge moves up over the replay bar.
+   */
+  setReplaying(on: boolean): void {
+    this.root.classList.toggle('hud-replay', on);
+  }
+
+  /** Race HUD shown (not hidden by setVisible). */
+  get visible(): boolean {
+    return !this.root.classList.contains('hud-off');
   }
 
   /** Race HUD on / off (TITLE / COURSE_SELECT hide it; the debug text stays). */
@@ -432,12 +453,16 @@ export class Hud {
   }
 
   /** WRECKED banner (SPEC 9.2): CRASH! (red) / COURSE OUT! (orange) + the retry hint. null hides it. */
-  showWrecked(kind: 'crash' | 'courseOut' | 'retired' | null, hint = '[R] / タップでリトライ'): void {
+  showWrecked(kind: 'crash' | 'courseOut' | 'retired' | null, hint = '[R] / タップでリトライ', replay = false): void {
     this.wreck.classList.toggle('hidden', kind === null);
     if (kind === null) return;
     const title = kind === 'crash' ? 'CRASH!' : kind === 'courseOut' ? 'COURSE OUT!' : 'RETIRED';
     this.wreck.className = `hud-wreck ${kind}`;
     this.wreck.innerHTML = `<div class="hud-wreck-title">${title}</div><div class="hud-wreck-hint">${hint}</div>`;
+    if (replay) {
+      const b = el(this.wreck, 'hud-wreck-replay no-wreck-tap', '▶ リプレイ [Y]');
+      b.addEventListener('click', () => this.onWreckReplay?.());
+    }
   }
 
   /** Small note under the timer (room race: 観戦中 / 棄権の確認), null to hide. */

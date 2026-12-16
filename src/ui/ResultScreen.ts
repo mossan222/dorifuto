@@ -42,6 +42,8 @@ export interface ResultActions {
   next(): void;
   ghost(): void;
   title(): void;
+  /** v1.8 ▶ リプレイ [Y]. */
+  replay?(): void;
   /** Copy of the current 3D frame for the share image (null = none). */
   capture?(): HTMLCanvasElement | null;
 }
@@ -117,6 +119,7 @@ export class ResultScreen {
   private rankBtn: HTMLDivElement;
   private onRanking: (() => void) | null = null;
   private onRegister: (() => void) | null = null;
+  private replayBtn: HTMLDivElement;
 
   constructor(ui: HTMLElement, actions: ResultActions) {
     this.root = document.createElement('div');
@@ -144,8 +147,19 @@ export class ResultScreen {
     actionButton(bar, 'ゴースト <small>[G]</small>', actions.ghost);
     actionButton(bar, 'タイトル <small>[Esc]</small>', actions.title);
     this.rankBtn = actionButton(bar, '🏆 ランキング <small>[L]</small>', () => this.onRanking?.(), 'result-btn hidden');
+    this.replayBtn = actionButton(bar, '▶ リプレイ <small>[Y]</small>', () => actions.replay?.(), 'result-btn result-replay hidden');
     this.root.appendChild(bar);
     ui.appendChild(this.root);
+  }
+
+  /** v1.8: the ▶ リプレイ button (the run can be replayed). */
+  setReplay(on: boolean): void {
+    this.replayBtn.classList.toggle('hidden', !on);
+  }
+
+  /** v1.8: a replay over RESULT hides the panel without forgetting it (no show() again on the way back). */
+  setSuspended(on: boolean): void {
+    this.root.classList.toggle('result-suspended', on);
   }
 
   /** The [L] ランキング button (online on) or none (null). */

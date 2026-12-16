@@ -84,6 +84,26 @@ function drawRow(
   });
 }
 
+/**
+ * The `HIGHWAY` + `DRIFT ATTACK` logo (title screen style), top-left at (x, y): small / big line sizes (px).
+ * Shared with the photo watermark (v1.8). Leaves ctx.textAlign 'left' and the glow shadow set.
+ */
+export function drawLogo(ctx: CanvasRenderingContext2D, x: number, y: number, small: number, big: number): void {
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  ctx.shadowBlur = Math.max(2, small * 0.25);
+  ctx.shadowOffsetY = Math.max(1, small / 12);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = COLOR.text;
+  ctx.font = font(small, 900, SANS, true);
+  ctx.fillText('HIGHWAY', x, y + small);
+  ctx.fillStyle = COLOR.boost;
+  ctx.shadowColor = 'rgba(51, 230, 255, 0.55)';
+  ctx.shadowBlur = Math.max(4, big * 0.4);
+  ctx.shadowOffsetY = 0;
+  ctx.font = font(big, 900, SANS, true);
+  ctx.fillText('DRIFT ATTACK', x, y + small + big * 0.95);
+}
+
 /** Draws the share image on a W×H canvas context. `bg`: the 3D frame (null = plain dark background). */
 export function drawShareImage(
   ctx: CanvasRenderingContext2D,
@@ -108,19 +128,7 @@ export function drawShareImage(
   ctx.textBaseline = 'alphabetic';
 
   // logo (title screen style)
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
-  ctx.shadowBlur = 6;
-  ctx.shadowOffsetY = 2;
-  ctx.textAlign = 'left';
-  ctx.fillStyle = COLOR.text;
-  ctx.font = font(I.LOGO.SMALL, 900, SANS, true);
-  ctx.fillText('HIGHWAY', I.LOGO.X, I.LOGO.Y + I.LOGO.SMALL);
-  ctx.fillStyle = COLOR.boost;
-  ctx.shadowColor = 'rgba(51, 230, 255, 0.55)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 0;
-  ctx.font = font(I.LOGO.BIG, 900, SANS, true);
-  ctx.fillText('DRIFT ATTACK', I.LOGO.X, I.LOGO.Y + I.LOGO.SMALL + I.LOGO.BIG * 0.95);
+  drawLogo(ctx, I.LOGO.X, I.LOGO.Y, I.LOGO.SMALL, I.LOGO.BIG);
 
   // date / player (top right)
   ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
