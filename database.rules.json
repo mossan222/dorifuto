@@ -56,6 +56,12 @@
               "mp": {
                 ".validate": "newData.isBoolean()"
               },
+              "rp": {
+                ".validate": "newData.isNumber() && newData.val() === newData.parent().child('timeMs').val()"
+              },
+              "sk": {
+                ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,16}$/)"
+              },
               "$other": {
                 ".validate": false
               }
@@ -86,6 +92,38 @@
             },
             "$other": {
               ".validate": false
+            }
+          }
+        }
+      },
+      "runs": {
+        "$board": {
+          "$mode": {
+            "$uid": {
+              ".read": true,
+              ".write": "auth != null && auth.uid === $uid && ($mode === 'timeattack' || $mode === 'survival') && root.child('v1/config/boards/' + $board + '/enabled').val() === true && (!newData.exists() || (newData.child('timeMs').val() === newData.parent().parent().parent().parent().child('lb/' + $board + '/' + $mode + '/' + $uid + '/timeMs').val() && (!data.exists() || newData.child('timeMs').val() < data.child('timeMs').val() || now - data.child('at').val() >= 60000)))",
+              ".validate": "newData.hasChildren(['timeMs', 'at', 'fmt', 'data'])",
+              "timeMs": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "fmt": {
+                ".validate": "newData.val() === 'HDAZ1'"
+              },
+              "data": {
+                ".validate": "newData.isString() && newData.val().length >= 16 && newData.val().length <= 32000"
+              },
+              "skin": {
+                ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,16}$/)"
+              },
+              "tape": {
+                ".validate": "newData.isString() && newData.val().length >= 16 && newData.val().length <= 16000"
+              },
+              "$other": {
+                ".validate": false
+              }
             }
           }
         }

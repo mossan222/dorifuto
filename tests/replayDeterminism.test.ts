@@ -89,7 +89,7 @@ describe('replay: re-simulation of the input tape', () => {
   }
 
   it('DNF (time limit) replays as a DNF', () => {
-    const run = driveRun(getCourseById('moonridge')!, { maxTime: 15 });
+    const run = driveRun(getCourseById('moonridge')!, { maxTime: 15, rng: 3 }); // rng 3: no course-out within 15 s (v1.9 rail breach)
     expect(run.tape.outcome).toBe('dnf');
     const s = playTape(source(run));
     expect(s.fellBack).toBe(false);

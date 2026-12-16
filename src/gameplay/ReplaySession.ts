@@ -10,6 +10,7 @@
 import { AP_CRUISE_FINISH } from '../config/autopilot';
 import { GHOST } from '../config/ghost';
 import { REPLAY } from '../config/replay';
+import type { SkinId } from '../config/skins';
 import { FIXED_DT } from '../config/tuning';
 import type { CourseDef } from '../courses/CourseTypes';
 import type { DriveInput } from '../physics/CarPhysics';
@@ -22,7 +23,8 @@ import { createKinSample, GhostKinematics, type KinSample } from './GhostKinemat
 import { RaceSim } from './RaceSim';
 import type { ReplayTape, TapeOutcome } from './ReplayTape';
 
-export type ReplayOrigin = 'last' | 'pb' | 'top';
+/** v1.9 'rank': a ranking row's run (docs/SPEC_RANKING_REPLAYS.md). */
+export type ReplayOrigin = 'last' | 'pb' | 'top' | 'rank';
 export type ReplayPlayMode = 'live' | 'pose';
 
 export interface ReplaySource {
@@ -36,9 +38,16 @@ export interface ReplaySource {
   /** Shown time of the run (ms; null = none, e.g. a crash). */
   timeMs: number | null;
   outcome: TapeOutcome;
-  /** The online #1's name (origin 'top'). */
+  /** The online #1's name (origin 'top') / the ranking row's player (origin 'rank'). */
   name?: string;
+  /** v1.9: the ranking row's rank (origin 'rank'). */
+  rank?: number;
+  /** v1.9: the skin the car is drawn with (origin 'top' / 'rank'; absent: default). */
+  skin?: SkinId;
 }
+
+/** Origins that show another player's car (their skin, not the equipped one). */
+export const isOnlineOrigin = (o: ReplayOrigin): boolean => o === 'top' || o === 'rank';
 
 export interface ReplaySessionOptions {
   /** ms clock for the catch-up budget (performance.now). */

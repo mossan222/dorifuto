@@ -44,6 +44,11 @@ export interface DriveOptions {
   brakeFrom?: number;
   rng?: number;
   bot?: boolean;
+  /**
+   * lil-gui「コースアウト無効」for the run (recorded in the tape): the random drift bursts slam the rail often
+   * enough to break it since v1.9 — runs that test the replay itself rather than course-outs use this.
+   */
+  noCourseOut?: boolean;
 }
 
 /** One run from the grid. */
@@ -54,6 +59,7 @@ export function driveRun(full: CourseDef, o: DriveOptions = {}): DrivenRun {
   if (o.sim) sim.setTrafficPlan(seed, o.bosozoku ?? 'off');
   sim.mode = o.mode ?? 'survival';
   sim.reset();
+  sim.courseOut.disabled = o.noCourseOut ?? false;
   const ramp: DriveRamp = createDriveRamp();
   // READY: the analog values ramp toward the held keys, the car's steer follows (nothing moves)
   const pre = intentOf(true, false, false, true, false);
@@ -70,7 +76,7 @@ export function driveRun(full: CourseDef, o: DriveOptions = {}): DrivenRun {
     trafficSeed: sim.trafficSeed,
     bosoMode: o.bosozoku ?? 'off',
     bosoPattern: null,
-    flags: { trafficFrozen: false, contactsOff: false, noDamage: false, noCourseOut: false, traffic: o.traffic ?? true },
+    flags: { trafficFrozen: false, contactsOff: false, noDamage: false, noCourseOut: o.noCourseOut ?? false, traffic: o.traffic ?? true },
     skin: 'default',
     ramp0: ramp,
     carSteer0: sim.car.steer,

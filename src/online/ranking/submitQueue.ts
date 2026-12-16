@@ -19,6 +19,10 @@ export interface LbEntry {
   appVersion: string;
   input?: 'kb' | 'touch' | 'pad';
   mp?: boolean;
+  /** v1.9: timeMs of the run stored at /v1/runs (= timeMs: this record has a replay). */
+  rp?: number;
+  /** v1.9: skin id of the run. */
+  sk?: string;
 }
 
 export type FlushOutcome =
@@ -98,6 +102,7 @@ export class SubmitQueue {
         appVersion: clipVersion(e.appVersion),
         input: e.input,
         mp: e.mp,
+        ...(e.skin ? { sk: e.skin } : {}),
       };
       const r = await this.online.run((b) => b.set(lbPath(board, mode, this.online.uid ?? ''), entry));
       if (r.ok) {

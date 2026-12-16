@@ -54,6 +54,8 @@ export interface MemoryBackendOptions {
   rand?: () => number;
   now?: () => number;
   rules?: MemoryRule;
+  /** Read rules (path → allowed); absent = every read allowed. get / queryOrdered / subscribe check it. */
+  readRules?: (path: string) => boolean;
 }
 
 const isTs = (v: Json): boolean =>
@@ -231,10 +233,15 @@ export class MemoryBackend implements Backend {
     }
   }
 
+  private readable(path: string): boolean {
+    return this.opts.readRules ? this.opts.readRules(path) : true;
+  }
+
   async get<T>(path: string): Promise<Result<T | null>> {
     this.count('get');
     await this.delay();
     if (!this.live) return fail('offline');
+    if (!this.readable(path)) return fail('denied');
     return ok(clone(readAt(this.db.root, splitPath(path))) as T | null);
   }
 
@@ -305,6 +312,7 @@ export class MemoryBackend implements Backend {
     this.count('queryOrdered');
     await this.delay();
     if (!this.live) return fail('offline');
+    if (!this.readable(path)) return fail('denied');
     const node = readAt(this.db.root, splitPath(path));
     if (typeof node !== 'object' || node === null) return ok([]);
     const key = (v: Json): number => {
@@ -320,6 +328,7 @@ export class MemoryBackend implements Backend {
   }
 
   subscribe<T>(path: string, cb: (v: T | null) => void): () => void {
+    if (!this.readable(path)) return () => {}; // like a cancelled listener: nothing arrives
     const v = readAt(this.db.root, splitPath(path));
     const s = { path, cb: cb as (v: Json) => void, last: JSON.stringify(v ?? null) };
     this.subs.add(s);
@@ -398,15 +407,70 @@ function ghostRule(p: string[], newValue: Json, oldValue: Json, uid: string, now
   return typeof e.data === 'string' && e.data.length >= 16 && e.data.length <= 32000;
 }
 
+const SKIN_RE = /^[a-z0-9]{1,16}$/;
+const RUN_KEYS = ['timeMs', 'at', 'fmt', 'data', 'skin', 'tape'];
+
+const lbNode = (root: Tree, board: string, mode: string, uid: string): Tree | null => {
+  const v = readAt(root, ['v1', 'lb', board, mode, uid]);
+  return isObj(v) ? v : null;
+};
+
 /**
- * database.rules.json (SPEC 15.8) for /v1/config, /v1/players, /v1/lb and /v1/ghosts (v1.4), as a
- * MemoryRule. Other paths (rooms, 16 章) are allowed.
+ * /v1/runs/$board/$mode/$uid (v1.9, docs/SPEC_RANKING_REPLAYS.md 2.3): own uid only; delete always; a write
+ * must carry the own lb timeMs (after the whole write) and be faster than the stored one or RESEND_MIN
+ * after it. A write below the node is checked as the node after the write.
  */
-export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root }) => {
+function runRule(p: string[], uid: string, now: number, root: Tree, newRoot: Tree): boolean {
+  if (p.length < 5) return false;
+  const [, , board, mode, id] = p;
+  if (id !== uid || (mode !== 'timeattack' && mode !== 'survival')) return false;
+  if (!boardEnabled(root, board)) return false;
+  const nv = readAt(newRoot, p.slice(0, 5));
+  if (nv === null) return true;
+  if (!isObj(nv)) return false;
+  const lb = lbNode(newRoot, board, mode, uid);
+  if (!lb || lb.timeMs !== nv.timeMs) return false;
+  const old = readAt(root, p.slice(0, 5));
+  if (isObj(old) && !((nv.timeMs as number) < (old.timeMs as number) || now - (old.at as number) >= 60_000)) return false;
+  if (!Object.keys(nv).every((k) => RUN_KEYS.includes(k))) return false;
+  if (!['timeMs', 'at', 'fmt', 'data'].every((k) => k in nv)) return false;
+  const t = nv.timeMs;
+  if (typeof t !== 'number' || t % 1 !== 0 || nv.at !== now || nv.fmt !== 'HDAZ1') return false;
+  if (typeof nv.data !== 'string' || nv.data.length < 16 || nv.data.length > 32000) return false;
+  if (nv.skin !== undefined && !(typeof nv.skin === 'string' && SKIN_RE.test(nv.skin))) return false;
+  if (nv.tape !== undefined && !(typeof nv.tape === 'string' && nv.tape.length >= 16 && nv.tape.length <= 16000)) return false;
+  return true;
+}
+
+function boardEnabled(root: Tree, board: string): boolean {
+  const b = readAt(root, ['v1', 'config', 'boards', board]);
+  return isObj(b) && b.enabled === true;
+}
+
+/**
+ * Reads of database.rules.json (v1.9): /v1/runs only one entry at a time (`.read` on $uid only, never a
+ * whole board or mode). Other paths are not checked here (allowed).
+ */
+export const LB_READ_RULES = (path: string): boolean => {
+  const p = splitPath(path);
+  if (p[0] === 'v1' && p[1] === 'runs') return p.length >= 5;
+  return p.length > 0 && !(p.length === 1 && p[0] === 'v1');
+};
+
+/**
+ * database.rules.json (SPEC 15.8) for /v1/config, /v1/players, /v1/lb, /v1/ghosts (v1.4) and /v1/runs
+ * (v1.9), as a MemoryRule. Other paths (rooms, 16 章) are allowed.
+ */
+export const LB_RULES: MemoryRule = ({ path, newValue: nv, oldValue: ov, uid, now, root, newRoot }) => {
   const p = splitPath(path);
   if (p[0] !== 'v1') return false;
   if (p[1] === 'config') return false;
-  if (p[1] === 'ghosts') return ghostRule(p, newValue, oldValue, uid, now, root);
+  if (p[1] === 'ghosts') return ghostRule(p, nv, ov, uid, now, root);
+  if (p[1] === 'runs') return runRule(p, uid, now, root, newRoot);
+  // a write below an lb entry (multi-path update of rp / sk): checked as the whole entry after the write
+  const deep = p[1] === 'lb' && p.length > 5;
+  const newValue = deep ? readAt(newRoot, p.slice(0, 5)) : nv;
+  const oldValue = deep ? readAt(root, p.slice(0, 5)) : ov;
   if (p[1] === 'players') {
     if (p.length !== 3 || p[2] !== uid) return false;
     if (newValue === null) return true;
@@ -414,7 +478,7 @@ export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root 
     return Object.keys(newValue).every((k) => k === 'name' || k === 'updatedAt') && nameOk(newValue.name) && newValue.updatedAt === now;
   }
   if (p[1] === 'lb') {
-    if (p.length !== 5) return false;
+    if (p.length < 5) return false;
     const [, , board, mode, id] = p;
     if (id !== uid || !isObj(newValue)) return false;
     const cfg = (root.v1 as Tree | undefined)?.config as Tree | undefined;
@@ -422,7 +486,7 @@ export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root 
     if (!b || b.enabled !== true) return false;
     if (mode !== 'timeattack' && mode !== 'survival') return false;
     const e = newValue;
-    const allowed = ['name', 'timeMs', 'splitsMs', 'at', 'appVersion', 'input', 'mp'];
+    const allowed = ['name', 'timeMs', 'splitsMs', 'at', 'appVersion', 'input', 'mp', 'rp', 'sk'];
     if (!Object.keys(e).every((k) => allowed.includes(k))) return false;
     if (!('name' in e && 'timeMs' in e && 'at' in e && 'appVersion' in e)) return false;
     if (!nameOk(e.name)) return false;
@@ -437,6 +501,8 @@ export const LB_RULES: MemoryRule = ({ path, newValue, oldValue, uid, now, root 
     if (typeof e.appVersion !== 'string' || e.appVersion.length > 24) return false;
     if (e.input !== undefined && e.input !== 'kb' && e.input !== 'touch' && e.input !== 'pad') return false;
     if (e.mp !== undefined && typeof e.mp !== 'boolean') return false;
+    if (e.rp !== undefined && e.rp !== t) return false;
+    if (e.sk !== undefined && !(typeof e.sk === 'string' && SKIN_RE.test(e.sk))) return false;
     if (!old) return true;
     const ot = old.timeMs as number;
     if (t < ot && now - (old.at as number) >= 15_000) return true;

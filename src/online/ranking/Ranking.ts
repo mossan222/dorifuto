@@ -6,6 +6,7 @@
 //   - RankingService: RESULT → eligibility → validation → queue → flush → own rank, as a view for the
 //     RESULT ONLINE line; start-up sync of the own records; flush whenever the service comes online
 import { RANK } from '../../config/online';
+import { isSkinId, type SkinId } from '../../config/skins';
 import type { CourseDef } from '../../courses/CourseTypes';
 import type { GameMode } from '../../gameplay/GameMode';
 import type { RunOutcome } from '../../save/SaveStore';
@@ -24,7 +25,15 @@ export interface RankRow {
   at: number;
   rank: number;
   me: boolean;
+  /** v1.9: a replay of this record is stored (lb `rp` === timeMs; old records: false). */
+  hasRun: boolean;
+  /** v1.9: the record's skin (lb `sk`; null = old record / unknown id). */
+  skin: SkinId | null;
 }
+
+/** v1.9: the lb entry's run flag matches its time (a newer record without its run yet: false). */
+export const entryHasRun = (e: Partial<LbEntry> | null | undefined): boolean =>
+  !!e && typeof e.timeMs === 'number' && e.rp === e.timeMs;
 
 /** Same-player key for display dedupe: trimmed, case-insensitive name (no / blank name → per uid). */
 export function nameKey(name: unknown, uid: string): string {
@@ -48,6 +57,8 @@ export function rankRows(entries: ReadonlyArray<[string, Partial<LbEntry>]>, myU
       rank: 0,
       me: uid === myUid,
       key: nameKey(e.name, uid),
+      hasRun: entryHasRun(e),
+      skin: isSkinId(e.sk) ? e.sk : null,
     }))
     .sort((a, b) => a.timeMs - b.timeMs || a.at - b.at);
   const best = new Map<string, (typeof sorted)[number]>();
@@ -56,7 +67,16 @@ export function rankRows(entries: ReadonlyArray<[string, Partial<LbEntry>]>, myU
     if (!kept) best.set(r.key, r);
     else if (r.me) kept.me = true; // own uid hidden behind a faster same-name record
   }
-  const rows: RankRow[] = [...best.values()].map((r) => ({ uid: r.uid, name: r.name, timeMs: r.timeMs, at: r.at, rank: 0, me: r.me }));
+  const rows: RankRow[] = [...best.values()].map((r) => ({
+    uid: r.uid,
+    name: r.name,
+    timeMs: r.timeMs,
+    at: r.at,
+    rank: 0,
+    me: r.me,
+    hasRun: r.hasRun,
+    skin: r.skin,
+  }));
   if (myName !== null && !rows.some((r) => r.me)) {
     const k = nameKey(myName, '');
     const same = rows.find((r) => nameKey(r.name, r.uid) === k);
@@ -78,6 +98,8 @@ export interface BoardView {
   /** Own rank label (null = no own record). */
   myRank: string | null;
   myBestMs: number | null;
+  /** v1.9: the own lb entry (this uid) has a stored run (for the clean-up when out of the top). */
+  myHasRun: boolean;
   /** When the list was read (ms, local clock). */
   fetchedAt: number;
 }
@@ -120,12 +142,15 @@ export class RankingClient {
     const mine = rows.find((r) => r.me) ?? null;
     let myRank: string | null = mine ? String(mine.rank) : null;
     let myBestMs: number | null = mine ? mine.timeMs : null;
+    const ownTop = uid ? top.value.find(([u]) => u === uid) : undefined;
+    let myHasRun = ownTop ? entryHasRun(ownTop[1]) : false;
     if (!mine) {
       const known = this.store.get().onlineBest[board]?.[mode];
       if (known !== undefined && uid) {
         // the own record (may be newer than the cache of onlineBest)
         const own = await this.online.run((b) => b.get<Partial<LbEntry>>(lbPath(board, mode, uid)));
         const t = own.ok && own.value && typeof own.value.timeMs === 'number' ? own.value.timeMs : own.ok ? null : known;
+        if (own.ok) myHasRun = entryHasRun(own.value);
         if (t !== null) {
           myBestMs = t;
           const faster = await this.online.run((b) =>
@@ -140,7 +165,7 @@ export class RankingClient {
         }
       }
     }
-    const view: BoardView = { rows, myRank, myBestMs, fetchedAt: this.now() };
+    const view: BoardView = { rows, myRank, myBestMs, myHasRun, fetchedAt: this.now() };
     this.cache.set(k, view);
     this.stale.delete(k);
     return { ok: true, view };
@@ -166,6 +191,8 @@ export interface FinishedRun {
   input: InputKind;
   /** A room race goal (SPEC 16.9: ranked like a solo run, flagged mp). */
   mp?: boolean;
+  /** v1.9: the skin it was driven with (lb `sk`). */
+  skin?: SkinId;
 }
 
 export class RankingService {
@@ -237,6 +264,7 @@ export class RankingService {
         appVersion: this.appVersion,
         input: run.input,
         mp: run.mp ?? false,
+        ...(run.skin ? { skin: run.skin } : {}),
       });
       if (!this.store.get().name) {
         show({ kind: 'noName' });

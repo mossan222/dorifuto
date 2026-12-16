@@ -1,6 +1,7 @@
 # SPEC: ランキングからの個別リプレイ再生（全プレイヤーの走り観戦）
 
-> 状態: **仕様案（未実装）**。7 章の決定事項 Q1〜Q5 の回答後に実装する。
+> 状態: **確定・実装済み（v1.9）**。7 章の決定事項は **Q1〜Q5 すべて A で確定**。
+> 実装: `src/online/ranking/runReplays.ts`（保存・取得・キャッシュ・削除）、`src/ui/RankingPanel.ts` / `src/ui/rankingRows.ts`（▶ 列・スキンチップ）、`src/core/ReplayController.ts` / `src/core/ReplayReturn.ts`（戻り先）。テスト: `tests/runReplays.test.ts` / `tests/rankingReplayUi.test.ts`。
 > 関連: docs/SPEC.md 15.5–15.8（ランキング・ルール）、15.11（1 位ゴースト）、docs/SPEC_REPLAY_AND_PHOTO.md 2（リプレイ）・3（フォトモード）。
 
 ---
@@ -208,7 +209,7 @@ export class RunReplayService {
 ```ts
 export const RUNS = {
   KEEP_TOP_N: 50,          // この順位以内のときだけアップロード（= RANK_TOP_N、一覧に出る範囲）
-  DROP_MARGIN: 10,         // 自分の順位が KEEP_TOP_N + これを超えたら自分の走りを削除（GC）
+  DROP_MARGIN: 0,          // 自分の順位が KEEP_TOP_N + これを超えたら自分の走りを削除（GC）。確定: 圏外（51 位以下）で即削除
   MAX_CHARS: 32000,        // data 上限（rules と一致）
   TAPE_MAX_CHARS: 16000,   // 予約（rules と一致）
   FORMAT: 'HDAZ1',
@@ -399,7 +400,17 @@ grid-template-columns: 2.6em 12px 1fr 5.4em 44px   （date 列を非表示）
 
 ---
 
-## 7. 実装前に確認したい決定事項
+## 7. 決定事項（**Q1〜Q5 すべて A で確定**）
+
+| 項目 | 確定 |
+|---|---|
+| Q1 保存形式 | **A**: HDAZ（位置）のみ。`tape` はルールに予約のみ |
+| Q2 保存範囲 | **A**: 上位 50 位以内のみアップロード、圏外（51 位以下、`DROP_MARGIN = 0`）で本人端末から削除、ローカルの既存 PB は自動バックフィル |
+| Q3 ボタン配置 | **A**: 行右端の ▶ 専用列（44 px）、`rp` のない古い記録はグレー `·`（押しても無反応） |
+| Q4 戻り先 | **A**: `resume` 後、同じコース・モード・スクロール位置でランキングを再表示 |
+| Q5 スキン | **A**: lb に `sk`・runs に `skin`。一覧に色チップ、リプレイはそのスキン。表示名・順位・タイム・透かしも対象プレイヤーに合わせる |
+
+以下は検討時の選択肢（記録用）。
 
 ### Q1. 保存形式
 - **A（推奨）**: `HDAZ`（位置）のみ。1 件 13〜26 KB、既存コード流用、物理変更に強い。ルールに `tape` を予約。

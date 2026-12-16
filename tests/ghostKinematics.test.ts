@@ -25,7 +25,7 @@ const p95 = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length * 
 /** Live re-simulation of the run as the truth; the kinematics sampled at the same times. */
 function compare(courseId: string, viaTop: boolean): Errors {
   const course = getCourseById(courseId)!;
-  const run = driveRun(course, { traffic: false, drift: 3, rng: 21 });
+  const run = driveRun(course, { traffic: false, drift: 3, rng: 21, noCourseOut: true });
   let rec: GhostPlayer = run.record;
   if (viaTop) rec = decodeTopGhost(encodeTopGhost(run.record)!, rec.meta)!;
   const kin = new GhostKinematics(rec);

@@ -52,6 +52,9 @@ export interface Tuning {
   WALL_SCRAPE_MIN_SPEED: number;
   WALL_BREACH_IMPACT: number;
   WALL_BREACH_MIN_SPEED: number;
+  /** While drifting (CarState.drifting): the lower inbound normal speed / speed that already break the rail. */
+  WALL_BREACH_DRIFT_IMPACT: number;
+  WALL_BREACH_DRIFT_MIN_SPEED: number;
   WALL_BREACH_ENABLED: boolean;
   CONTACT_SPEED: number;
   TRAFFIC_RESTITUTION: number;
@@ -116,8 +119,10 @@ export const TUNING: Tuning = {
   WALL_DRIFT_CANCEL_SEV: 0.5, // only with WALL_DRIFT_CANCEL_ENABLED
   WALL_DRIFT_CANCEL_ENABLED: false, // v1.5 (SPEC_DRIFT_AND_SKINS 2): walls drain the mini-turbo, the drift goes on
   WALL_SCRAPE_MIN_SPEED: 5, // m/s
-  WALL_BREACH_IMPACT: 30, // m/s inbound normal speed that breaks through the rail (v1.1, SPEC 11.3)
-  WALL_BREACH_MIN_SPEED: 48, // m/s: … only this fast (≈ 37° at 50 m/s, 30° at 60, 24° at 75)
+  WALL_BREACH_IMPACT: 14, // m/s inbound normal speed that breaks through the rail (v1.1, SPEC 11.3; v1.9: 30 → 14)
+  WALL_BREACH_MIN_SPEED: 28, // m/s: … only this fast (v1.9: 48 → 28; ≈ 30° at 28 m/s, 20° at 41, 16° at 50)
+  WALL_BREACH_DRIFT_IMPACT: 6, // m/s: v1.9 drifting into the rail breaks it from this inbound normal speed …
+  WALL_BREACH_DRIFT_MIN_SPEED: 22, // m/s: … at this speed or more (mid speed ≈ 80 km/h: 16° at 22 m/s, 10° at 35)
   WALL_BREACH_ENABLED: true, // lil-gui「コースアウト無効」turns it off
   CONTACT_SPEED: 1.5, // m/s: impacts faster than this count as a contact
   // traffic contact (SPEC 4.5)

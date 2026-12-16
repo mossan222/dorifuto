@@ -57,13 +57,18 @@ export function drawWatermark(ctx: CanvasRenderingContext2D, w: number, h: numbe
 }
 
 export interface WatermarkSubject {
-  /** What is on screen: a replay of the last run / the PB / the online #1, or a paused run. */
-  origin: 'last' | 'pb' | 'top' | 'pause';
+  /** What is on screen: a replay of the last run / the PB / the online #1 / a ranking row (v1.9), or a paused run. */
+  origin: 'last' | 'pb' | 'top' | 'rank' | 'pause';
   timeMs: number | null;
   outcome?: 'goal' | 'dnf' | 'crash' | 'courseOut';
-  /** The online #1's name. */
+  /** The online #1's / the ranking row's player name. */
   name?: string;
+  /** v1.9: the ranking row's rank (origin 'rank'). */
+  rank?: number;
 }
+
+/** v1.9: a ranking row other than the #1 (rank 1 reads like the 👑 #1). */
+const rankedRow = (w: Pick<WatermarkSubject, 'origin' | 'rank'>): boolean => w.origin === 'rank' && w.rank !== undefined && w.rank !== 1;
 
 /** Second line of the watermark: `BAYSIDE HIGHWAY  ·  1:02.345` (DNF / CRASH / COURSE OUT, 👑 name time). */
 export function watermarkInfo(courseName: string, w: WatermarkSubject): string {
@@ -73,6 +78,23 @@ export function watermarkInfo(courseName: string, w: WatermarkSubject): string {
   else if (w.outcome === 'crash') tail = 'CRASH';
   else if (w.outcome === 'courseOut') tail = 'COURSE OUT';
   else tail = w.timeMs === null ? null : fmtTime(w.timeMs / 1000);
-  if (w.origin === 'top') tail = `👑 ${w.name ?? ''} ${tail ?? ''}`.trim();
+  if (rankedRow(w)) tail = `#${w.rank} ${w.name ?? ''} ${tail ?? ''}`.trim();
+  else if (w.origin === 'top' || w.origin === 'rank') tail = `👑 ${w.name ?? ''} ${tail ?? ''}`.trim();
   return tail ? `${courseName}  ·  ${tail}` : courseName;
+}
+
+/**
+ * The REPLAY bar's note (docs/SPEC_REPLAY_AND_PHOTO.md 2.5, v1.9): 今の走り / PB 1:02.34 / 👑 1ST 名前 1:01.23 /
+ * 🏁 3位 名前 1:02.34 (a ranking row; rank 1 reads like the #1), + the position-record note in pose mode.
+ */
+export function replayNote(w: WatermarkSubject & { origin: Exclude<WatermarkSubject['origin'], 'pause'> }, pose: boolean): string {
+  const t = w.timeMs === null ? '' : ` ${w.outcome === 'dnf' ? 'DNF' : fmtTime(w.timeMs / 1000)}`;
+  let what: string;
+  if (w.origin === 'last') what = '今の走り';
+  else if (w.origin === 'pb') what = `PB${t}`;
+  else if (rankedRow(w)) what = `🏁 ${w.rank}位 ${w.name ?? ''}${t}`;
+  else what = `👑 1ST ${w.name ?? ''}${t}`;
+  if (w.origin === 'last' && w.outcome !== 'goal') what += w.outcome === 'dnf' ? ' DNF' : w.outcome === 'crash' ? ' CRASH' : ' COURSE OUT';
+  if (pose) what += '　位置記録モード（一般車なし）';
+  return what;
 }

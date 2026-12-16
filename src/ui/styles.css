@@ -1907,7 +1907,7 @@ body.touch-ui .hud-ghost {
 }
 .ranking-row {
   display: grid;
-  grid-template-columns: 4.2em 1fr 6em 3.6em;
+  grid-template-columns: 3.6em 14px minmax(0, 1fr) 6em 3.6em 44px; /* v1.9: skin chip + ▶ */
   align-items: center;
   gap: 8px;
   padding: 4px 10px;
@@ -3821,5 +3821,100 @@ body.touch-ui .select-help {
 @media (max-width: 640px) {
   .photo-hint {
     display: none;
+  }
+}
+
+/* ==== v1.9 ranking replays (docs/SPEC_RANKING_REPLAYS.md 4.1): skin chip + ▶ column ==== */
+.ranking-row {
+  min-height: 36px;
+}
+.ranking-row .sk {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+.ranking-row .sk.none {
+  box-shadow: none;
+}
+.ranking-row.focus {
+  outline: 2px solid rgba(51, 230, 255, 0.9);
+  outline-offset: -2px;
+}
+.rp-btn {
+  justify-self: end;
+  width: 44px;
+  height: 32px;
+  margin-left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 800;
+  touch-action: manipulation;
+  user-select: none;
+}
+.rp-play {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(51, 230, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(51, 230, 255, 0.6);
+}
+.rp-play:hover {
+  background: rgba(51, 230, 255, 0.4);
+}
+.rp-off {
+  opacity: 0.25;
+  cursor: default;
+}
+.rp-busy {
+  background: rgba(51, 230, 255, 0.12);
+}
+.rp-err {
+  background: rgba(255, 90, 90, 0.3);
+}
+.ranking-list.busy .rp-play {
+  opacity: 0.4;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .ranking-row {
+    min-height: 40px;
+  }
+}
+/* phones in landscape: no date column, a shorter title, the list takes the rest of the height */
+@media (max-height: 430px) {
+  .ranking-title {
+    margin-bottom: 4px;
+    font-size: 16px;
+  }
+  .ranking-box .select-help {
+    display: none;
+  }
+  .ranking-list {
+    max-height: calc(100vh - 170px - var(--sat) - var(--sab));
+    min-height: 60px;
+  }
+  .ranking-row {
+    grid-template-columns: 2.6em 12px minmax(0, 1fr) 5.4em 44px;
+    gap: 6px;
+    padding: 2px 6px;
+    font-size: 14px;
+  }
+  .ranking-row .dt {
+    display: none;
+  }
+  .ranking-top-label {
+    display: none;
+  }
+  .ranking-head .ranking-arrow {
+    width: 34px;
+    height: 34px;
+  }
+  .ranking-state {
+    min-height: 16px;
+    margin: 2px 0;
+    font-size: 12px;
   }
 }

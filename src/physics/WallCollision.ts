@@ -64,11 +64,21 @@ function respond(s: CarState, ox: number, oz: number, pen: number, p: Tuning, ou
   if (p.WALL_DRIFT_CANCEL_ENABLED && sev >= p.WALL_DRIFT_CANCEL_SEV) endDrift(s, 'cancel');
 }
 
-/** Breach (SPEC 11.3): inbound normal speed ≥ WALL_BREACH_IMPACT at speed ≥ WALL_BREACH_MIN_SPEED. */
-function breaches(s: CarState, ox: number, oz: number, p: Tuning, out: WallHit): boolean {
+/**
+ * Whether a ground hit with inbound normal speed `vn` at `speed` breaks through the rail (SPEC 11.3):
+ * gripping ≥ WALL_BREACH_IMPACT at ≥ WALL_BREACH_MIN_SPEED; v1.9 drifting already from
+ * WALL_BREACH_DRIFT_IMPACT at ≥ WALL_BREACH_DRIFT_MIN_SPEED (a mid-speed drift into the rail breaks it).
+ */
+export function breachHit(vn: number, speed: number, drifting: boolean, p: Tuning): boolean {
   if (!p.WALL_BREACH_ENABLED) return false;
+  if (vn >= p.WALL_BREACH_IMPACT && speed >= p.WALL_BREACH_MIN_SPEED) return true;
+  return drifting && vn >= p.WALL_BREACH_DRIFT_IMPACT && speed >= p.WALL_BREACH_DRIFT_MIN_SPEED;
+}
+
+/** Breach check of a wall hit along the outward normal (ox, oz); sets out on a breach. */
+function breaches(s: CarState, ox: number, oz: number, p: Tuning, out: WallHit): boolean {
   const vn = s.vx * ox + s.vz * oz;
-  if (vn < p.WALL_BREACH_IMPACT || Math.hypot(s.vx, s.vz) < p.WALL_BREACH_MIN_SPEED) return false;
+  if (!breachHit(vn, Math.hypot(s.vx, s.vz), s.drifting, p)) return false;
   out.breach = true;
   out.impact = vn;
   out.sev = 1;

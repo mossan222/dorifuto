@@ -75,7 +75,7 @@ import { ResultState } from '../states/ResultState';
 import { TitleState } from '../states/TitleState';
 import { WreckedState } from '../states/WreckedState';
 import { ReplayState } from '../states/ReplayState';
-import { decodeTape, encodeTape, TapeRecorder, type TapeOutcome } from '../gameplay/ReplayTape';
+import { decodeTape, encodeTape, TapeRecorder, type ReplayTape, type TapeOutcome } from '../gameplay/ReplayTape';
 import type { ReplaySource } from '../gameplay/ReplaySession';
 import { PhotoMode } from './PhotoMode';
 import { ReplayController } from './ReplayController';
@@ -237,6 +237,20 @@ export interface LastRun {
   /** CP splits and the goal (ms). */
   splitsMs: number[];
   input: 'kb' | 'touch';
+  /** v1.9: the skin it was driven with (ranking `sk`). */
+  skin: SkinId;
+}
+
+/** v1.9: a ranking row's run to replay (docs/SPEC_RANKING_REPLAYS.md 3.4). */
+export interface RankRun {
+  rank: number;
+  name: string;
+  timeMs: number;
+  /** Positions (HDAZ from the server, or the own PB ghost). */
+  player: GhostPlayer | null;
+  /** The own PB tape (live replay with traffic); null for other players. */
+  tape: ReplayTape | null;
+  skin: SkinId | null;
 }
 
 interface PrevPose {
@@ -1062,6 +1076,35 @@ export class Game {
     return this.save.getGhost(course.id, course.version, mode);
   }
 
+  /**
+   * v1.9: the skin of the saved PB of course × mode — the run that just ended when it is that PB, else the
+   * PB tape's skin, else the equipped one (an old PB without tape).
+   */
+  pbSkin(course: CourseDef, mode: GameMode): SkinId {
+    const best = this.save.getBest(course.id, course.version, mode).bestMs;
+    const last = this.lastRun;
+    if (last && COURSES[last.courseIndex]?.id === course.id && last.mode === mode && last.timeMs === best) return last.skin;
+    const t = this.save.getReplay(course.id, course.version, mode);
+    const tape = t ? decodeTape(t, { courseId: course.id, courseVersion: course.version, mode }) : null;
+    return tape ? tape.skin : this.skinId;
+  }
+
+  /**
+   * v1.9: the own saved PB of course × mode when it is the ranked time `timeMs` (the own ranking row plays
+   * from this device: tape if saved, positions always); null when this device has no such run.
+   */
+  localRankRun(index: number, mode: GameMode, timeMs: number): Pick<RankRun, 'player' | 'tape' | 'skin'> | null {
+    const c = COURSES[index];
+    if (!c || this.save.getBest(c.id, c.version, mode).bestMs !== timeMs) return null;
+    const meta = { courseId: c.id, courseVersion: c.version };
+    const g = this.save.getGhost(c.id, c.version, mode);
+    const t = this.save.getReplay(c.id, c.version, mode);
+    const player = g ? GhostPlayer.decode(g, meta) : null;
+    const tape = t ? decodeTape(t, { ...meta, mode }) : null;
+    if (!player && !tape) return null;
+    return { player, tape, skin: tape ? tape.skin : this.pbSkin(c, mode) };
+  }
+
   private hideGhost(): void {
     this.ghostView.hide();
     this.hud.setGhostDelta(null);
@@ -1414,6 +1457,7 @@ export class Game {
       timeMs: ms,
       splitsMs: dnf ? [] : splitsS.map(toMs),
       input: this.touchUi.enabled ? 'touch' : 'kb',
+      skin: this.skinId,
     };
     const n = this.course.checkpoints.length;
     this.result = {
@@ -2020,6 +2064,30 @@ export class Game {
     return this.replay.open({ origin: 'top', course: c, mode, tape: null, record: top.player, timeMs: top.timeMs, outcome: 'goal', name: top.name });
   }
 
+  /**
+   * v1.9 ▶ of a ranking row: that player's run (positions; the own row may bring its tape) with their name,
+   * rank, time and skin. `onClosed`: after Esc / ✕ (the ranking reopens).
+   */
+  openRankReplay(index: number, mode: GameMode, run: RankRun, opts: { onClosed?: () => void } = {}): boolean {
+    const c = COURSES[index];
+    if (!c || (!run.player && !run.tape)) return false;
+    return this.replay.open(
+      {
+        origin: 'rank',
+        course: c,
+        mode,
+        tape: run.tape,
+        record: run.player,
+        timeMs: run.timeMs,
+        outcome: 'goal',
+        name: run.name,
+        rank: run.rank,
+        skin: run.skin ?? 'default',
+      },
+      opts,
+    );
+  }
+
   /** 📷 / X: photo mode over a replay or a paused solo run. */
   openPhoto(): void {
     if (this.photo.open || this.mpRace) return;
@@ -2072,7 +2140,7 @@ export class Game {
     this.savePrev();
   }
 
-  /** The #1's run shows the default skin (null: the equipped one back). */
+  /** Another player's run shows their skin (default when unknown; null: the equipped one back). */
   replaySkin(id: SkinId | null): void {
     this.carView.setSkin(getSkin(id ?? this.skinId));
   }

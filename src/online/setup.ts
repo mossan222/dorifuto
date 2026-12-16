@@ -4,8 +4,10 @@
 // ONLINE_MENU / LOBBY states, TITLE's ONLINE button and ?room=NNNN. Loaded by main.ts with a dynamic
 // import only when online is on, so an offline build carries none of this. v1.4 (SPEC 15.11): the online
 // #1's ghost for solo runs (Game.refreshTopGhost → TopGhostService.fetch) and its upload after an own #1.
+// v1.9 (docs/SPEC_RANKING_REPLAYS.md): every top-50 player's run (RunReplayService) — uploaded after an own
+// ranked record in the top, read when a row's ▶ is pressed, the ranking reopened after the replay.
 import { ONLINE } from '../config/online';
-import type { Game } from '../core/Game';
+import type { Game, RankRun } from '../core/Game';
 import { COURSES } from '../courses';
 import { NameDialog } from '../ui/NameDialog';
 import { RankingPanel } from '../ui/RankingPanel';
@@ -19,8 +21,11 @@ import { OnlineStore } from './OnlineStore';
 import { defaultName, NAME_ERROR_TEXT, nameCooldownLeft, normalizeName, saveName } from './PlayerName';
 import { courseBoardKey } from './ranking/boardKey';
 import { rankFlagsFromParams, type RankFlags } from './ranking/eligibility';
-import { RankingService, type ResultOnlineView } from './ranking/Ranking';
+import { RankingService, type BoardResult, type RankRow, type ResultOnlineView } from './ranking/Ranking';
+import { RunReplayService, withinKeep } from './ranking/runReplays';
 import { TopGhostService } from './ranking/topGhost';
+import type { GameMode } from '../gameplay/GameMode';
+import type { RankingSnapshot, WatchRowResult } from '../ui/RankingPanel';
 import { SERVER_TIMESTAMP } from './backend/Backend';
 import { createLobbyState } from '../states/LobbyState';
 import { createMpResultState } from '../states/MpResultState';
@@ -64,6 +69,52 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   const store = new OnlineStore();
   const ranking = new RankingService(online, store, COURSES, VERSION_LABEL, log);
   const topGhosts = new TopGhostService(online, store, log);
+  const runs = new RunReplayService(online, store, log);
+  const courseMeta = (i: number) => ({ courseId: COURSES[i].id, courseVersion: COURSES[i].version });
+
+  /** v1.9: after a ranking read, the own run's backfill / clean-up (once per board × mode and session). */
+  const maintainRuns = (i: number, mode: GameMode, r: BoardResult) => {
+    if (!r.ok) return;
+    const c = COURSES[i];
+    const board = courseBoardKey(c);
+    void runs
+      .maintain(board, mode, r.view, () => ({ pbGhost: game.pbGhostData(c, mode), skin: game.pbSkin(c, mode) }), courseMeta(i))
+      .then((x) => {
+        if (x === 'skip') return;
+        log(`run maintain ${board}/${mode}: ${x}`);
+        if (x === 'sent' || x === 'removed') ranking.client.invalidate(board, mode);
+      });
+  };
+
+  /** v1.9 ▶ of a ranking row: the own run from this device, else the stored run (one read, cached). */
+  const watchRow = async (i: number, mode: GameMode, row: RankRow, valid: () => boolean): Promise<WatchRowResult> => {
+    const c = COURSES[i];
+    let run: Pick<RankRun, 'player' | 'tape' | 'skin'>;
+    const local = row.me ? game.localRankRun(i, mode, row.timeMs) : null;
+    if (local) run = local;
+    else {
+      if (!row.hasRun) return 'none';
+      const r = await runs.fetch(courseBoardKey(c), mode, row.uid, row.timeMs, courseMeta(i));
+      if (!r.ok) return r.reason;
+      run = { player: r.run.player, tape: null, skin: r.run.skin };
+    }
+    if (!valid() || !game.replay.canOpen()) return 'busy';
+    const snap = panel.snapshot();
+    panel.close();
+    const opened = game.openRankReplay(i, mode, { rank: row.rank, name: row.name, timeMs: row.timeMs, ...run }, { onClosed: () => reopenRanking(snap) });
+    if (!opened) {
+      reopenRanking(snap);
+      return 'error';
+    }
+    return 'ok';
+  };
+
+  /** v1.9: the ranking again after a row replay — same course, mode and scroll position (no name prompt). */
+  const reopenRanking = (snap: RankingSnapshot) => {
+    const st = game.fsm.current;
+    if (panel.open || (st !== 'courseSelect' && st !== 'result' && st !== 'wrecked')) return;
+    panel.show(snap.course, snap.mode, { scrollTop: snap.scrollTop });
+  };
   const urlFlags = rankFlagsFromParams(opts.params);
   const flags = (): RankFlags => ({ ...urlFlags, tuningDirty: game.tuningDirty, debugTools: game.debugToolsUsed });
 
@@ -99,7 +150,11 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
   const nameDialog = new NameDialog(ui);
   const panel = new RankingPanel(ui, {
     courseNames: COURSES.map((c) => c.name),
-    load: (i, mode, force) => ranking.client.board(courseBoardKey(COURSES[i]), mode, force),
+    load: async (i, mode, force) => {
+      const r = await ranking.client.board(courseBoardKey(COURSES[i]), mode, force);
+      maintainRuns(i, mode, r);
+      return r;
+    },
     hasName: () => store.get().name !== null,
     myName: () => store.get().name,
     registerName: () => askName(store.get().name !== null),
@@ -114,6 +169,9 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
       panel.close();
       return game.openTopReplay(i, mode, { name: g.name, timeMs: g.timeMs, player: g.player });
     },
+    watchRow,
+    rowCached: (i, mode, row) => runs.has(courseBoardKey(COURSES[i]), mode, row.uid, row.timeMs),
+    rowLocal: (i, mode, row) => game.localRankRun(i, mode, row.timeMs) !== null,
   });
   game.overlays.push(nameDialog, panel); // the dialog first: it opens over the ranking
 
@@ -148,6 +206,7 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
           const r = await saveName(online, store, c.name, ranking.boardKeys);
           playerSynced = r.ok;
           topGhosts.clear(); // the next #1 ghost tag reads the new name
+          runs.clear();
           log(`name saved (${r.ok ? 'online' : r.reason})`);
           refreshName();
           panel.refresh(true);
@@ -178,10 +237,32 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
     if (!run || run.outcome !== 'goal') return;
     const course = COURSES[run.courseIndex];
     void ranking.onRunFinished(
-      { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input },
+      { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input, skin: run.skin },
       flags(),
       (v) => {
         showLine(v);
+        // v1.9: an own ranked record within the top → upload its run (the ranking rows' ▶)
+        if (v.kind === 'ranked' && v.bestMs !== null) {
+          const board = courseBoardKey(course);
+          const cached = ranking.client.cached(board, run.mode);
+          // out of the top: the own stored run goes (the clean-up of maintain)
+          if (!withinKeep(v.rank)) {
+            if (cached) maintainRuns(run.courseIndex, run.mode, { ok: true, view: cached });
+          } else {
+            void runs.offer({
+              board,
+              mode: run.mode,
+              timeMs: v.bestMs,
+              rank: v.rank,
+              pbGhost: game.pbGhostData(course, run.mode),
+              skin: game.pbSkin(course, run.mode),
+              meta: { courseId: course.id, courseVersion: course.version },
+            }).then((r) => {
+              log(`run offer: ${r}`);
+              if (r === 'sent') ranking.client.invalidate(board, run.mode);
+            });
+          }
+        }
         // v1.4 (SPEC 15.11): the own record is the #1 → offer the own PB ghost as the board's #1 ghost
         if (v.kind === 'ranked' && v.rank === '1' && v.bestMs !== null) {
           const board = courseBoardKey(course);
@@ -218,7 +299,7 @@ export function setupOnline(game: Game, ui: HTMLElement, opts: OnlineSetupOption
       if (!run || run.outcome !== 'goal') return;
       const course = COURSES[run.courseIndex];
       void ranking.onRunFinished(
-        { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input, mp: true },
+        { course, mode: run.mode, outcome: run.outcome, timeMs: run.timeMs, splitsMs: run.splitsMs, input: run.input, mp: true, skin: run.skin },
         flags(),
         (v) => onView(onlineLineHtml(v), `is-${v.kind}`),
       );

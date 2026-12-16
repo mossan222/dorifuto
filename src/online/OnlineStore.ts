@@ -2,6 +2,7 @@
 //   name, pending[board][mode] (fastest unsent run), onlineBest[board][mode] (own server record), lastSync.
 // Storage exceptions and broken JSON are swallowed: the store keeps working from memory (same as 5.6).
 import { ONLINE } from '../config/online';
+import { isSkinId, type SkinId } from '../config/skins';
 import type { GameMode } from '../gameplay/GameMode';
 import type { StorageLike } from '../save/SaveStore';
 
@@ -14,6 +15,8 @@ export interface PendingEntry {
   appVersion: string;
   input: InputKind;
   mp: boolean;
+  /** v1.9: the skin the run was driven with (lb `sk`, docs/SPEC_RANKING_REPLAYS.md Q5). */
+  skin?: SkinId;
 }
 
 export interface OnlineData {
@@ -53,6 +56,7 @@ function sanitize(raw: unknown): OnlineData {
           appVersion: typeof e.appVersion === 'string' ? e.appVersion : 'dev',
           input: e.input === 'touch' || e.input === 'pad' ? e.input : 'kb',
           mp: e.mp === true,
+          ...(isSkinId(e.skin) ? { skin: e.skin } : {}),
         };
       }
     }

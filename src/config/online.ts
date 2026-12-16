@@ -53,6 +53,33 @@ export const TOP_GHOST = {
   TAG_FADE_NEAR: 6,
 };
 
+/**
+ * v1.9 ranking replays (docs/SPEC_RANKING_REPLAYS.md): every ranked player's PB run (HDAZ positions) at
+ * `/v1/runs/<board>/<mode>/<uid>`, read one at a time when ▶ is pressed.
+ */
+export const RUNS = {
+  /** Upload only while the own rank is within this (= RANK_TOP_N, the rows the list shows). */
+  KEEP_TOP_N: 50,
+  /** The own run is removed (by its owner) once the own rank is beyond KEEP_TOP_N + this (0: right outside). */
+  DROP_MARGIN: 0,
+  /** Max base64 length of `data` (database.rules.json). */
+  MAX_CHARS: 32000,
+  /** Reserved input tape (database.rules.json, not sent yet). */
+  TAPE_MAX_CHARS: 16000,
+  /** `fmt` of a stored run. */
+  FORMAT: 'HDAZ1',
+  /** Decoded runs kept in memory (LRU, ≈ 60 KB each). */
+  CACHE_MAX: 8,
+  /** A failed / missing read is asked again only after this. */
+  FAIL_TTL: 15_000,
+  /** Min interval of a same-time resend (database.rules.json). */
+  RESEND_MIN: 60_000,
+  /** ▶ shows ! this long after a failed read. */
+  ERROR_FLASH: 2000,
+  /** Skin chip of a ranking row (px). */
+  CHIP_PX: 12,
+};
+
 export const NAME = {
   /** Code points (SPEC 15.4). */
   NAME_MIN: 1,

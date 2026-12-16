@@ -369,7 +369,7 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 ```
 - 目安: 50 m/s・10°で擦ると `vn ≈ 8.7, sev ≈ 0.72` → 速度 約 −16%（42 m/s）、向きは壁と平行へ 43% 寄る。**完全停止しない**。
 - 端部（sprint のみ）: `s < 1` または `s > L − 1` は接線方向の壁として同じ式で押し戻す。
-- **v1.1 追加**（詳細は 11.3）: (1) 危険区間（`HazardDef`）の側は壁を判定しない（`Track.hasWall(s, side)`）。(2) 空中で高欄を越える高さにいる間は左右とも判定しない（11.2）。(3) 反射の前に **突破判定**: 地上で `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED` なら `out.breach = true` として反射・押し戻しを行わない（→ コースアウト）。`WallHit` に `breach: boolean` と `gap: number`（11.5 用、壁までの余白）を追加。
+- **v1.1 追加**（詳細は 11.3）: (1) 危険区間（`HazardDef`）の側は壁を判定しない（`Track.hasWall(s, side)`）。(2) 空中で高欄を越える高さにいる間は左右とも判定しない（11.2）。(3) 反射の前に **突破判定**: 地上で `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED`、または（v1.9）ドリフト中に `impact ≥ WALL_BREACH_DRIFT_IMPACT` かつ `speed ≥ WALL_BREACH_DRIFT_MIN_SPEED` なら `out.breach = true` として反射・押し戻しを行わない（→ コースアウト）。`WallHit` に `breach: boolean` と `gap: number`（11.5 用、壁までの余白）を追加。
 
 | パラメータ（`config/tuning.ts`） | 値 |
 |---|---|
@@ -379,7 +379,8 @@ pen > 0 かつ speed > WALL_SCRAPE_MIN_SPEED の間は scraping = true（火花�
 | `WALL_FULL_IMPACT` | 12 m/s |
 | `WALL_DRIFT_CANCEL_SEV` | 0.5 |
 | `WALL_SCRAPE_MIN_SPEED` | 5 m/s |
-| `WALL_BREACH_IMPACT` / `WALL_BREACH_MIN_SPEED`（v1.1） | 30 m/s / 48 m/s |
+| `WALL_BREACH_IMPACT` / `WALL_BREACH_MIN_SPEED`（v1.1、v1.9 で緩和） | 14 m/s / 28 m/s（旧 30 / 48） |
+| `WALL_BREACH_DRIFT_IMPACT` / `WALL_BREACH_DRIFT_MIN_SPEED`（v1.9） | 6 m/s / 22 m/s（ドリフト中: 中速のドリフト接触で突破） |
 | `WALL_BREACH_ENABLED`（v1.1） | true（lil-gui「コースアウト無効」で false） |
 
 ### 2.10 逆走判定
@@ -1552,7 +1553,7 @@ airborne = false; h = 0; vy = 0; land(landSev, clean) 発行
 |---|---|---|
 | `edge` 危険区間からの転落 | `HazardDef` の側で、地上かつ **車体中心** が路肩端（その側の壁線）を越えた | 赤白ポール・点滅標識・赤白ゼブラ（下記） |
 | `jump` 高欄越え | `fence: false` のジャンプで空中・壁無効（`h > PARAPET_CLEAR`）の間に中心が壁線を越えた | 踏切手前の `NO FENCE` 看板 |
-| `breach` ガードレール突破 | 地上で壁衝突 `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED`（2.9） | 全区間共通。極端な角度・速度のみ |
+| `breach` ガードレール突破 | 地上で壁衝突 `impact ≥ WALL_BREACH_IMPACT` かつ `speed ≥ WALL_BREACH_MIN_SPEED`、またはドリフト中 `impact ≥ WALL_BREACH_DRIFT_IMPACT` かつ `speed ≥ WALL_BREACH_DRIFT_MIN_SPEED`（2.9） | 全区間共通。v1.9: 中速ドリフト以上の接触・オーバースピード接触で突破、低速・浅い擦りでは突破しない |
 
 - 危険区間で車体の一部がはみ出す（中心は路面上）のはセーフ。押し戻しは無い（壁が無い）ので、そのまま戻れば走行継続。
 - 突破の目安: 50 m/s なら壁に対し約 37°、60 m/s で約 30°、75 m/s で約 24° 以上の角度で突っ込んだとき。通常のライン取りの失敗（≤ 20°）やヘアピンのオーバーラン（減速済み）では起きない。

@@ -8,12 +8,12 @@ import { ReplayCamera } from '../camera/ReplayCamera';
 import type { Shot } from '../camera/replayShots';
 import { COURSES } from '../courses';
 import { applyKinematics, createKinSample } from '../gameplay/GhostKinematics';
-import { ReplaySession, type ReplaySource } from '../gameplay/ReplaySession';
+import { isOnlineOrigin, ReplaySession, type ReplaySource } from '../gameplay/ReplaySession';
 import type { DriveInput } from '../physics/CarPhysics';
 import type { RenderPose } from '../render/CarView';
-import { fmtTime } from '../ui/format';
 import { ReplayBar } from '../ui/ReplayBar';
-import type { WatermarkSubject } from '../ui/watermark';
+import { replayNote, type WatermarkSubject } from '../ui/watermark';
+import { ReturnHook } from './ReplayReturn';
 import type { Game, StateName } from './Game';
 import type { RaceSim } from '../gameplay/RaceSim';
 
@@ -36,6 +36,8 @@ export class ReplayController {
   private kinOk = false;
   private readonly poseDrive: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
   private fellBackShown = false;
+  /** v1.9: reopen the ranking after close() (a replay opened from a ranking row). */
+  private readonly back = new ReturnHook();
 
   constructor(
     private readonly g: Game,
@@ -88,14 +90,15 @@ export class ReplayController {
     const s = this.session;
     if (!s) return { origin: 'pause', timeMs: null };
     const src = s.src;
-    return { origin: src.origin, timeMs: src.timeMs, outcome: src.outcome, name: src.name };
+    return { origin: src.origin, timeMs: src.timeMs, outcome: src.outcome, name: src.name, rank: src.rank };
   }
 
   /**
    * Open a replay. Another course than the one on screen: its course select comes up first (the replay
-   * ends there, SPEC 2.1). False when it cannot play.
+   * ends there, SPEC 2.1). False when it cannot play. `onClosed` (v1.9): runs after close() brought the
+   * state underneath back (not when a state change ends the replay).
    */
-  open(src: ReplaySource): boolean {
+  open(src: ReplaySource, opts: { onClosed?: () => void } = {}): boolean {
     const g = this.g;
     if (!this.canOpen() || (!src.tape && !src.record)) return false;
     if (src.course.id !== g.course.id) {
@@ -109,6 +112,7 @@ export class ReplayController {
     this.savedSim = g.sim;
     this.savedHud = g.hud.visible;
     this.fellBackShown = false;
+    this.back.arm(opts.onClosed ?? null);
     g.fsm.suspend('replay');
     return true;
   }
@@ -127,7 +131,7 @@ export class ReplayController {
     this.cam.setCourse(src.course, s.sim.track, g.courseView?.groundAt ?? null);
     this.cam.setKind(this.camKind);
     g.director.forced = this.cam.meshView;
-    if (src.origin === 'top') g.replaySkin('default');
+    if (isOnlineOrigin(src.origin)) g.replaySkin(src.skin ?? 'default'); // another player's car
     this.setHud(this.hudMode);
     g.replaySwap(s.viewSim);
     this.syncPose(true);
@@ -139,22 +143,20 @@ export class ReplayController {
     this.bar.update(this.view(), 0);
   }
 
-  /** What is shown: 今の走り / PB 1:02.345 / 👑 1ST 名前 1:01.234 (+ the position-record note). */
+  /** What is shown: 今の走り / PB 1:02.34 / 👑 1ST 名前 1:01.23 / 🏁 3位 名前 1:02.34 (+ the position-record note). */
   private note(): string {
     const s = this.session!;
     const src = s.src;
-    const t = src.timeMs === null ? '' : ` ${src.outcome === 'dnf' ? 'DNF' : fmtTime(src.timeMs / 1000)}`;
-    let what = src.origin === 'last' ? '今の走り' : src.origin === 'pb' ? `PB${t}` : `👑 1ST ${src.name ?? ''}${t}`;
-    if (src.origin === 'last' && src.outcome !== 'goal') what += src.outcome === 'dnf' ? ' DNF' : src.outcome === 'crash' ? ' CRASH' : ' COURSE OUT';
-    if (s.mode === 'pose') what += '　位置記録モード（一般車なし）';
-    return what;
+    return replayNote({ origin: src.origin, timeMs: src.timeMs, outcome: src.outcome, name: src.name, rank: src.rank }, s.mode === 'pose');
   }
 
-  /** Leave the replay (Esc / ✕): back to the state underneath. */
+  /** Leave the replay (Esc / ✕): back to the state underneath (then the ranking, v1.9). */
   close(): void {
     if (!this.session) return;
     if (this.g.photo.open) this.g.photo.exit();
+    const cb = this.back.take();
     this.g.fsm.resume();
+    cb?.();
   }
 
   /** REPLAY left (ReplayState.exit — by close() or any state change). */
@@ -172,7 +174,8 @@ export class ReplayController {
     g.hud.setMode(g.mode);
     g.resultScreen.setSuspended(false);
     g.audio?.engine.setMuted(false);
-    if (s.src.origin === 'top') g.replaySkin(null);
+    this.back.drop(); // left by a state change: the ranking stays closed
+    if (isOnlineOrigin(s.src.origin)) g.replaySkin(null);
     if (this.savedSim) g.replaySwap(this.savedSim);
     this.savedSim = null;
     g.replayJump();

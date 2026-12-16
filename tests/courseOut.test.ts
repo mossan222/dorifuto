@@ -8,7 +8,7 @@ import { RaceSim } from '../src/gameplay/RaceSim';
 import { carSpeed, createCarState, resetCarState, type DriveInput } from '../src/physics/CarPhysics';
 import { DEG, wrapPi } from '../src/physics/math2d';
 import { createTrackFrame, Track } from '../src/physics/track/Track';
-import { collideWalls, createWallHit, type WallOptions } from '../src/physics/WallCollision';
+import { breachHit, collideWalls, createWallHit, type WallOptions } from '../src/physics/WallCollision';
 import { straightSource } from './fixtures';
 
 const P = TUNING;
@@ -79,9 +79,9 @@ describe('collideWalls v1.1 (SPEC 2.9 / 11.3)', () => {
     expect(car.vz).toBe(vz);
   });
 
-  it('50 m/s at 30° only reflects (and 40° without the breach option reflects too)', () => {
-    const r30 = -30 * DEG;
-    const a = carAt(plain, 100, plain.wallRight(100) - halfExtent(r30) + 0.05, -30, 50);
+  it('50 m/s at 10° (gripping) only reflects (and 40° without the breach option reflects too)', () => {
+    const r10 = -10 * DEG;
+    const a = carAt(plain, 100, plain.wallRight(100) - halfExtent(r10) + 0.05, -10, 50);
     const h = collideWalls(a.car, a.f, plain, P, createWallHit(), GROUND);
     expect(h.breach).toBe(false);
     expect(h.side).toBe(1);
@@ -90,8 +90,51 @@ describe('collideWalls v1.1 (SPEC 2.9 / 11.3)', () => {
     const b = carAt(plain, 100, plain.wallRight(100) - halfExtent(r40) + 0.05, -40, 50);
     expect(collideWalls(b.car, b.f, plain, P, createWallHit()).breach).toBe(false);
     // too slow for a breach even at a steep angle
-    const c = carAt(plain, 100, plain.wallRight(100) - halfExtent(r40) + 0.05, -60, 40);
+    const c = carAt(plain, 100, plain.wallRight(100) - halfExtent(r40) + 0.05, -60, 20);
     expect(collideWalls(c.car, c.f, plain, P, createWallHit(), GROUND).breach).toBe(false);
+  });
+
+  it('v1.9 thresholds: grip 14 m/s inbound at ≥ 28 m/s, drifting 6 m/s inbound at ≥ 22 m/s', () => {
+    expect(P.WALL_BREACH_IMPACT).toBe(14);
+    expect(P.WALL_BREACH_MIN_SPEED).toBe(28);
+    expect(P.WALL_BREACH_DRIFT_IMPACT).toBe(6);
+    expect(P.WALL_BREACH_DRIFT_MIN_SPEED).toBe(22);
+    expect(breachHit(14, 28, false, P)).toBe(true);
+    expect(breachHit(13.9, 40, false, P)).toBe(false);
+    expect(breachHit(20, 27.9, false, P)).toBe(false);
+    expect(breachHit(6, 22, true, P)).toBe(true);
+    expect(breachHit(6, 22, false, P)).toBe(false); // the same hit without a drift only reflects
+    expect(breachHit(5.9, 40, true, P)).toBe(false);
+    expect(breachHit(10, 21.9, true, P)).toBe(false);
+  });
+
+  /** A car at the right rail, heading relDeg (right = negative), speed v, optionally drifting. */
+  function railHit(relDeg: number, v: number, drifting: boolean) {
+    const { car, f } = carAt(plain, 100, plain.wallRight(100) - halfExtent(relDeg * DEG) + 0.05, relDeg, v);
+    car.drifting = drifting;
+    car.driftDir = drifting ? 1 : 0;
+    return collideWalls(car, f, plain, P, createWallHit(), GROUND);
+  }
+
+  it('v1.9: a mid-speed drift into the rail breaks it (30 m/s at 15°, 24 m/s at 20°)', () => {
+    expect(railHit(-15, 30, true).breach).toBe(true);
+    expect(railHit(-20, 24, true).breach).toBe(true);
+    // over-speed grip contact: 40 m/s at 25°, 30 m/s at 30°
+    expect(railHit(-25, 40, false).breach).toBe(true);
+    expect(railHit(-30, 30, false).breach).toBe(true);
+  });
+
+  it('v1.9: low-speed contacts and gentle scrapes keep the rail (no course-out)', () => {
+    // low speed, even steep / drifting
+    expect(railHit(-45, 18, true).breach).toBe(false);
+    expect(railHit(-60, 20, false).breach).toBe(false);
+    // gentle scrape along the rail: drifting 40 m/s at 6°, gripping 50 m/s at 12°, mid-speed grip 30 m/s at 15°
+    expect(railHit(-6, 40, true).breach).toBe(false);
+    expect(railHit(-12, 50, false).breach).toBe(false);
+    const h = railHit(-15, 30, false);
+    expect(h.breach).toBe(false);
+    expect(h.side).toBe(1);
+    expect(h.impact).toBeGreaterThan(0);
   });
 
   it('breach disabled by WALL_BREACH_ENABLED = false', () => {
@@ -230,7 +273,7 @@ describe('RaceSim course-out (steps 6–7)', () => {
     }
   });
 
-  it('breach: 60 m/s at 40° into the rail; 50 m/s at 20° only scrapes', () => {
+  it('breach: 60 m/s at 40° into the rail; 50 m/s at 10° only scrapes', () => {
     const coast: DriveInput = { throttle: 0, brake: 0, steer: 0, drift: false };
     const a = new RaceSim(straightCourse('co-breach'), undefined, { traffic: false });
     place(a, 400, 3, -40, 60);
@@ -238,10 +281,10 @@ describe('RaceSim course-out (steps 6–7)', () => {
     expect(a.run.outcome).toBe('courseOut');
     expect(a.courseOutKind).toBe('breach');
     const b = new RaceSim(straightCourse('co-breach'), undefined, { traffic: false });
-    place(b, 400, 3, -20, 50);
+    place(b, 400, 3, -10, 50);
     for (let i = 0; i < 120; i++) b.step(coast, FIXED_DT, true);
     expect(b.run.outcome).toBe('running');
     expect(b.run.contactsWall).toBeGreaterThan(0);
-    expect(Math.abs(wrapPi(b.car.heading))).toBeLessThan(20 * DEG);
+    expect(Math.abs(wrapPi(b.car.heading))).toBeLessThan(10 * DEG);
   });
 });
